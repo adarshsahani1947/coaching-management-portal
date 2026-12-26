@@ -211,18 +211,18 @@ def print_pythonanywhere_guide(target_root: Path, values: Dict[str, Any], venv_p
     py_ver = f"python{sys.version_info.major}.{sys.version_info.minor}"
 
     print("\n" + "=" * 74)
-    print("PYTHONANYWHERE DEPLOYMENT GUIDE (COPY & PASTE)")
+    print("PYTHONANYWHERE DEPLOYMENT GUIDE (NO VIRTUALENV NEEDED)")
     print("=" * 74)
-    print("\n[1] BASH CONSOLE (if not already using a virtualenv):")
-    print(f"    mkvirtualenv cmp-env --python=/usr/bin/{py_ver}")
+    print("\n[1] BASH CONSOLE:")
     print(f"    cd {proj_posix}")
-    print("    pip install -r requirements.txt")
-    print(f"    python install.py --env production  # (already run for {proj_posix})")
+    print(f"    pip3 install --user -r requirements.txt  # (uses {py_ver})")
+    print(f"    python3 install.py  # (already run for {proj_posix})")
 
     print("\n[2] PYTHONANYWHERE WEB TAB SETTINGS:")
+    print(f"    Python version    : {py_ver} (must match Bash python3 version!)")
     print(f"    Source code       : {proj_posix}")
     print(f"    Working directory : {proj_posix}")
-    print(f"    Virtualenv        : {venv_path or f'/home/{pa_user}/.virtualenvs/cmp-env'}")
+    print(f"    Virtualenv        : {venv_path or '(Leave blank — no virtualenv needed!)'}")
     print(f"    Static files URL  : /static/")
     print(f"    Static files path : {static_posix}")
     print("    Force HTTPS       : Enabled")
@@ -237,14 +237,17 @@ def print_pythonanywhere_guide(target_root: Path, values: Dict[str, Any], venv_p
     print("    from wsgi import application")
     print("    -----------------------------------------------------------------")
 
-    print("\n[4] OPTIONAL — REAL LLM KEY FOR LIVE GK AI:")
+    print("\n[4] FULL GUIDE & TROUBLESHOOTING:")
+    print("    See PYTHONANYWHERE_SETUP.md in the repository root.")
+
+    print("\n[5] OPTIONAL — REAL LLM KEY FOR LIVE GK AI:")
     print("    Built-in Live GK Search (Hindi Wikipedia + English Wikipedia + DuckDuckGo)")
     print("    works immediately with ZERO API key required.")
     print(f"    To add optional GitHub Models / Groq / Gemini LLM, edit:")
     print(f"      {(target_root / 'config' / 'secrets.cfg').as_posix()}")
     print("    and uncomment AI_API_KEY, AI_API_BASE_URL, and AI_MODEL.")
 
-    print("\n[5] FINAL STEP:")
+    print("\n[6] FINAL STEP:")
     print("    Click the green 'Reload' button in the PythonAnywhere Web tab.")
     print(f"    Open: https://{pa_user}.pythonanywhere.com")
     print(f"    Admin Login: username = {values['admin_username']}")
@@ -266,16 +269,23 @@ def run_install(args: argparse.Namespace) -> int:
     if args.install_deps:
         req_file = ROOT / "requirements.txt"
         if req_file.is_file():
-            print(f"Installing Python dependencies from {req_file} ...")
-            rc = subprocess.call([sys.executable, "-m", "pip", "install", "-r", str(req_file)])
+            in_venv = (sys.prefix != getattr(sys, "base_prefix", sys.prefix)) or bool(os.environ.get("VIRTUAL_ENV"))
+            pip_cmd = [sys.executable, "-m", "pip", "install"]
+            if not in_venv:
+                pip_cmd.append("--user")
+            pip_cmd.extend(["-r", str(req_file)])
+            print(f"Installing Python dependencies from {req_file} ({'virtualenv' if in_venv else '--user, no virtualenv'}) ...")
+            rc = subprocess.call(pip_cmd)
             if rc != 0:
                 print("ERROR: pip install failed. Run manually and retry.")
                 return rc
 
     missing = check_dependencies()
     if missing:
+        in_venv = (sys.prefix != getattr(sys, "base_prefix", sys.prefix)) or bool(os.environ.get("VIRTUAL_ENV"))
+        hint = "pip install -r requirements.txt" if in_venv else "pip3 install --user -r requirements.txt"
         print(f"ERROR: Missing Python dependencies: {', '.join(missing)}")
-        print("Install them with: pip install -r requirements.txt  (or pass --install-deps)")
+        print(f"Install them with: {hint}  (or pass --install-deps)")
         return 1
 
     ni = args.non_interactive

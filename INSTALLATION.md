@@ -14,34 +14,35 @@ This guide covers deploying **Coaching Management Portal v1.0.0** on:
 
 ---
 
-## Option 1 — PythonAnywhere Deployment
+## Option 1 — PythonAnywhere Deployment (No Virtualenv)
 
-### Step 1: Clone & Create Virtual Environment
+> For a full beginner-friendly walkthrough with screenshots checklist & troubleshooting, see **[PYTHONANYWHERE_SETUP.md](PYTHONANYWHERE_SETUP.md)**.
+
+### Step 1: Clone & Install Dependencies (`--user`, NO Virtualenv)
 Open a **Bash console** in PythonAnywhere:
 ```bash
-git clone https://github.com/adarshsahani1947/coaching-management-portal.git
+git clone --depth 1 https://github.com/adarshsahani1947/coaching-management-portal.git
 cd coaching-management-portal
-mkvirtualenv cmp-env --python=/usr/bin/python3.11
+pip3 install --user --no-cache-dir -r requirements.txt
 ```
 
 ### Step 2: Run the One-Command Installer
 ```bash
-python3 install.py --install-deps --env production
+python3 install.py
 ```
 The installer will:
-- Install all packages from `requirements.txt`
-- Create `storage/logs`, `storage/private_docs`, `storage/office_receipts`, and `app/static/uploads/photos`
-- Generate `config/institute.cfg` and `config/secrets.cfg` with strong random `FLASK_SECRET_KEY` and `MASTER_KEY` (with `ALLOW_TEST_OTP=false`)
+- Verify writable runtime folders (`storage/logs`, `storage/private_docs`, `storage/office_receipts`, `app/static/uploads/photos`)
+- Generate `config/institute.cfg` and `config/secrets.cfg` with strong random `FLASK_SECRET_KEY` and `MASTER_KEY`
 - Initialize **both** databases: `storage/as_institute.sqlite3` and `storage/as_exams.sqlite3`
 - Seed your initial **Administrator** and **Developer** accounts with hashed passwords
 - Smoke-test `wsgi.application` and print your exact PythonAnywhere settings
 
 ### Step 3: Configure the PythonAnywhere **Web** Tab
-1. Open the **Web** tab → **Add a new web app** → **Manual configuration** → **Python 3.11**.
+1. Open the **Web** tab → **Add a new web app** → **Manual configuration** → choose the **same Python version** as `python3 --version` in Bash.
 2. Set the following paths (replace `<username>` with your PythonAnywhere username):
    - **Source code:** `/home/<username>/coaching-management-portal`
    - **Working directory:** `/home/<username>/coaching-management-portal`
-   - **Virtualenv:** `/home/<username>/.virtualenvs/cmp-env`
+   - **Virtualenv:** *(Leave blank — no virtualenv needed!)*
 3. Under **Static files**, add:
    - **URL:** `/static/`
    - **Directory:** `/home/<username>/coaching-management-portal/app/static`
@@ -65,8 +66,7 @@ Your live databases (`storage/*.sqlite3`) and private configs (`config/institute
 ```bash
 cd ~/coaching-management-portal
 git pull origin main
-workon cmp-env
-pip install -r requirements.txt
+pip3 install --user --no-cache-dir -r requirements.txt
 ```
 Then click **Reload** in the **Web** tab.
 

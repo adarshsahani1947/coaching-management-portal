@@ -38,15 +38,17 @@ A modern, lightweight, multi-role **Coaching Management Portal** built with **Fl
 
 See [INSTALLATION.md](INSTALLATION.md) for the complete guide. Summary for every environment:
 
-### 1. PythonAnywhere (Recommended One-Command Setup)
+### 1. PythonAnywhere (No Virtualenv — Recommended One-Command Setup)
+> **Step-by-step new-account guide:** [PYTHONANYWHERE_SETUP.md](PYTHONANYWHERE_SETUP.md)
+
 Open a **Bash console** on PythonAnywhere:
 ```bash
-git clone https://github.com/adarshsahani1947/coaching-management-portal.git
+git clone --depth 1 https://github.com/adarshsahani1947/coaching-management-portal.git
 cd coaching-management-portal
-mkvirtualenv cmp-env --python=/usr/bin/python3.11
-python3 install.py --install-deps --env production
+pip3 install --user --no-cache-dir -r requirements.txt
+python3 install.py
 ```
-`install.py` automatically installs dependencies, generates `config/institute.cfg` and `config/secrets.cfg` with strong random keys, initializes both SQLite databases, seeds the Admin & Developer accounts, runs a WSGI smoke test, and prints your exact **WSGI configuration file** and **Web Tab settings** (`/static/` → `<project>/app/static`).
+`install.py` automatically generates `config/institute.cfg` and `config/secrets.cfg` with strong random keys, initializes both SQLite databases, seeds the Admin & Developer accounts, runs a WSGI smoke test, and prints your exact **WSGI configuration file** and **Web Tab settings** (leave **Virtualenv blank**, map `/static/` → `<project>/app/static`).
 
 ### 2. Linux VPS / Production Server (Ubuntu / Debian)
 ```bash
