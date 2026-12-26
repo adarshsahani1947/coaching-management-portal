@@ -35,7 +35,15 @@
         {% for g in ('Male', 'Female', 'Other') %}<option value="{{ g }}" {{ 'selected' if student.get('gender') == g else '' }}>{{ g }}</option>{% endfor %}
       </select>
     </div>
-    <div class="as-field"><label>Mobile Number (Accepts +91 / 0 / 10 digits)</label><input name="phone" data-mobile-input value="{{ student.get('phone')|format_mobile10 if student.get('phone') else '' }}" /></div>
+    {% set _is_fem_edit = is_edit and ((student.get('gender') or '')|lower in ('female', 'f', 'girl', 'woman')) %}
+    <div class="as-field">
+      <label>Mobile Number (Accepts +91 / 0 / 10 digits){% if _is_fem_edit %} <span class="cmp-badge cmp-badge-info" style="font-size:0.68rem;">Protected</span>{% endif %}</label>
+      {% if _is_fem_edit %}
+        <input name="phone" data-mobile-input value="" placeholder="{{ student.get('phone')|priv_phone(student) }} (leave blank to keep)" />
+      {% else %}
+        <input name="phone" data-mobile-input value="{{ student.get('phone')|format_mobile10 if student.get('phone') else '' }}" />
+      {% endif %}
+    </div>
     <div class="as-field"><label>Email</label><input name="email" type="email" value="{{ student.get('email', '') }}" /></div>
     <div class="as-field">
       <label>Identity Document Type (Optional — Aadhaar NOT Mandatory)</label>

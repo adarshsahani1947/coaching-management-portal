@@ -267,7 +267,8 @@
               <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=c.fee_id, copy='office') }}" target="_blank">Office Copy</a>
               {% set _mwa_url = url_for('public.verify_receipt', token=c.verify_token, _external=True) if c.verify_token else '' %}
               {% set _mwa_msg = '✅ Fee Receipt - ' ~ cfg.INSTITUTE_NAME ~ '\nReceipt No: ' ~ (c.receipt_no or c.fee_id) ~ '\nStudent: ' ~ row.name ~ ' (Adm #' ~ (row.admission_number or '-') ~ ')\nAmount: ' ~ currency_symbol ~ ('%.2f'|format(c.amount)) ~ ' (' ~ c.payment_mode ~ ')' ~ ('\nVerify QR: ' ~ _mwa_url if _mwa_url else '') %}
-              <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" data-wa-phone="{{ row.phone or '' }}" data-wa-text="{{ _mwa_msg }}" onclick="CMPUI.shareWhatsApp({phone:this.dataset.waPhone,text:this.dataset.waText})">💬 WhatsApp</button>
+              {% set _mwa_phone = row.phone|wa_phone(row) %}
+              <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" {% if _mwa_phone %}data-wa-phone="{{ _mwa_phone }}"{% endif %} data-wa-text="{{ _mwa_msg }}" onclick="CMPUI.shareWhatsApp({phone:this.dataset.waPhone||'',text:this.dataset.waText})">💬 WhatsApp</button>
             {% else %}-{% endif %}
           </td>
         </tr>
@@ -343,7 +344,8 @@
             {% endif %}
             {% set _wa_url = url_for('public.verify_receipt', token=f.verify_token, _external=True) if f.verify_token else '' %}
             {% set _wa_msg = '✅ Fee Receipt - ' ~ cfg.INSTITUTE_NAME ~ '\nReceipt No: ' ~ (f.receipt_no or f.id) ~ '\nStudent: ' ~ f.name ~ ' (Adm #' ~ (f.admission_number or '-') ~ ')\nPeriod: ' ~ f.month_year ~ '\nAmount: ' ~ currency_symbol ~ ('%.2f'|format(f.amount)) ~ ' (' ~ f.payment_mode ~ ')\nDate: ' ~ f.payment_date ~ ('\nVerify QR: ' ~ _wa_url if _wa_url else '') %}
-            <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" data-wa-phone="{{ f.phone or '' }}" data-wa-text="{{ _wa_msg }}" onclick="CMPUI.shareWhatsApp({phone:this.dataset.waPhone,text:this.dataset.waText})">💬 WhatsApp</button>
+            {% set _wa_phone = f.phone|wa_phone(f) %}
+            <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" {% if _wa_phone %}data-wa-phone="{{ _wa_phone }}"{% endif %} data-wa-text="{{ _wa_msg }}" onclick="CMPUI.shareWhatsApp({phone:this.dataset.waPhone||'',text:this.dataset.waText})">💬 WhatsApp</button>
             {% else %}<small>{{ f.notes }}</small>{% endif %}
           </td>
         </tr>
@@ -386,9 +388,19 @@
       <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=jp.id, copy='both') }}" target="_blank">📄 Both (Student+Office)</a>
     </div>
     <div style="font-size:0.76rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px;">Share Directly on WhatsApp</div>
+    {% set jp_wa = jp.phone|wa_phone(jp) %}
+    {% if jp.is_female %}
+      <div style="font-size:0.78rem;color:var(--text-secondary);background:var(--bg-surface-alt);border:1px solid var(--border-subtle);border-radius:8px;padding:7px 10px;margin-bottom:8px;">
+        🛡️ Female mobile privacy active — recipient number is not prefilled. Choose a contact in WhatsApp.
+      </div>
+    {% endif %}
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <button type="button" class="as-btn as-btn-whatsapp" style="flex:1;" data-wa-phone="{{ jp.phone or '' }}" data-wa-text="{{ jp_msg }}" onclick="CMPUI.shareWhatsApp({phone:this.dataset.waPhone,text:this.dataset.waText})">💬 Send to Student WhatsApp</button>
-      <button type="button" class="as-btn as-btn-outline" data-wa-text="{{ jp_msg }}" onclick="CMPUI.shareWhatsApp({text:this.dataset.waText})">📤 Share Any Contact</button>
+      {% if jp_wa %}
+        <button type="button" class="as-btn as-btn-whatsapp" style="flex:1;" data-wa-phone="{{ jp_wa }}" data-wa-text="{{ jp_msg }}" onclick="CMPUI.shareWhatsApp({phone:this.dataset.waPhone,text:this.dataset.waText})">💬 Send to Student WhatsApp</button>
+        <button type="button" class="as-btn as-btn-outline" data-wa-text="{{ jp_msg }}" onclick="CMPUI.shareWhatsApp({text:this.dataset.waText})">📤 Share Any Contact</button>
+      {% else %}
+        <button type="button" class="as-btn as-btn-whatsapp" style="flex:1;" data-wa-text="{{ jp_msg }}" onclick="CMPUI.shareWhatsApp({text:this.dataset.waText})">💬 Share on WhatsApp (Choose Contact)</button>
+      {% endif %}
     </div>
   </div>
 </div>

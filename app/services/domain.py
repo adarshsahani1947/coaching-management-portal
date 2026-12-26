@@ -287,6 +287,28 @@ def mask_aadhaar_value(nid: Any, gender: Any = None) -> str:
     return "**** **** ****"
 
 
+def safe_whatsapp_phone(phone_or_rec: Any, record: Any = None) -> str:
+    """
+    Return a canonical 10-digit WhatsApp phone ONLY for non-female records.
+    Returns empty string ('') for Female students or already-masked numbers so
+    a female student's mobile number is NEVER prefilled in WhatsApp links or DOM.
+    """
+    target_rec = record if record is not None else phone_or_rec
+    if is_female_record(target_rec):
+        return ""
+    if isinstance(phone_or_rec, dict) or hasattr(phone_or_rec, "keys"):
+        try:
+            raw = str(phone_or_rec["phone"] or "").strip()
+        except Exception:
+            raw = ""
+    else:
+        raw = str(phone_or_rec or "").strip()
+    if not raw or "*" in raw:
+        return ""
+    norm, _ = normalize_mobile_10(raw, required=False)
+    return norm or ""
+
+
 def safe_student_contact(
     record: Any,
     field: Optional[str] = None,
@@ -1073,7 +1095,7 @@ def get_fee_row_with_student(conn: Any, fee_id: int) -> Optional[Dict[str, Any]]
     row = conn.execute(
         """
         SELECT f.*, s.name, s.username, s.father_name, s.school_class, s.batch,
-               s.roll_number, s.admission_number, s.phone, s.email
+               s.roll_number, s.admission_number, s.phone, s.email, s.gender
         FROM fees f
         JOIN students s ON s.id = f.student_id
         WHERE f.id = ?
@@ -1083,6 +1105,7 @@ def get_fee_row_with_student(conn: Any, fee_id: int) -> Optional[Dict[str, Any]]
     if not row:
         return None
     d = dict(row)
+    d["is_female"] = is_female_record(d)
     # Consolidate linked rows if this receipt belongs to a combined multi-month payment
     grp = str(d.get("receipt_group_id") or "").strip()
     rcpt = str(d.get("receipt_no") or "").strip()

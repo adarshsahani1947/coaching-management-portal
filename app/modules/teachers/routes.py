@@ -58,6 +58,7 @@ from app.services.domain import (
     mask_email_value,
     mask_phone_value,
     mask_sensitive,
+    safe_whatsapp_phone,
     paginate_items,
     review_marks_change_request,
     safe_float,
@@ -997,6 +998,8 @@ def teacher_fees() -> Any:
 
         just_paid_id = session.pop("just_paid_fee_id", None)
         just_paid_receipt = get_fee_row_with_student(conn, int(just_paid_id)) if just_paid_id else None
+        if just_paid_receipt:
+            just_paid_receipt["phone"] = safe_whatsapp_phone(just_paid_receipt.get("phone"), just_paid_receipt)
 
         q = (request.args.get("q") or "").strip()
         ledger_year = request.args.get("ledger_year", now.year, type=int) or now.year
@@ -1079,6 +1082,8 @@ def teacher_fees() -> Any:
                 per_page=DEFAULT_PAGE_SIZE,
             )
             fees_items = fees_pager["items"]
+            for _fi in fees_items:
+                _fi["phone"] = safe_whatsapp_phone(_fi.get("phone"), _fi)
         else:
             fees_pager = paginate_items([], page=1, per_page=DEFAULT_PAGE_SIZE)
             fees_items = []

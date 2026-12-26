@@ -152,11 +152,14 @@ def store_private_pdf(pdf_bytes: bytes, private_dir: str, prefix: str = "doc") -
 
 
 # 1. Admission Form PDF
-def build_admission_form_pdf(student: Dict[str, Any], cfg: Dict[str, Any], *, base_dir: Optional[str] = None) -> bytes:
+def build_admission_form_pdf(student: Dict[str, Any], cfg: Dict[str, Any], *, is_self: bool = False, base_dir: Optional[str] = None) -> bytes:
+    from app.services.domain import safe_student_contact
     st = get_pdf_styles()
     adm_no = str(student.get("admission_number") or "PENDING")
     id_type_label = get_id_type_label(student.get("id_type"))
     masked_id = mask_identity_number(student.get("national_id_plain") or student.get("national_id") or "")
+    safe_phone = safe_student_contact(student, "phone", is_self=is_self)
+    safe_email = safe_student_contact(student, "email", is_self=is_self)
     story = [
         Paragraph("STUDENT ADMISSION & ENROLLMENT FORM", st["ASDocType"]),
         Paragraph("Note: Aadhaar is strictly optional. Alternative valid identity documents are accepted.", st["ASMuted"]),
@@ -171,8 +174,8 @@ def build_admission_form_pdf(student: Dict[str, Any], cfg: Dict[str, Any], *, ba
             ("Gender", student.get("gender")),
             ("Class / Course", student.get("school_class")),
             ("Batch / Stream", f"{student.get('batch') or '-'} / {student.get('stream') or '-'}"),
-            ("Mobile Number", student.get("phone")),
-            ("Email Address", student.get("email")),
+            ("Mobile Number", safe_phone),
+            ("Email Address", safe_email),
             ("Optional Identity Document", f"{id_type_label}: {masked_id}" if masked_id else "Not Provided (Optional)"),
             ("Address", ", ".join(p for p in [student.get("address_line"), student.get("post_office"), student.get("city_block"), student.get("district"), student.get("state"), student.get("postal_code")] if p)),
             ("Admission Date", format_indian_date(student.get("admission_date"))),

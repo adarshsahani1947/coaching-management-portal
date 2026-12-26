@@ -55,6 +55,7 @@ from app.services.domain import (
     log_exception,
     normalize_mobile_10,
     safe_student_contact,
+    safe_whatsapp_phone,
 )
 
 
@@ -359,6 +360,10 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
     def _jinja_format_mobile10(val: Any) -> str:
         norm, _ = normalize_mobile_10(val, required=False)
         return norm or str(val or "")
+
+    @app.template_filter("wa_phone")
+    def _jinja_wa_phone(val_or_rec: Any, rec: Any = None) -> str:
+        return safe_whatsapp_phone(val_or_rec, rec)
 
     @app.template_filter("priv_phone")
     def _jinja_priv_phone(val_or_rec: Any, rec_or_self: Any = None, is_self: bool = False, allow_reveal: bool = False) -> str:

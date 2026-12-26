@@ -740,10 +740,20 @@
     });
   }
 
-  function shareWhatsApp(opts) {
-    opts = opts || {};
+  function shareWhatsApp(optsOrText, maybeUrl) {
+    var opts = {};
+    if (typeof optsOrText === 'string') {
+      var joined = optsOrText.trim();
+      if (maybeUrl) joined = joined ? (joined + '\n' + String(maybeUrl).trim()) : String(maybeUrl).trim();
+      opts = { text: joined, phone: '' };
+    } else {
+      opts = optsOrText || {};
+    }
     var text = String(opts.text || '').trim();
-    var rawPhone = String(opts.phone || '').replace(/\D/g, '');
+    var g = String(opts.gender || '').trim().toLowerCase();
+    var isFemale = (g === 'female' || g === 'f' || g === 'girl' || g === 'woman');
+    var rawStr = String(opts.phone || '');
+    var rawPhone = (isFemale || rawStr.indexOf('*') !== -1) ? '' : rawStr.replace(/\D/g, '');
     if (rawPhone.length === 11 && rawPhone.startsWith('0')) rawPhone = rawPhone.slice(1);
     if (rawPhone.length === 10) rawPhone = '91' + rawPhone;
     var base = rawPhone.length >= 11 ? ('https://wa.me/' + rawPhone) : 'https://wa.me/';

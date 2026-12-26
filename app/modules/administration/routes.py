@@ -94,6 +94,7 @@ from app.services.domain import (
     review_marks_change_request,
     safe_float,
     safe_student_contact,
+    safe_whatsapp_phone,
     save_marks_entries,
     save_validated_upload,
     search_rows_cached,
@@ -586,8 +587,19 @@ def admin_student_form(student_id: int | None = None) -> Any:
             mother_name = (request.form.get("mother_name") or "").strip().upper()
             dob = (request.form.get("dob") or "").strip()
             gender = (request.form.get("gender") or "").strip()
-            phone, p_err = validate_phone(request.form.get("phone"), required=False)
-            emergency_phone, ep_err = validate_phone(request.form.get("emergency_phone"), required=False)
+            phone_raw = (request.form.get("phone") or "").strip()
+            ephone_raw = (request.form.get("emergency_phone") or "").strip()
+            if student_id and is_female_record(student):
+                phone = str(student.get("phone") or "") if not phone_raw else None
+                emergency_phone = str(student.get("emergency_phone") or "") if not ephone_raw else None
+                p_err = ep_err = None
+                if phone_raw:
+                    phone, p_err = validate_phone(phone_raw, required=False)
+                if ephone_raw:
+                    emergency_phone, ep_err = validate_phone(ephone_raw, required=False)
+            else:
+                phone, p_err = validate_phone(phone_raw, required=False)
+                emergency_phone, ep_err = validate_phone(ephone_raw, required=False)
             email = (request.form.get("email") or "").strip().lower()
             national_id, nid_err = validate_aadhaar_12(request.form.get("national_id"), required=False)
             school_class = (request.form.get("school_class") or "").strip()
@@ -2004,6 +2016,8 @@ def admin_fees() -> Any:
 
         just_paid_id = session.pop("just_paid_fee_id", None)
         just_paid_receipt = get_fee_row_with_student(conn, int(just_paid_id)) if just_paid_id else None
+        if just_paid_receipt:
+            just_paid_receipt["phone"] = safe_whatsapp_phone(just_paid_receipt.get("phone"), just_paid_receipt)
 
         q = (request.args.get("q") or "").strip()
         period_filter = (request.args.get("period") or "").strip()
@@ -2055,6 +2069,8 @@ def admin_fees() -> Any:
                 search_id=search_id,
             )
             matrix_rows = matrix_pager["items"]
+            for _mr in matrix_rows:
+                _mr["phone"] = safe_whatsapp_phone(_mr.get("phone"), _mr)
         else:
             matrix = {"year": ledger_year, "month_mode": ledger_month, "rows": [], "total_collected": 0.0, "paid_students": 0, "unpaid_students": 0}
             matrix_pager = paginate_items([], page=1, per_page=DEFAULT_PAGE_SIZE)
@@ -2097,6 +2113,8 @@ def admin_fees() -> Any:
                 per_page=DEFAULT_PAGE_SIZE,
             )
             fees_items = fees_pager["items"]
+            for _fi in fees_items:
+                _fi["phone"] = safe_whatsapp_phone(_fi.get("phone"), _fi)
         else:
             fees_pager = paginate_items([], page=1, per_page=DEFAULT_PAGE_SIZE)
             fees_items = []
@@ -2958,6 +2976,8 @@ def admin_admit_cards() -> Any:
             search_id=search_id,
             id_key="student_id",
         )
+        for _ar in pager["items"]:
+            _ar["phone"] = safe_whatsapp_phone(_ar.get("phone"), _ar)
     finally:
         conn.close()
     return render_template(

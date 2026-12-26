@@ -1,127 +1,311 @@
 {% extends "layout/base.html" %}
+{% from "components/ui.html" import kpi_card %}
 {% block title %}Admin Control Center — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/pages/control_center.css') }}" />
+{% endblock %}
 {% block content %}
-<div class="as-page-head">
+{% set _ns = namespace(total=0, enabled=0) %}
+{% for _cat, _items in grouped_flags.items() %}
+  {% for _f in _items %}
+    {% set _ns.total = _ns.total + 1 %}
+    {% if _f.enabled %}{% set _ns.enabled = _ns.enabled + 1 %}{% endif %}
+  {% endfor %}
+{% endfor %}
+
+<div class="cmp-page-head">
   <div>
-    <h1>🎛️ Admin Control Center &amp; Feature Flags</h1>
-    <p class="as-page-sub">Every toggle is database-backed, role-scoped, audited, and enforced at the backend API level. Security-critical protections cannot be disabled here.</p>
+    <h1>Admin Control Center</h1>
+    <p class="cmp-page-sub">Database-backed feature flags, role-scoped access policies &amp; audited operational limits enforced on Web and APIs.</p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
-    <a class="as-btn as-btn-outline" href="{{ url_for('privacy.admin_privacy_console') }}">🛡️ Privacy Console</a>
-    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_modules') }}">Legacy Modules</a>
+    <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ url_for('privacy.admin_privacy_console') }}">🛡️ Privacy Console</a>
+    <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('admin.admin_modules') }}">⚙️ Legacy Modules</a>
   </div>
 </div>
 
+<!-- Real-Data KPI Row -->
+<div class="cmp-kpi-grid">
+  {{ kpi_card('Active Feature Flags', (_ns.enabled|string) ~ ' / ' ~ (_ns.total|string), (_ns.total - _ns.enabled)|string ~ ' currently disabled', '🎛️', 'lavender') }}
+  {{ kpi_card('Policy Controls', policies|length, 'Operational limits & rules', '📋', 'yellow') }}
+  {{ kpi_card('Admin TOTP MFA', 'Enabled' if mfa.enabled else 'Off', (mfa.recovery_remaining|string ~ ' recovery codes left') if mfa.enabled else 'Recommended for security', '🔐', 'mint' if mfa.enabled else 'pink') }}
+  {{ kpi_card('Audit Changes', history|length, 'Recent flag transitions', '📜', 'pink') }}
+</div>
+
 <!-- Admin TOTP MFA Card -->
-<section class="as-card" style="margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
-  <div>
-    <h3 style="margin:0;">🔐 Administrator Two-Factor Authentication (TOTP MFA)</h3>
-    <div class="as-page-sub">
-      Status:
-      {% if mfa.enabled %}
-        <span class="as-badge as-badge-success">Enabled</span> ({{ mfa.recovery_remaining }} recovery codes left)
-      {% else %}
-        <span class="as-badge as-badge-warning">Not Enrolled</span> — Recommended for production administrators.
-      {% endif %}
+<section class="cmp-card cc-mfa-card {{ 'is-enabled' if mfa.enabled else '' }}">
+  <div class="cc-mfa-left">
+    <span class="cc-mfa-icon" aria-hidden="true">{{ '🛡️' if mfa.enabled else '🔐' }}</span>
+    <div style="min-width:0;">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <h2 style="margin:0;font-size:1.02rem;">Administrator Two-Factor Authentication (TOTP MFA)</h2>
+        {% if mfa.enabled %}
+          <span class="cmp-badge cmp-badge-success">Enabled</span>
+        {% else %}
+          <span class="cmp-badge cmp-badge-warning">Not Enrolled</span>
+        {% endif %}
+      </div>
+      <p style="margin:4px 0 0;font-size:0.84rem;color:var(--text-secondary);">
+        {% if mfa.enabled %}
+          Your administrator account is protected with TOTP verification ({{ mfa.recovery_remaining }} backup recovery code{{ '' if mfa.recovery_remaining == 1 else 's' }} remaining).
+        {% else %}
+          Protect administrative logins with Google Authenticator, Microsoft Authenticator, or Authy.
+        {% endif %}
+      </p>
     </div>
   </div>
   <form method="POST" style="display:flex;gap:8px;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
     {% if mfa.enabled %}
-    <button type="submit" name="action" value="mfa_disable" class="as-btn as-btn-outline as-btn-sm" onclick="return confirm('Disable MFA on your administrator account?')">Disable MFA</button>
+      <button type="submit" name="action" value="mfa_disable" class="cmp-btn cmp-btn-danger cmp-btn-sm" onclick="return confirm('Disable MFA on your administrator account?')">Disable MFA</button>
     {% else %}
-    <button type="submit" name="action" value="mfa_start" class="as-btn as-btn-primary as-btn-sm">Enable TOTP MFA</button>
+      <button type="submit" name="action" value="mfa_start" class="cmp-btn cmp-btn-primary cmp-btn-sm">Enable TOTP MFA</button>
     {% endif %}
   </form>
 </section>
 
-<!-- Feature Flags Form -->
-<form method="POST" class="as-card" style="margin-bottom:16px;">
+<!-- Feature Flags Matrix -->
+<form method="POST" class="cmp-card" id="ccFlagsForm">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
   <input type="hidden" name="action" value="save_all_flags" />
-  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
-    <h2 style="margin:0;">Database-Backed Feature Flags (26 Controls)</h2>
-    <button type="submit" class="as-btn as-btn-primary" onclick="return confirm('Save feature flag changes and apply immediately across Web and REST APIs?')">💾 Save All Feature Flags</button>
+
+  <div class="cmp-card-title" style="margin-bottom:14px;">
+    <h2>Feature Flags &amp; Role Scope ({{ _ns.total }} Controls)</h2>
+    <span class="cmp-badge cmp-badge-primary tabular-nums" id="ccLiveCountBadge">{{ _ns.enabled }} / {{ _ns.total }} Active</span>
   </div>
-  {% for cat, items in grouped_flags.items() %}
-  <h3 style="margin:18px 0 10px;border-bottom:1px solid var(--as-border-subtle);padding-bottom:4px;">{{ cat }}</h3>
-  <div class="saas-flag-grid">
-    {% for f in items %}
-    <div class="saas-flag-card">
-      <div class="saas-flag-head">
-        <div>
-          <div class="saas-flag-title">{{ f.title }}</div>
-          <div class="saas-flag-key">{{ f.key }}</div>
-        </div>
-        <label class="saas-switch" aria-label="Toggle {{ f.title }}">
-          <input type="checkbox" name="flag_{{ f.key }}" value="1" {{ 'checked' if f.enabled else '' }} />
-          <span class="saas-slider"></span>
-        </label>
+
+  <!-- Search + Status + Category Filters -->
+  <div class="cc-toolbar">
+    <div class="cc-toolbar-top">
+      <input type="search" id="ccFlagSearch" class="cmp-input cc-search" placeholder="Search flags by title, key, or description…" autocomplete="off" />
+      <div class="cc-pill-tabs" role="tablist" aria-label="Filter flags by status">
+        <button type="button" class="cc-pill-btn is-active" data-cc-status="all">All</button>
+        <button type="button" class="cc-pill-btn" data-cc-status="enabled">Enabled</button>
+        <button type="button" class="cc-pill-btn" data-cc-status="disabled">Disabled</button>
       </div>
-      <div style="font-size:0.8rem;color:var(--as-muted);">{{ f.description }}</div>
-      <div class="saas-role-chips">
-        {% for r in all_roles %}
-        <label class="saas-role-chip">
-          <input type="checkbox" name="roles_{{ f.key }}" value="{{ r }}" {{ 'checked' if r in f.allowed_roles else '' }} />
-          {{ r|title }}
-        </label>
+    </div>
+    <div class="cc-pill-tabs" aria-label="Filter flags by category">
+      <button type="button" class="cc-pill-btn is-active" data-cc-cat="all">All Categories ({{ _ns.total }})</button>
+      {% for cat, items in grouped_flags.items() %}
+        <button type="button" class="cc-pill-btn" data-cc-cat="{{ cat }}">{{ cat }} ({{ items|length }})</button>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div id="ccFlagsContainer">
+    {% for cat, items in grouped_flags.items() %}
+    <div class="cc-cat-block" data-cc-cat-block="{{ cat }}">
+      <div class="cc-cat-head">
+        <h3>{{ cat }}</h3>
+        <span class="cmp-badge">{{ items|length }}</span>
+      </div>
+      <div class="cc-flag-grid">
+        {% for f in items %}
+        <div class="cc-flag-card {{ 'is-enabled' if f.enabled else '' }}"
+             data-cc-card="1"
+             data-cc-cat="{{ cat }}"
+             data-cc-enabled="{{ '1' if f.enabled else '0' }}"
+             data-cc-search="{{ (f.title ~ ' ' ~ f.key ~ ' ' ~ f.description ~ ' ' ~ cat)|lower }}">
+          <div class="cc-flag-head">
+            <div style="min-width:0;">
+              <div class="cc-flag-title">{{ f.title }}</div>
+              <code class="cc-flag-key">{{ f.key }}</code>
+            </div>
+            <label class="cc-switch" aria-label="Toggle {{ f.title }}">
+              <input type="checkbox" class="cc-flag-toggle" name="flag_{{ f.key }}" value="1" {{ 'checked' if f.enabled else '' }} />
+              <span class="cc-switch-track"></span>
+            </label>
+          </div>
+          <div class="cc-flag-desc">{{ f.description }}</div>
+          <div class="cc-roles-label">Allowed Roles</div>
+          <div class="cc-role-chips">
+            {% for r in all_roles %}
+            <label class="cc-role-chip">
+              <input type="checkbox" name="roles_{{ f.key }}" value="{{ r }}" {{ 'checked' if r in f.allowed_roles else '' }} />
+              <span>{{ r|title }}</span>
+            </label>
+            {% endfor %}
+          </div>
+          <div class="cc-flag-meta">
+            Updated by {{ f.updated_by }}{% if f.updated_at %} &bull; {{ f.updated_at[:16].replace('T',' ') }} UTC{% endif %}
+          </div>
+        </div>
         {% endfor %}
       </div>
-      <div style="font-size:0.7rem;color:var(--as-muted);">Updated by {{ f.updated_by }} {% if f.updated_at %}&bull; {{ f.updated_at[:16].replace('T',' ') }} UTC{% endif %}</div>
     </div>
     {% endfor %}
   </div>
-  {% endfor %}
+
+  <div class="cc-empty-filter" id="ccEmptyFilter">No feature flags match your current search or filter.</div>
+
+  <div class="cc-save-bar">
+    <div class="cc-save-status">
+      <strong class="tabular-nums" id="ccBarEnabled">{{ _ns.enabled }}</strong> of <strong class="tabular-nums">{{ _ns.total }}</strong> flags enabled
+      <span id="ccUnsavedTag" class="cmp-badge cmp-badge-warning" style="display:none;margin-left:6px;">Unsaved changes</span>
+    </div>
+    <button type="submit" class="cmp-btn cmp-btn-primary" onclick="return confirm('Save feature flag changes and apply immediately across Web and REST APIs?')">💾 Save All Feature Flags</button>
+  </div>
 </form>
 
-<!-- System Policies -->
-<form method="POST" class="as-card" style="margin-bottom:16px;">
+<!-- System Policies & Operational Limits -->
+<form method="POST" class="cmp-card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
   <input type="hidden" name="action" value="save_policies" />
-  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-    <h2 style="margin:0;">System Policies &amp; Operational Limits</h2>
-    <button type="submit" class="as-btn as-btn-secondary">💾 Save Policies</button>
+  <div class="cmp-card-title" style="margin-bottom:14px;">
+    <h2>System Policies &amp; Operational Limits</h2>
+    <button type="submit" class="cmp-btn cmp-btn-secondary cmp-btn-sm">💾 Save Policies</button>
   </div>
-  <div class="as-form-grid">
+  <div class="cc-policy-grid">
     {% for p in policies %}
-    <div class="as-field">
-      <label for="pol_{{ p.key }}">{{ p.label }} <small class="as-page-sub">[{{ p.group }}]</small></label>
+    <div class="cc-policy-field">
+      <div class="cc-policy-top">
+        <label for="pol_{{ p.key }}">{{ p.label }}</label>
+        <span class="cmp-badge" style="font-size:0.68rem;">{{ p.group }}</span>
+      </div>
       {% if p.type == 'bool' %}
-        <select id="pol_{{ p.key }}" name="policy_{{ p.key }}">
+        <select id="pol_{{ p.key }}" name="policy_{{ p.key }}" class="cmp-select">
           <option value="1" {{ 'selected' if p.value == '1' else '' }}>Enabled</option>
           <option value="0" {{ 'selected' if p.value != '1' else '' }}>Disabled</option>
         </select>
       {% elif p.type == 'choice' %}
-        <select id="pol_{{ p.key }}" name="policy_{{ p.key }}">
+        <select id="pol_{{ p.key }}" name="policy_{{ p.key }}" class="cmp-select">
           {% for ch in p.choices %}
-          <option value="{{ ch }}" {{ 'selected' if p.value == ch else '' }}>{{ ch|replace('_',' ')|title }}</option>
+            <option value="{{ ch }}" {{ 'selected' if p.value == ch else '' }}>{{ ch|replace('_',' ')|title }}</option>
           {% endfor %}
         </select>
       {% elif p.type in ('int', 'float') %}
-        <input id="pol_{{ p.key }}" name="policy_{{ p.key }}" type="number" step="{{ '0.01' if p.type == 'float' else '1' }}" min="{{ p.min }}" max="{{ p.max }}" value="{{ p.value }}" />
+        <input id="pol_{{ p.key }}" name="policy_{{ p.key }}" class="cmp-input tabular-nums" type="number" step="{{ '0.01' if p.type == 'float' else '1' }}" min="{{ p.min }}" max="{{ p.max }}" value="{{ p.value }}" />
+        <div class="cc-policy-hint tabular-nums">Allowed range: {{ p.min }} – {{ p.max }}</div>
       {% else %}
-        <input id="pol_{{ p.key }}" name="policy_{{ p.key }}" type="text" value="{{ p.value }}" />
+        <input id="pol_{{ p.key }}" name="policy_{{ p.key }}" class="cmp-input" type="text" value="{{ p.value }}" />
       {% endif %}
     </div>
     {% endfor %}
   </div>
 </form>
 
-<!-- Feature Flag Change History -->
-<section class="as-card">
-  <h2 style="margin-top:0;">Audit Change History</h2>
-  <table class="as-table">
-    <thead><tr><th>Time (UTC)</th><th>Flag</th><th>Change</th><th>Actor</th></tr></thead>
-    <tbody>
-      {% for h in history %}
-      <tr>
-        <td>{{ h.changed_at }}</td>
-        <td><code>{{ h.flag_key }}</code></td>
-        <td>{{ 'ON' if h.old_enabled == 1 else ('OFF' if h.old_enabled == 0 else 'NEW') }} &rarr; <strong>{{ 'ON' if h.new_enabled == 1 else 'OFF' }}</strong></td>
-        <td>{{ h.changed_by }} ({{ h.changed_role }})</td>
-      </tr>
-      {% else %}<tr><td colspan="4">No flag changes recorded yet.</td></tr>{% endfor %}
-    </tbody>
-  </table>
+<!-- Feature Flag Audit Change History -->
+<section class="cmp-card">
+  <div class="cmp-card-title">
+    <h2>Audit Change History</h2>
+    <span class="cmp-badge">{{ history|length }} Event{{ '' if history|length == 1 else 's' }}</span>
+  </div>
+  <div class="cmp-table-wrap">
+    <table class="cmp-table">
+      <thead>
+        <tr>
+          <th>Time (UTC)</th>
+          <th>Flag</th>
+          <th>Transition</th>
+          <th>Actor</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for h in history %}
+        <tr>
+          <td class="tabular-nums" style="white-space:nowrap;">{{ h.changed_at }}</td>
+          <td><code class="cc-flag-key" style="margin:0;">{{ h.flag_key }}</code></td>
+          <td style="white-space:nowrap;">
+            {% if h.old_enabled == 1 %}
+              <span class="cmp-badge cmp-badge-success">ON</span>
+            {% elif h.old_enabled == 0 %}
+              <span class="cmp-badge cmp-badge-danger">OFF</span>
+            {% else %}
+              <span class="cmp-badge cmp-badge-primary">NEW</span>
+            {% endif %}
+            <span style="margin:0 4px;color:var(--text-muted);">→</span>
+            {% if h.new_enabled == 1 %}
+              <span class="cmp-badge cmp-badge-success">ON</span>
+            {% else %}
+              <span class="cmp-badge cmp-badge-danger">OFF</span>
+            {% endif %}
+          </td>
+          <td><strong>{{ h.changed_by }}</strong> <span style="color:var(--text-muted);font-size:0.8rem;">({{ h.changed_role }})</span></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:20px;">No flag changes recorded yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </section>
+{% endblock %}
+{% block extra_js %}
+<script nonce="{{ csp_nonce }}">
+(function () {
+  var searchEl = document.getElementById('ccFlagSearch');
+  var form = document.getElementById('ccFlagsForm');
+  var emptyEl = document.getElementById('ccEmptyFilter');
+  var badgeEl = document.getElementById('ccLiveCountBadge');
+  var barEl = document.getElementById('ccBarEnabled');
+  var unsavedEl = document.getElementById('ccUnsavedTag');
+  if (!form) return;
+
+  var activeStatus = 'all';
+  var activeCat = 'all';
+  var totalCards = form.querySelectorAll('[data-cc-card]').length;
+
+  function applyFilters() {
+    var q = (searchEl ? searchEl.value : '').trim().toLowerCase();
+    var shown = 0;
+    form.querySelectorAll('[data-cc-cat-block]').forEach(function (blk) {
+      var blkCat = blk.getAttribute('data-cc-cat-block');
+      var blkVisible = 0;
+      blk.querySelectorAll('[data-cc-card]').forEach(function (card) {
+        var isEn = card.getAttribute('data-cc-enabled') === '1';
+        var hay = card.getAttribute('data-cc-search') || '';
+        var matchCat = (activeCat === 'all' || blkCat === activeCat);
+        var matchStatus = (activeStatus === 'all' || (activeStatus === 'enabled' && isEn) || (activeStatus === 'disabled' && !isEn));
+        var matchQ = (!q || hay.indexOf(q) !== -1);
+        var ok = matchCat && matchStatus && matchQ;
+        card.style.display = ok ? '' : 'none';
+        if (ok) { blkVisible++; shown++; }
+      });
+      blk.style.display = blkVisible > 0 ? '' : 'none';
+    });
+    if (emptyEl) emptyEl.style.display = shown === 0 ? 'block' : 'none';
+  }
+
+  function updateCounts(markDirty) {
+    var on = form.querySelectorAll('.cc-flag-toggle:checked').length;
+    if (badgeEl) badgeEl.textContent = on + ' / ' + totalCards + ' Active';
+    if (barEl) barEl.textContent = String(on);
+    if (markDirty && unsavedEl) unsavedEl.style.display = 'inline-flex';
+  }
+
+  form.querySelectorAll('.cc-flag-toggle').forEach(function (chk) {
+    chk.addEventListener('change', function () {
+      var card = chk.closest('[data-cc-card]');
+      if (card) {
+        card.classList.toggle('is-enabled', chk.checked);
+        card.setAttribute('data-cc-enabled', chk.checked ? '1' : '0');
+      }
+      updateCounts(true);
+      applyFilters();
+    });
+  });
+
+  form.querySelectorAll('.cc-role-chip input').forEach(function (chk) {
+    chk.addEventListener('change', function () { if (unsavedEl) unsavedEl.style.display = 'inline-flex'; });
+  });
+
+  if (searchEl) searchEl.addEventListener('input', applyFilters);
+
+  form.querySelectorAll('[data-cc-status]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      activeStatus = btn.getAttribute('data-cc-status') || 'all';
+      form.querySelectorAll('[data-cc-status]').forEach(function (b) { b.classList.toggle('is-active', b === btn); });
+      applyFilters();
+    });
+  });
+
+  form.querySelectorAll('[data-cc-cat]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      activeCat = btn.getAttribute('data-cc-cat') || 'all';
+      form.querySelectorAll('[data-cc-cat]').forEach(function (b) { b.classList.toggle('is-active', b === btn); });
+      applyFilters();
+    });
+  });
+})();
+</script>
 {% endblock %}
