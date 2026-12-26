@@ -35,6 +35,46 @@ if str(ROOT) not in sys.path:
 
 REQUIRED_MODULES = ("flask", "werkzeug", "jinja2", "cryptography", "reportlab", "openpyxl", "tzdata", "pypdf")
 
+_FORBIDDEN_PREDICTABLE_PASSWORDS = {
+    "admin", "admin123", "admin@123", "password", "password123",
+    "123456", "12345678", "developer", "developer@2026", "changeme",
+    "root", "qwerty", "test1234",
+}
+
+
+def _detect_default_env() -> str:
+    if os.environ.get("PYTHONANYWHERE_DOMAIN") or os.environ.get("PYTHONANYWHERE_SITE"):
+        return "production"
+    if os.environ.get("AS_ENV", "").strip().lower() in ("prod", "production"):
+        return "production"
+    if os.environ.get("FLASK_ENV", "").strip().lower() in ("prod", "production"):
+        return "production"
+    return "development"
+
+
+def _validate_password(pw: str, min_len: int) -> str:
+    """Return error message if password is invalid/weak, else empty string."""
+    s = (pw or "").strip()
+    if not s:
+        return f"Password cannot be blank (minimum {min_len} characters required)."
+    if len(s) < min_len:
+        return f"Password must be at least {min_len} characters (got {len(s)})."
+    if s.lower() in _FORBIDDEN_PREDICTABLE_PASSWORDS:
+        return "Password is too common/predictable. Please choose a stronger passphrase."
+    return ""
+
+
+def _prompt_password(label: str, min_len: int, *, allow_blank_auto: bool = False) -> tuple[str, bool]:
+    """Prompt until a valid password is entered (or auto-generate when allowed)."""
+    while True:
+        val = getpass.getpass(f"{label}: ").strip()
+        if not val and allow_blank_auto:
+            return secrets.token_urlsafe(14), True
+        err = _validate_password(val, min_len)
+        if not err:
+            return val, False
+        print(f"  ✗ {err}")
+
 
 def check_dependencies() -> list[str]:
     missing = []
@@ -239,7 +279,39 @@ def run_install(args: argparse.Namespace) -> int:
         return 1
 
     ni = args.non_interactive
-    generated_dev_pw = secrets.token_urlsafe(12)
+    eff_env = args.env or _detect_default_env()
+    min_pw = 10 if eff_env == "production" else 8
+
+    if eff_env == "production" and not args.env:
+        print("Detected production environment (PythonAnywhere/AS_ENV). Enforcing >= 10-character strong passwords.")
+
+    generated_dev_pw = secrets.token_urlsafe(14)
+    dev_was_generated = False
+
+    raw_admin_pw = args.admin_password or (os.environ.get("INITIAL_ADMIN_PASSWORD") or "" if ni else "")
+    if not raw_admin_pw and not ni:
+        raw_admin_pw, _ = _prompt_password(f"Administrator password (min {min_pw} chars, strong)", min_pw, allow_blank_auto=False)
+    admin_pw_err = _validate_password(raw_admin_pw, min_pw)
+    if admin_pw_err:
+        print(f"ERROR: Administrator password invalid — {admin_pw_err}")
+        return 1
+
+    raw_dev_pw = args.dev_password or (os.environ.get("CODER_PASSWORD") or "" if ni else "")
+    if not raw_dev_pw:
+        if ni:
+            raw_dev_pw = generated_dev_pw
+            dev_was_generated = True
+        else:
+            raw_dev_pw, dev_was_generated = _prompt_password(
+                f"Developer console password (min {min_pw} chars, or leave blank to auto-generate)",
+                min_pw,
+                allow_blank_auto=True,
+            )
+    dev_pw_err = _validate_password(raw_dev_pw, min_pw)
+    if dev_pw_err:
+        print(f"ERROR: Developer password invalid — {dev_pw_err}")
+        return 1
+
     values: Dict[str, Any] = {
         "app_name": args.app_name or (os.environ.get("APP_NAME") or "Coaching Management Portal" if ni else _prompt("Application name", "Coaching Management Portal")),
         "centre_name": args.centre_name or (os.environ.get("CENTRE_NAME") or "My Coaching Institute" if ni else _prompt("Coaching centre name", "My Coaching Institute")),
@@ -248,9 +320,9 @@ def run_install(args: argparse.Namespace) -> int:
         "branch_code": (args.branch_code or "HQ").upper(),
         "admin_username": args.admin_username or (os.environ.get("INITIAL_ADMIN_USERNAME") or "admin" if ni else _prompt("Initial admin username", "admin")),
         "admin_email": args.admin_email or (os.environ.get("INITIAL_ADMIN_EMAIL") or "" if ni else _prompt("Administrator email", "")),
-        "admin_password": args.admin_password or (os.environ.get("INITIAL_ADMIN_PASSWORD") or "" if ni else _prompt("Administrator password (min 8/10 chars)", secret=True)),
+        "admin_password": raw_admin_pw,
         "dev_username": args.dev_username or os.environ.get("CODER_USERNAME") or "developer",
-        "dev_password": args.dev_password or os.environ.get("CODER_PASSWORD") or (generated_dev_pw if ni else _prompt("Developer console password (leave blank to auto-generate)", "") or generated_dev_pw),
+        "dev_password": raw_dev_pw,
         "db_path": args.db_path or str(target_root / "storage" / "as_institute.sqlite3"),
         "exam_db_path": args.exam_db_path or str(target_root / "storage" / "as_exams.sqlite3"),
         "default_lang": (args.default_lang or ("en" if ni else _prompt("Default language (en/hi)", "en"))).lower(),
@@ -259,7 +331,7 @@ def run_install(args: argparse.Namespace) -> int:
         "admission_prefix": (args.admission_prefix or "ASI").upper(),
         "admission_format": args.admission_format or "{yy}{seq:03d}",
         "timeout_sec": int(args.timeout_sec or 600),
-        "env": args.env or "production",
+        "env": eff_env,
         "smtp_host": args.smtp_host or ("" if ni else _prompt("Optional SMTP host", "")),
         "smtp_port": int(args.smtp_port or 587),
         "smtp_user": args.smtp_user or "",
@@ -272,10 +344,6 @@ def run_install(args: argparse.Namespace) -> int:
 
     if values["default_lang"] not in ("en", "hi"):
         values["default_lang"] = "en"
-    min_pw = 10 if values["env"] == "production" else 8
-    if len(values["admin_password"]) < min_pw:
-        print(f"ERROR: Administrator password must be at least {min_pw} characters for {values['env']}.")
-        return 1
 
     # Verify runtime directories & write permissions
     storage_dir = target_root / "storage"
@@ -297,6 +365,8 @@ def run_install(args: argparse.Namespace) -> int:
     _write_secret_key_if_missing(target_root, flask_secret)
 
     # Generate config/institute.cfg & config/secrets.cfg from example templates
+    # Always rewrite if .installed.lock is absent so retrying after an interrupted run never reuses stale broken configs.
+    rewrite_cfg = args.force_reinstall or (not lock_file.exists())
     inst_cfg_dest = target_root / "config" / "institute.cfg"
     sec_cfg_dest = target_root / "config" / "secrets.cfg"
     created_inst_cfg = _write_cfg_from_template(
@@ -308,7 +378,7 @@ def run_install(args: argparse.Namespace) -> int:
             "INSTITUTE_EMAIL": values["admin_email"] or "contact@example.com",
             "DEFAULT_LANGUAGE": values["default_lang"],
         },
-        force=args.force_reinstall,
+        force=rewrite_cfg,
     )
     sec_overrides = {
         "FLASK_SECRET_KEY": flask_secret,
@@ -320,7 +390,7 @@ def run_install(args: argparse.Namespace) -> int:
         "CODER_USERNAME": values["dev_username"],
         "CODER_PASSWORD": values["dev_password"],
         "CODER_EMAIL": values["admin_email"] or "developer@example.com",
-        "ALLOW_TEST_OTP": "false" if values["env"] == "production" else "false",
+        "ALLOW_TEST_OTP": "false",
         "SMTP_HOST": values["smtp_host"] or "smtp.gmail.com",
         "SMTP_PORT": str(values["smtp_port"]),
         "SMTP_USER": values["smtp_user"],
@@ -332,12 +402,14 @@ def run_install(args: argparse.Namespace) -> int:
         ROOT / "config" / "secrets.example.cfg",
         sec_cfg_dest,
         sec_overrides,
-        force=args.force_reinstall,
+        force=rewrite_cfg,
     )
 
     # Set env vars so schema/migration initialize target DBs cleanly
     os.environ["AS_DB_PATH"] = values["db_path"]
     os.environ["EXAM_DB_PATH"] = values["exam_db_path"]
+    os.environ["FLASK_SECRET_KEY"] = flask_secret
+    os.environ["MASTER_KEY"] = master_key
     os.environ["INITIAL_ADMIN_USERNAME"] = values["admin_username"]
     os.environ["INITIAL_ADMIN_PASSWORD"] = values["admin_password"]
     os.environ["CODER_USERNAME"] = values["dev_username"]
@@ -432,6 +504,8 @@ def run_install(args: argparse.Namespace) -> int:
     print(f"  Main DB              : {values['db_path']}")
     print(f"  Exam DB              : {values['exam_db_path'] if values['enable_mock_tests'] else '(disabled)'}")
     print(f"  Lock marker          : {lock_file}")
+    if dev_was_generated:
+        print(f"  Generated Dev Pass   : {values['dev_password']}  (save this now — shown once!)")
     if target_root == ROOT:
         print(f"  WSGI smoke check     : {'PASS' if wsgi_ok else 'CHECK LOGS'}")
 
@@ -463,7 +537,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--admission-prefix", default="ASI")
     p.add_argument("--admission-format", default="{yy}{seq:03d}")
     p.add_argument("--timeout-sec", type=int, default=600)
-    p.add_argument("--env", default="development", choices=("development", "production"))
+    p.add_argument("--env", default="", choices=("", "development", "production"))
     p.add_argument("--smtp-host", default="")
     p.add_argument("--smtp-port", type=int, default=587)
     p.add_argument("--smtp-user", default="")

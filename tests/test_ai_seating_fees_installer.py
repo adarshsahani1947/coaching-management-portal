@@ -341,3 +341,68 @@ def test_install_py_creates_configs_dbs_and_prints_pa_guide(tmp_path: Path):
     assert "PYTHONANYWHERE DEPLOYMENT GUIDE" in res.stdout
     assert "WSGI CONFIGURATION FILE" in res.stdout
     assert "/static/" in res.stdout
+
+
+def test_install_py_pythonanywhere_autodetects_prod_and_rejects_weak_pw(tmp_path: Path):
+    installer = str(Path(__file__).resolve().parents[1] / "install.py")
+    env = dict(os.environ)
+    env["PYTHONANYWHERE_DOMAIN"] = "pythonanywhere.com"
+    env.pop("AS_ENV", None)
+
+    # 1. Weak/short admin password fails cleanly without traceback or lock file
+    bad_dir = tmp_path / "pa_bad"
+    bad_dir.mkdir()
+    r_bad = subprocess.run(
+        [
+            sys.executable,
+            installer,
+            "--non-interactive",
+            "--target-dir",
+            str(bad_dir),
+            "--admin-username",
+            "Admin",
+            "--admin-password",
+            "Admin@123",
+            "--dev-password",
+            "StrongDevPass@2026",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env=env,
+        check=False,
+    )
+    assert r_bad.returncode == 1
+    assert "Traceback" not in (r_bad.stdout + r_bad.stderr)
+    assert "at least 10" in (r_bad.stdout + r_bad.stderr)
+    assert not (bad_dir / ".installed.lock").exists()
+
+    # 2. Strong >=10 char passwords succeed automatically under PYTHONANYWHERE_DOMAIN
+    ok_dir = tmp_path / "pa_ok"
+    ok_dir.mkdir()
+    r_ok = subprocess.run(
+        [
+            sys.executable,
+            installer,
+            "--non-interactive",
+            "--target-dir",
+            str(ok_dir),
+            "--centre-name",
+            "KM Campus, Banwaripur",
+            "--admin-username",
+            "Admin",
+            "--admin-password",
+            "KmAdmin@2026!",
+            "--dev-password",
+            "KmDev@2026!Strong",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=45,
+        env=env,
+        check=False,
+    )
+    assert r_ok.returncode == 0, r_ok.stdout + "\n" + r_ok.stderr
+    assert (ok_dir / ".installed.lock").is_file()
+    assert (ok_dir / "config" / "secrets.cfg").is_file()
+    assert "Detected production environment" in r_ok.stdout
