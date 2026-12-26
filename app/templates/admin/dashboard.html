@@ -24,6 +24,28 @@
   {{ kpi_card('Fees (' ~ current_period ~ ')', currency_symbol ~ ("%.0f"|format(stats.fees_collected_month)), stats.fees_paid_month ~ ' paid  •  ' ~ stats.fees_unpaid_month ~ ' due', '💳', 'yellow') }}
 </div>
 
+<!-- Smart Needs-Attention Action Strip -->
+{% if stats.pending_admissions > 0 or stats.not_marked_today > 0 %}
+<div class="cmp-card" style="padding:12px 16px;margin-bottom:16px;border-left:4px solid var(--yellow);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+  <div style="display:flex;align-items:center;gap:8px;font-weight:800;font-size:0.88rem;color:var(--text-primary);">
+    <span>⚡</span> Needs Attention Today
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    {% if stats.pending_admissions > 0 %}
+      <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('admin.admin_admissions') }}">
+        Review {{ stats.pending_admissions }} Pending Approval{{ '' if stats.pending_admissions == 1 else 's' }} →
+      </a>
+    {% endif %}
+    {% if stats.not_marked_today > 0 %}
+      <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('admin.admin_attendance') }}">
+        Mark {{ stats.not_marked_today }} Unmarked Attendance →
+      </a>
+    {% endif %}
+    <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ url_for('control_center.admin_control_center') }}">🤖 AI &amp; Control Center</a>
+  </div>
+</div>
+{% endif %}
+
 <!-- SaaS Analytics Bento (100% Real DB Aggregates via CMPCharts SVG) -->
 {% set att_total = (stats.present_today + stats.absent_today + stats.not_marked_today) %}
 {% set att_pct = ((stats.present_today / att_total) * 100)|round(0)|int if att_total > 0 else 0 %}

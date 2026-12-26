@@ -204,6 +204,8 @@ def get_authorized_ai_context(role: str, user_id: int) -> Dict[str, Any]:
             ).fetchall()
 
             perf = mt_analytics.get_student_performance_dashboard("student", int(user_id))
+            fees_paid_count = int(conn.execute("SELECT COUNT(*) FROM fees WHERE student_id = ? AND status = 'Paid'", (int(user_id),)).fetchone()[0])
+            last_fee_row = conn.execute("SELECT month_year FROM fees WHERE student_id = ? AND status = 'Paid' ORDER BY id DESC LIMIT 1", (int(user_id),)).fetchone()
 
             base.update({
                 "profile": dict(stu) if stu else {},
@@ -213,6 +215,8 @@ def get_authorized_ai_context(role: str, user_id: int) -> Dict[str, Any]:
                     "attendance_pct": round((present_days / total_days) * 100.0, 1) if total_days else 0.0,
                     "breakdown": att_summary,
                 },
+                "fees_paid_count": fees_paid_count,
+                "latest_fee_period": str(last_fee_row["month_year"] or "") if last_fee_row else "",
                 "exam_history": [dict(r) for r in exam_rows],
                 "mock_test_summary": {
                     "tests_attempted": perf["tests_attempted"],
@@ -223,10 +227,12 @@ def get_authorized_ai_context(role: str, user_id: int) -> Dict[str, Any]:
                 },
                 "published_notices": [dict(r) for r in notices],
                 "suggested_questions": [
-                    "Explain my weak subjects and give me a study plan",
-                    "Summarize the latest institute notices",
-                    "How do negative marking and pause/resume work in mock tests?",
-                    "Explain a tough Physics or Math concept step by step",
+                    "मेरा अध्ययन प्लान और कमज़ोर विषय",
+                    "मेरी उपस्थिति (attendance)",
+                    "fee receipt",
+                    "Subhash Chandra Bose",
+                    "solve x^2 - 5x + 6 = 0",
+                    "meaning of resilient",
                 ],
             })
             return base
@@ -265,16 +271,22 @@ def get_authorized_ai_context(role: str, user_id: int) -> Dict[str, Any]:
                     econn.close()
             except Exception:
                 own_tests = 0
+            perm_row = conn.execute(
+                "SELECT can_update_fees, can_manage_mock_tests, can_approve_admissions, can_manage_exams FROM teachers WHERE id = ?",
+                (int(user_id),),
+            ).fetchone()
             base.update({
                 "profile": dict(trow) if trow else {},
+                "permissions": dict(perm_row) if perm_row else {},
                 "assigned_classes": classes,
                 "own_mock_tests_count": own_tests,
                 "published_notices": [dict(r) for r in notices],
                 "suggested_questions": [
-                    "Help me draft 5 MCQ practice questions with explanations",
-                    "How do I bulk-import questions from CSV or Excel?",
-                    "Summarize the latest faculty notices",
-                    "Suggest ways to explain difficult topics to students",
+                    "मेरी कक्षाएँ और अनुमतियाँ",
+                    "How to import question bank",
+                    "notices",
+                    "चंपारण सत्याग्रह",
+                    "solve x^2 - 5x + 6 = 0",
                 ],
             })
             return base
@@ -282,16 +294,26 @@ def get_authorized_ai_context(role: str, user_id: int) -> Dict[str, Any]:
         if role == "admin":
             active_students = int(conn.execute("SELECT COUNT(*) FROM students WHERE status = 'Active'").fetchone()[0])
             active_teachers = int(conn.execute("SELECT COUNT(*) FROM teachers WHERE status = 'Active'").fetchone()[0])
+            pending_stu = int(conn.execute("SELECT COUNT(*) FROM pending_registrations WHERE status = 'Pending'").fetchone()[0])
+            pending_tch = int(conn.execute("SELECT COUNT(*) FROM teachers WHERE status = 'Pending'").fetchone()[0])
+            pending_edits = int(conn.execute("SELECT COUNT(*) FROM profile_edit_requests WHERE status = 'Pending'").fetchone()[0])
+            from app.config.settings import now_in_timezone
+            today_iso = now_in_timezone().strftime("%Y-%m-%d")
+            month_lbl = now_in_timezone().strftime("%B %Y")
+            present_today = int(conn.execute("SELECT COUNT(*) FROM attendance WHERE att_date = ? AND status = 'Present'", (today_iso,)).fetchone()[0])
+            fees_month = float(conn.execute("SELECT COALESCE(SUM(amount), 0) FROM fees WHERE status = 'Paid' AND LOWER(month_year) = LOWER(?)", (month_lbl,)).fetchone()[0] or 0.0)
             published_tests = 0
+            total_mqs = 0
             try:
                 from exam_system.database.connection import get_exam_db_connection
                 econn = get_exam_db_connection()
                 try:
                     published_tests = int(econn.execute("SELECT COUNT(*) FROM mock_tests WHERE status = 'published'").fetchone()[0])
+                    total_mqs = int(econn.execute("SELECT COUNT(*) FROM mock_questions").fetchone()[0])
                 finally:
                     econn.close()
             except Exception:
-                published_tests = 0
+                pass
             notices = conn.execute(
                 "SELECT title, message AS body, created_at FROM announcements WHERE is_active = 1 ORDER BY id DESC LIMIT 6"
             ).fetchall()
@@ -299,26 +321,37 @@ def get_authorized_ai_context(role: str, user_id: int) -> Dict[str, Any]:
                 "admin_summary": {
                     "active_students": active_students,
                     "active_teachers": active_teachers,
+                    "pending_student_regs": pending_stu,
+                    "pending_teachers": pending_tch,
+                    "pending_edits": pending_edits,
+                    "present_today": present_today,
+                    "fees_collected_month": round(fees_month, 2),
                     "published_mock_tests": published_tests,
+                    "total_mock_questions": total_mqs,
                 },
                 "published_notices": [dict(r) for r in notices],
                 "suggested_questions": [
-                    "Summarize institute notices",
-                    "Explain how mock test permissions work for teachers",
-                    "How does browser-local AI protect student privacy?",
+                    "Institute summary",
+                    "Pending approvals",
+                    "How to setup seating plan",
+                    "Configure free AI key",
+                    "Subhash Chandra Bose",
+                    "SI of P=1000 R=10 T=2",
                 ],
             })
             return base
 
         if role == "developer":
+            from app.version import APP_VERSION
             base.update({
+                "app_version": APP_VERSION,
                 "developer_summary": {
                     "note": "Read-only operational guidance. Personal student/financial records are restricted.",
                 },
                 "suggested_questions": [
-                    "How is client-side AI isolated from student PII?",
-                    "How do rotating refresh tokens and MFA work?",
-                    "Explain the centralized pagination API format",
+                    "System status",
+                    "Subhash Chandra Bose",
+                    "lcm(12, 18)",
                 ],
             })
             return base
@@ -520,13 +553,27 @@ def api_ai_server_chat() -> Any:
     body = request.get_json(silent=True) or {}
     query = str(body.get("query") or body.get("message") or "").strip()[:1000]
     lang = str(body.get("lang") or "hi").strip().lower()
+    history = body.get("history") if isinstance(body.get("history"), list) else []
     if lang not in ("hi", "en", "both"):
         lang = "hi"
     blocked_msg = check_restricted_intent(query)
     if blocked_msg:
-        return jsonify({"ok": True, "data": {"mode": "blocked", "blocked": True, "badge": "Safety Guard", "reply": blocked_msg}, "error": None})
+        return jsonify({"ok": True, "data": {"mode": "blocked", "blocked": True, "badge": "Safety Guard", "reply": blocked_msg, "actions": [], "sources": []}, "error": None})
     ctx = None if is_guest_only else get_authorized_ai_context(actor["role"], actor["id"])
-    res = server_ai.answer_query(query, lang=lang, ctx=ctx)
+    res = server_ai.answer_query(query, lang=lang, ctx=ctx, history=history)
+    return jsonify({"ok": True, "data": res, "error": None})
+
+
+@ai_bp.route("/api/admin/test-provider", methods=["POST"])
+def api_ai_admin_test_provider() -> Any:
+    """Admin-only diagnostic probe for configured AI provider & multi-source search."""
+    actor = _resolve_ai_actor()
+    if not actor or actor["role"] != "admin":
+        return jsonify({"ok": False, "error": "Administrator authentication required."}), 403
+    if is_rate_limited("ai_admin_probe", max_attempts=15, window_sec=120):
+        return jsonify({"ok": False, "error": "Too many test probes. Please wait a moment."}), 429
+    from app.modules.ai_assistant import server_ai
+    res = server_ai.test_ai_connection()
     return jsonify({"ok": True, "data": res, "error": None})
 
 

@@ -1,9 +1,11 @@
 /**
- * Live GK & Math AI Assistant (`app/static/js/ai_assistant.js`)
+ * Multi-Source AI & Role-Aware Portal Copilot (`app/static/js/ai_assistant.js`)
  *  - Hindi default (`hi`), switchable to English (`en`) or Bilingual (`both`)
- *  - Powered by live backend GK search (Hindi/English Wikipedia + DuckDuckGo) + optional LLM
- *  - Draggable Floating FAB & Draggable Drawer (mouse + touch, persisted in localStorage)
- *  - Auto-shrinks & turns translucent when idle (restores on hover/touch/focus)
+ *  - 5-Source Web Search (Wikipedia HI/EN, Wikidata, DuckDuckGo, Dictionary)
+ *  - Optional Gemini (Google Search Grounding), Groq, OpenRouter, GitHub Models
+ *  - Role-scoped live portal answers with 1-click navigation action buttons
+ *  - One-click Google AI Mode (`udm=50`) deep link on every GK response
+ *  - Draggable Floating FAB & Drawer + auto-idle shrink & translucency
  */
 (function () {
   'use strict';
@@ -15,31 +17,34 @@
 
   let currentLang = 'hi';
   let idleTimer = null;
-  let lastPrompt = '';
   let isBusy = false;
+  let ctxLoaded = false;
+  let roleSuggestions = [];
+  let roleLabel = '';
+  let chatHistory = [];
 
-  const SUGGESTIONS = {
+  const DEFAULT_SUGGESTIONS = {
     hi: [
-      'बिहार की प्रमुख नदियाँ',
-      '1857 की क्रांति',
-      'अनुच्छेद 32 क्या है?',
+      'Subhash Chandra Bose',
       'चंपारण सत्याग्रह',
-      'solve 2x + 5 = 13',
-      '15% of 800',
+      'अनुच्छेद 32 क्या है?',
+      'solve x^2 - 5x + 6 = 0',
+      'meaning of resilient',
+      'SI of P=1000 R=10 T=2',
     ],
     en: [
+      'Subhash Chandra Bose',
       'Champaran Satyagraha',
       'Article 32 Indian Constitution',
-      'Ganga River',
-      'Revolt of 1857',
-      'solve 2x + 5 = 13',
-      '15% of 800',
+      'solve x^2 - 5x + 6 = 0',
+      'meaning of resilient',
+      'SI of P=1000 R=10 T=2',
     ],
     both: [
+      'Subhash Chandra Bose',
       'चंपारण सत्याग्रह',
-      'Article 32',
-      'Bihar',
       'solve 3x + 7 = 22',
+      'lcm(12, 18)',
     ],
   };
 
@@ -64,7 +69,17 @@
     const box = document.getElementById('asAiSuggestions');
     if (!box) return;
     box.innerHTML = '';
-    (SUGGESTIONS[currentLang] || SUGGESTIONS.hi).forEach(txt => {
+    const base = DEFAULT_SUGGESTIONS[currentLang] || DEFAULT_SUGGESTIONS.hi;
+    const merged = [];
+    const seen = new Set();
+    roleSuggestions.concat(base).forEach(txt => {
+      const k = String(txt || '').trim();
+      if (k && !seen.has(k.toLowerCase())) {
+        seen.add(k.toLowerCase());
+        merged.push(k);
+      }
+    });
+    merged.slice(0, 8).forEach(txt => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'as-ai-chip';
@@ -88,18 +103,35 @@
     const sendBtn = document.getElementById('asAiSendBtn');
     if (inp) {
       inp.placeholder = lang === 'en'
-        ? 'Ask any GK question, topic, or math (e.g. Revolt of 1857)...'
+        ? 'Ask GK, math, vocab, or portal help (e.g. pending approvals)...'
         : (lang === 'both'
           ? 'Ask in Hindi or English (reply in HI+EN)...'
-          : 'GK प्रश्न, विषय या गणित पूछें (जैसे: 1857 की क्रांति)...');
+          : 'GK, गणित, शब्द अर्थ या पोर्टल सहायता पूछें...');
     }
     if (sendBtn) sendBtn.textContent = lang === 'en' ? 'Send' : 'भेजें';
-    const labelMap = { hi: 'Live GK Search • हिंदी', en: 'Live GK Search • English', both: 'Live GK Search • HI + EN' };
-    setStatus(labelMap[lang] || labelMap.hi);
+    const labelMap = { hi: 'Multi-Source AI • हिंदी', en: 'Multi-Source AI • English', both: 'Multi-Source AI • HI+EN' };
+    setStatus(roleLabel ? `${roleLabel} • ${labelMap[lang]}` : labelMap[lang]);
     renderSuggestions();
   }
 
-  function appendMsg(role, text, badge, sources) {
+  async function ensureRoleContext() {
+    if (ctxLoaded) return;
+    ctxLoaded = true;
+    try {
+      const r = await fetch('/ai/api/context', { credentials: 'same-origin' });
+      if (!r.ok) return;
+      const j = await r.json();
+      const d = (j && j.data) || {};
+      if (d.role) roleLabel = String(d.role).charAt(0).toUpperCase() + String(d.role).slice(1);
+      if (Array.isArray(d.suggested_questions) && d.suggested_questions.length) {
+        roleSuggestions = d.suggested_questions;
+      }
+      if (d.server_ai_label) setStatus(d.server_ai_label);
+      renderSuggestions();
+    } catch (_) {}
+  }
+
+  function appendMsg(role, text, badge, sources, actions, googleAiUrl, googleSearchUrl) {
     const box = document.getElementById('asAiMessages');
     if (!box) return null;
     const card = document.createElement('div');
@@ -115,10 +147,24 @@
     body.textContent = text;
     card.appendChild(body);
 
+    if (role !== 'user' && Array.isArray(actions) && actions.length) {
+      const aRow = document.createElement('div');
+      aRow.className = 'as-ai-action-row';
+      actions.slice(0, 4).forEach(act => {
+        if (!act || !act.url || !String(act.url).startsWith('/')) return;
+        const a = document.createElement('a');
+        a.className = 'as-ai-action-btn';
+        a.href = act.url;
+        a.textContent = act.label || 'Open';
+        aRow.appendChild(a);
+      });
+      if (aRow.children.length) card.appendChild(aRow);
+    }
+
     if (role !== 'user' && Array.isArray(sources) && sources.length) {
       const sBox = document.createElement('div');
       sBox.className = 'as-ai-sources';
-      sources.slice(0, 3).forEach(s => {
+      sources.slice(0, 4).forEach(s => {
         if (!s || !s.url) return;
         const a = document.createElement('a');
         a.href = s.url;
@@ -128,6 +174,30 @@
         sBox.appendChild(a);
       });
       card.appendChild(sBox);
+    }
+
+    if (role !== 'user' && (googleAiUrl || googleSearchUrl)) {
+      const gRow = document.createElement('div');
+      gRow.className = 'as-ai-google-row';
+      if (googleAiUrl) {
+        const ga = document.createElement('a');
+        ga.className = 'as-ai-google-btn';
+        ga.href = googleAiUrl;
+        ga.target = '_blank';
+        ga.rel = 'noopener noreferrer';
+        ga.textContent = '🔍 Google AI Mode';
+        gRow.appendChild(ga);
+      }
+      if (googleSearchUrl) {
+        const gs = document.createElement('a');
+        gs.className = 'as-ai-google-btn';
+        gs.href = googleSearchUrl;
+        gs.target = '_blank';
+        gs.rel = 'noopener noreferrer';
+        gs.textContent = '🌐 Google Search';
+        gRow.appendChild(gs);
+      }
+      card.appendChild(gRow);
     }
 
     if (role !== 'user') {
@@ -155,9 +225,17 @@
     const box = document.getElementById('asAiMessages');
     if (!box || box.children.length > 0) return;
     if (currentLang === 'en') {
-      appendMsg('bot', 'Hello! Ask any GK question (History, Geography, Polity, Science, Bihar GK) or math problem. I search live sources and answer instantly.', 'Live GK AI • Ready');
+      appendMsg(
+        'bot',
+        'Hello! I am your Multi-Source AI Copilot. I search Wikipedia (HI/EN), Wikidata, DuckDuckGo, Dictionary & optional free Gemini (Google Search Grounding) / Groq / OpenRouter models — plus step-by-step Math/Reasoning and live role-scoped portal help!',
+        'Multi-Source AI • Ready'
+      );
     } else {
-      appendMsg('bot', 'नमस्ते! कोई भी GK प्रश्न (इतिहास, भूगोल, संविधान, विज्ञान, बिहार GK) या गणित प्रश्न पूछें — मैं लाइव वेब स्रोत से खोजकर तुरंत हिंदी (या English / HI+EN) में उत्तर दूँगा।', 'लाइव GK AI • तैयार');
+      appendMsg(
+        'bot',
+        'नमस्ते! मैं आपका मल्टी-सोर्स AI Copilot हूँ। मैं Wikipedia (HI/EN), Wikidata, DuckDuckGo, Dictionary और कॉन्फ़िगर होने पर मुफ़्त Gemini (Google Search) / Groq / OpenRouter मॉडल से सटीक उत्तर देता हूँ — साथ ही गणित/तर्क हल और आपके पोर्टल कार्य में मदद करता हूँ।',
+        'मल्टी-सोर्स AI • तैयार'
+      );
     }
   }
 
@@ -166,11 +244,9 @@
     const inp = document.getElementById('asAiInput');
     const q = (inp ? inp.value : '').trim();
     if (!q) return;
-    lastPrompt = q;
     if (inp) inp.value = '';
     appendMsg('user', q);
 
-    // Quick client-side math fallback only for calculus if ASMathEngine is loaded
     if (/\b(d\/dx|derivative|integrate)\b/i.test(q) && window.ASMathEngine && typeof window.ASMathEngine.solve === 'function') {
       try {
         const mRes = window.ASMathEngine.solve(q);
@@ -184,7 +260,7 @@
     isBusy = true;
     const sendBtn = document.getElementById('asAiSendBtn');
     if (sendBtn) sendBtn.disabled = true;
-    const waitEl = appendMsg('bot', currentLang === 'en' ? 'Searching live sources…' : 'लाइव स्रोत से खोज रहा हूँ…', '⏳ Live Search');
+    const waitEl = appendMsg('bot', currentLang === 'en' ? 'Searching multiple sources…' : 'कई लाइव स्रोतों से खोज रहा हूँ…', '⏳ Multi-Source');
 
     try {
       const resp = await fetch('/ai/api/server-chat', {
@@ -194,20 +270,24 @@
           'Content-Type': 'application/json',
           'X-CSRF-Token': getCsrf(),
         },
-        body: JSON.stringify({ query: q, lang: currentLang }),
+        body: JSON.stringify({ query: q, lang: currentLang, history: chatHistory.slice(-4) }),
       });
       if (waitEl) waitEl.remove();
       if (resp.status === 401) {
-        appendMsg('bot', currentLang === 'en' ? 'Please sign in to use the Live GK AI Assistant.' : 'लाइव GK AI सहायक उपयोग करने के लिए कृपया लॉगिन करें।', 'Auth Notice');
+        appendMsg('bot', currentLang === 'en' ? 'Please sign in to use the AI Copilot.' : 'AI Copilot उपयोग करने के लिए कृपया लॉगिन करें।', 'Auth Notice');
         return;
       }
       const data = await resp.json();
       const d = (data && data.data) || {};
-      appendMsg('bot', d.reply || (currentLang === 'en' ? 'No answer found.' : 'उत्तर नहीं मिला।'), d.badge || 'Live GK AI', d.sources || []);
+      const reply = d.reply || (currentLang === 'en' ? 'No answer found.' : 'उत्तर नहीं मिला।');
+      appendMsg('bot', reply, d.badge || 'Multi-Source AI', d.sources || [], d.actions || [], d.google_ai_url || '', d.google_search_url || '');
+      chatHistory.push({ role: 'user', text: q.slice(0, 260) });
+      chatHistory.push({ role: 'assistant', text: reply.slice(0, 260) });
+      if (chatHistory.length > 8) chatHistory = chatHistory.slice(-8);
       if (d.badge) setStatus(d.badge);
     } catch (_) {
       if (waitEl) waitEl.remove();
-      appendMsg('bot', currentLang === 'en' ? 'Network error reaching Live GK AI.' : 'नेटवर्क त्रुटि — कृपया पुनः प्रयास करें।', 'Notice');
+      appendMsg('bot', currentLang === 'en' ? 'Network error reaching Multi-Source AI.' : 'नेटवर्क त्रुटि — कृपया पुनः प्रयास करें।', 'Notice');
     } finally {
       isBusy = false;
       if (sendBtn) sendBtn.disabled = false;
@@ -219,10 +299,7 @@
     const rect = fab.getBoundingClientRect();
     const maxX = Math.max(8, window.innerWidth - rect.width - 8);
     const maxY = Math.max(8, window.innerHeight - rect.height - 8);
-    return {
-      x: Math.min(Math.max(8, x), maxX),
-      y: Math.min(Math.max(8, y), maxY),
-    };
+    return { x: Math.min(Math.max(8, x), maxX), y: Math.min(Math.max(8, y), maxY) };
   }
 
   function applyFabPos(fab, pos) {
@@ -237,9 +314,7 @@
   function resetFabAndDrawer() {
     const fab = document.getElementById('asAiFab');
     const drawer = document.getElementById('asAiDrawer');
-    if (fab) {
-      fab.style.left = ''; fab.style.top = ''; fab.style.right = '16px'; fab.style.bottom = '16px';
-    }
+    if (fab) { fab.style.left = ''; fab.style.top = ''; fab.style.right = '16px'; fab.style.bottom = '16px'; }
     if (drawer) {
       drawer.style.left = ''; drawer.style.top = ''; drawer.style.right = '16px'; drawer.style.bottom = '68px';
       drawer.classList.remove('is-dock-left');
@@ -260,46 +335,30 @@
   }
 
   function initDraggableFab(fab, drawer) {
-    // Restore saved position
     try {
       const saved = JSON.parse(loadPref(FAB_POS_KEY, 'null'));
       if (saved) applyFabPos(fab, saved);
     } catch (_) {}
 
-    let dragging = false;
-    let moved = false;
-    let startX = 0, startY = 0, origX = 0, origY = 0;
+    let dragging = false, moved = false, startX = 0, startY = 0, origX = 0, origY = 0;
 
     fab.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       wakeFab(fab);
-      dragging = true;
-      moved = false;
+      dragging = true; moved = false;
       const r = fab.getBoundingClientRect();
-      startX = e.clientX;
-      startY = e.clientY;
-      origX = r.left;
-      origY = r.top;
+      startX = e.clientX; startY = e.clientY; origX = r.left; origY = r.top;
       fab.setPointerCapture(e.pointerId);
     });
-
     fab.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      const dx = e.clientX - startX;
-      const dy = e.clientY - startY;
-      if (!moved && Math.hypot(dx, dy) >= 6) {
-        moved = true;
-        fab.classList.add('is-dragging');
-      }
-      if (moved) {
-        applyFabPos(fab, { x: origX + dx, y: origY + dy });
-      }
+      const dx = e.clientX - startX, dy = e.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) >= 6) { moved = true; fab.classList.add('is-dragging'); }
+      if (moved) applyFabPos(fab, { x: origX + dx, y: origY + dy });
     });
-
     const endDrag = (e) => {
       if (!dragging) return;
-      dragging = false;
-      fab.classList.remove('is-dragging');
+      dragging = false; fab.classList.remove('is-dragging');
       try { fab.releasePointerCapture(e.pointerId); } catch (_) {}
       if (moved) {
         const r = fab.getBoundingClientRect();
@@ -311,7 +370,6 @@
     };
     fab.addEventListener('pointerup', endDrag);
     fab.addEventListener('pointercancel', endDrag);
-
     fab.addEventListener('mouseenter', () => wakeFab(fab));
     fab.addEventListener('focus', () => wakeFab(fab));
     fab.addEventListener('mouseleave', () => wakeFab(fab));
@@ -323,7 +381,6 @@
       }
     });
 
-    // Initial auto-idle shrink & transparency after IDLE_MS
     wakeFab(fab);
 
     fab.addEventListener('click', () => {
@@ -332,6 +389,7 @@
       if (open) {
         clearTimeout(idleTimer);
         fab.classList.remove('is-idle');
+        ensureRoleContext();
         showGreeting();
         const inp = document.getElementById('asAiInput');
         if (inp) setTimeout(() => inp.focus(), 60);
@@ -351,10 +409,7 @@
       if (window.innerWidth <= 640 || e.target.closest('button')) return;
       dragging = true;
       const r = drawer.getBoundingClientRect();
-      startX = e.clientX;
-      startY = e.clientY;
-      origX = r.left;
-      origY = r.top;
+      startX = e.clientX; startY = e.clientY; origX = r.left; origY = r.top;
       drawer.classList.remove('is-dock-left');
       head.setPointerCapture(e.pointerId);
     });
@@ -363,10 +418,8 @@
       const r = drawer.getBoundingClientRect();
       const nx = Math.min(Math.max(8, origX + (e.clientX - startX)), Math.max(8, window.innerWidth - r.width - 8));
       const ny = Math.min(Math.max(8, origY + (e.clientY - startY)), Math.max(8, window.innerHeight - r.height - 8));
-      drawer.style.left = nx + 'px';
-      drawer.style.top = ny + 'px';
-      drawer.style.right = 'auto';
-      drawer.style.bottom = 'auto';
+      drawer.style.left = nx + 'px'; drawer.style.top = ny + 'px';
+      drawer.style.right = 'auto'; drawer.style.bottom = 'auto';
     });
     const stop = (e) => {
       if (!dragging) return;
@@ -395,6 +448,7 @@
 
     const clearBtn = document.getElementById('asAiClearBtn');
     if (clearBtn) clearBtn.addEventListener('click', () => {
+      chatHistory = [];
       const box = document.getElementById('asAiMessages');
       if (box) box.innerHTML = '';
       showGreeting();

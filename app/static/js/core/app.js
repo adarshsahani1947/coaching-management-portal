@@ -785,8 +785,123 @@
     initLockoutCountdowns();
     initSubmitLocks();
     initClockAndSession();
+    initCmdPalette();
     registerSW();
   });
+
+  /* ---- 10. Global Ctrl+K / Cmd+K Quick Command Palette ---- */
+  function initCmdPalette() {
+    var btn = document.getElementById('cmpCmdPaletteBtn');
+    if (!btn && !document.querySelector('.cmp-nav-item')) return;
+
+    var modal = null;
+    var items = [];
+    var activeIdx = 0;
+
+    function buildItems() {
+      var list = [];
+      var seen = {};
+      document.querySelectorAll('.cmp-sidebar .cmp-nav-item[href], .cmp-topbar-pills a[href]').forEach(function (a) {
+        var href = a.getAttribute('href') || '';
+        var lbl = (a.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!href || !lbl || href.startsWith('#') || seen[href]) return;
+        seen[href] = true;
+        list.push({ type: 'link', label: lbl, url: href, icon: '→' });
+      });
+      list.push({ type: 'action', label: 'Toggle Dark / Light Theme', action: 'theme', icon: '🌙' });
+      if (document.getElementById('asAiFab')) {
+        list.push({ type: 'action', label: 'Open Multi-Source AI Copilot', action: 'ai', icon: '✨' });
+      }
+      var hiLink = document.querySelector('.cmp-lang-pill a[href*="/lang/hi"]');
+      var enLink = document.querySelector('.cmp-lang-pill a[href*="/lang/en"]');
+      if (hiLink) list.push({ type: 'link', label: 'Switch Portal Language: हिंदी (Hindi)', url: hiLink.getAttribute('href'), icon: '🌐' });
+      if (enLink) list.push({ type: 'link', label: 'Switch Portal Language: English', url: enLink.getAttribute('href'), icon: '🌐' });
+      return list;
+    }
+
+    function ensureModal() {
+      if (modal) return modal;
+      modal = document.createElement('div');
+      modal.id = 'cmpCmdPaletteModal';
+      modal.className = 'cmp-modal-backdrop';
+      modal.setAttribute('aria-hidden', 'true');
+      modal.innerHTML =
+        '<div class="cmp-modal-box cmp-cmd-box" role="dialog" aria-modal="true" aria-label="Quick command palette">' +
+          '<input type="search" id="cmpCmdInput" class="cmp-input cmp-cmd-input" placeholder="Jump to any page or action… (↑↓ Enter Esc)" autocomplete="off" />' +
+          '<div id="cmpCmdList" class="cmp-cmd-list"></div>' +
+        '</div>';
+      document.body.appendChild(modal);
+      modal.addEventListener('click', function (ev) {
+        if (ev.target === modal) closePalette();
+      });
+      var inp = modal.querySelector('#cmpCmdInput');
+      inp.addEventListener('input', function () { activeIdx = 0; renderList(inp.value); });
+      inp.addEventListener('keydown', function (ev) {
+        var visible = modal.querySelectorAll('.cmp-cmd-item');
+        if (ev.key === 'ArrowDown') { ev.preventDefault(); activeIdx = Math.min(visible.length - 1, activeIdx + 1); highlight(visible); }
+        else if (ev.key === 'ArrowUp') { ev.preventDefault(); activeIdx = Math.max(0, activeIdx - 1); highlight(visible); }
+        else if (ev.key === 'Enter' && visible[activeIdx]) { ev.preventDefault(); visible[activeIdx].click(); }
+        else if (ev.key === 'Escape') { closePalette(); }
+      });
+      return modal;
+    }
+
+    function highlight(nodes) {
+      nodes.forEach(function (el, i) { el.classList.toggle('is-active', i === activeIdx); });
+      if (nodes[activeIdx] && nodes[activeIdx].scrollIntoView) nodes[activeIdx].scrollIntoView({ block: 'nearest' });
+    }
+
+    function renderList(q) {
+      var listEl = modal.querySelector('#cmpCmdList');
+      var needle = String(q || '').trim().toLowerCase();
+      var matches = items.filter(function (it) { return !needle || it.label.toLowerCase().indexOf(needle) !== -1; }).slice(0, 14);
+      listEl.innerHTML = '';
+      if (!matches.length) {
+        listEl.innerHTML = '<div style="padding:16px;text-align:center;color:var(--text-muted);font-size:0.86rem;">No matching pages or actions.</div>';
+        return;
+      }
+      matches.forEach(function (it, i) {
+        var row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'cmp-cmd-item' + (i === activeIdx ? ' is-active' : '');
+        row.innerHTML = '<span>' + escapeHtml(it.icon) + ' ' + escapeHtml(it.label) + '</span><span class="cmp-cmd-kind">' + (it.type === 'action' ? 'Action' : 'Page') + '</span>';
+        row.addEventListener('click', function () {
+          closePalette();
+          if (it.type === 'link') { window.location.href = it.url; }
+          else if (it.action === 'theme') { var tBtn = document.getElementById('cmpThemeToggleBtn'); if (tBtn) tBtn.click(); }
+          else if (it.action === 'ai') { var fab = document.getElementById('asAiFab'); if (fab) fab.click(); }
+        });
+        listEl.appendChild(row);
+      });
+    }
+
+    function openPalette() {
+      items = buildItems();
+      activeIdx = 0;
+      ensureModal();
+      modal.classList.add('is-open');
+      modal.setAttribute('aria-hidden', 'false');
+      var inp = modal.querySelector('#cmpCmdInput');
+      inp.value = '';
+      renderList('');
+      setTimeout(function () { inp.focus(); }, 30);
+    }
+
+    function closePalette() {
+      if (!modal) return;
+      modal.classList.remove('is-open');
+      modal.setAttribute('aria-hidden', 'true');
+    }
+
+    if (btn) btn.addEventListener('click', openPalette);
+    document.addEventListener('keydown', function (ev) {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
+        ev.preventDefault();
+        if (modal && modal.classList.contains('is-open')) closePalette();
+        else openPalette();
+      }
+    });
+  }
 
   var api = {
     getCsrfToken: getCsrfToken,

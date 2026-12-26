@@ -108,6 +108,45 @@ def admin_control_center() -> Any:
             record_audit_event("admin_mfa_disabled", actor_role="admin", actor_id=admin_id, actor_name=admin_name, summary="Disabled TOTP MFA.")
             flash("MFA disabled for your account.", "warning")
 
+        elif action == "save_ai_provider":
+            from app.core.crypto import encrypt_sensitive
+            from app.modules.ai_assistant.server_ai import VALID_AI_PROVIDERS
+            provider = (request.form.get("ai_provider") or "auto").strip().lower()
+            if provider not in VALID_AI_PROVIDERS:
+                provider = "auto"
+            model = (request.form.get("ai_model") or "").strip()[:120]
+            base_url = (request.form.get("ai_base_url") or "").strip()[:240]
+            if base_url and not (base_url.startswith("https://") or base_url.startswith("http://localhost") or base_url.startswith("http://127.0.0.1")):
+                flash("Custom AI Base URL must use https:// (or localhost).", "danger")
+                return redirect(url_for("control_center.admin_control_center"))
+            google_grounding = "1" if request.form.get("ai_google_grounding") == "1" else "0"
+            free_open = "1" if request.form.get("ai_free_open_llm") == "1" else "0"
+            raw_key = (request.form.get("ai_api_key") or "").strip()
+            clear_key = request.form.get("clear_ai_api_key") == "1"
+            conn = get_db_connection()
+            try:
+                set_setting("ai_provider", provider, updated_by=admin_name, conn=conn)
+                set_setting("ai_model", model, updated_by=admin_name, conn=conn)
+                set_setting("ai_base_url", base_url, updated_by=admin_name, conn=conn)
+                set_setting("ai_google_grounding", google_grounding, updated_by=admin_name, conn=conn)
+                set_setting("ai_free_open_llm", free_open, updated_by=admin_name, conn=conn)
+                if clear_key:
+                    set_setting("ai_api_key_enc", "", updated_by=admin_name, conn=conn)
+                elif raw_key:
+                    enc_val = encrypt_sensitive(raw_key, purpose="ai_key")
+                    set_setting("ai_api_key_enc", enc_val, updated_by=admin_name, conn=conn)
+                conn.commit()
+            finally:
+                conn.close()
+            record_audit_event(
+                "ai_provider_updated",
+                actor_role="admin",
+                actor_id=admin_id,
+                actor_name=admin_name,
+                summary=f"Updated AI provider to '{provider}' (key_updated={bool(raw_key)}, cleared={clear_key}).",
+            )
+            flash(f"AI Copilot settings saved (provider: {provider}).", "success")
+
         return redirect(url_for("control_center.admin_control_center"))
 
     flags = get_all_feature_flags(bypass_cache=True)
@@ -131,6 +170,7 @@ def admin_control_center() -> Any:
     finally:
         conn.close()
 
+    from app.modules.ai_assistant.server_ai import AI_PROVIDER_PRESETS, get_ai_engine_info
     return render_template(
         "admin/control_center.html",
         grouped_flags=grouped_flags,
@@ -138,6 +178,8 @@ def admin_control_center() -> Any:
         policies=policies,
         history=history,
         mfa=mfa,
+        ai_cfg=get_ai_engine_info(),
+        ai_presets=AI_PROVIDER_PRESETS,
     )
 
 

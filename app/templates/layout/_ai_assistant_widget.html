@@ -63,6 +63,20 @@
   .as-ai-msg-badge { font-size: 0.68rem; font-weight: 800; color: var(--primary, #5e35f2); margin-bottom: 4px; text-transform: uppercase; }
   .as-ai-sources { margin-top: 7px; padding-top: 6px; border-top: 1px dashed var(--border-strong); display: flex; flex-direction: column; gap: 3px; }
   .as-ai-sources a { font-size: 0.72rem; color: var(--primary); text-decoration: underline; word-break: break-word; }
+  .as-ai-action-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .as-ai-action-btn {
+    display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px;
+    border-radius: 999px; font-size: 0.74rem; font-weight: 700; text-decoration: none;
+    background: var(--primary-soft); color: var(--primary); border: 1px solid rgba(94, 53, 242, 0.25);
+  }
+  .as-ai-action-btn:hover { background: var(--primary); color: #fff; }
+  .as-ai-google-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+  .as-ai-google-btn {
+    display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px;
+    border-radius: 999px; font-size: 0.71rem; font-weight: 700; text-decoration: none;
+    background: var(--bg-surface-alt); color: var(--text-primary); border: 1px solid var(--border-strong);
+  }
+  .as-ai-google-btn:hover { border-color: var(--primary); color: var(--primary); }
   .as-ai-msg-actions { display: flex; gap: 6px; margin-top: 6px; }
   .as-ai-copy-btn {
     font-size: 0.72rem; border: 1px solid var(--border-strong, #cbd5e1); background: var(--bg-surface-alt, #f8fafc);
@@ -105,8 +119,8 @@
 <section id="asAiDrawer" class="as-ai-drawer as-no-print" role="dialog" aria-label="Live GK AI Assistant">
   <div class="as-ai-head" id="asAiDragHead" title="खींचकर कहीं भी ले जाएँ">
     <div>
-      <div style="font-weight:800;font-size:0.93rem;">✨ लाइव GK &amp; गणित AI सहायक</div>
-      <span id="asAiStatusPill" class="as-ai-status">Live GK Search • हिंदी</span>
+      <div style="font-weight:800;font-size:0.93rem;">✨ मल्टी-सोर्स AI Copilot</div>
+      <span id="asAiStatusPill" class="as-ai-status">Multi-Source AI • हिंदी</span>
     </div>
     <div style="display:flex;gap:4px;">
       <button type="button" id="asAiDockBtn" class="as-ai-hbtn" title="बाएँ / दाएँ शिफ्ट करें">⇄</button>

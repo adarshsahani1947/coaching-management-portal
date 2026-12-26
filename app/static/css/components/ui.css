@@ -1003,3 +1003,57 @@ html[data-theme="dark"] .as-save-chip.is-saved-halfday { background: rgba(2, 132
   padding: 10px 14px; border-radius: 10px; background: var(--primary-soft);
   border: 1px solid var(--primary); color: var(--primary); font-weight: 700; margin-top: 8px;
 }
+
+/* ---- Global Ctrl+K Quick Command Palette ---- */
+.cmp-cmd-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-alt);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+.cmp-cmd-trigger:hover { border-color: var(--primary); color: var(--primary); }
+.cmp-cmd-kbd {
+  font-size: 0.66rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+}
+.cmp-cmd-box { max-width: 540px; padding: 14px; }
+.cmp-cmd-input { margin-bottom: 10px; font-size: 0.94rem; }
+.cmp-cmd-list { display: flex; flex-direction: column; gap: 4px; max-height: 340px; overflow-y: auto; }
+.cmp-cmd-item {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+.cmp-cmd-item:hover, .cmp-cmd-item.is-active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.cmp-cmd-kind { font-size: 0.7rem; color: var(--text-muted); font-weight: 700; text-transform: uppercase; }
+@media (max-width: 768px) {
+  .cmp-cmd-label, .cmp-cmd-kbd { display: none; }
+  .cmp-cmd-trigger { padding: 6px 8px; }
+}

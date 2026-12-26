@@ -64,6 +64,69 @@
   </form>
 </section>
 
+<!-- AI Chatbot & Free Open-Model Providers -->
+<form method="POST" class="cmp-card" id="ccAiProviderForm">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="save_ai_provider" />
+  <div class="cmp-card-title" style="margin-bottom:12px;">
+    <div>
+      <h2>🤖 Multi-Source AI &amp; Free Open-Model Providers</h2>
+      <p style="margin:2px 0 0;font-size:0.8rem;color:var(--text-secondary);">API keys are encrypted at rest and never sent to browsers. Works with free Google Gemini (Google Search Grounding), Groq, OpenRouter, GitHub Models &amp; 5-source public web search.</p>
+    </div>
+    <span class="cmp-badge {{ 'cmp-badge-success' if ai_cfg.llm_configured else 'cmp-badge-primary' }}">
+      {{ ('Key Active • ' ~ ai_cfg.resolved_provider|upper) if ai_cfg.llm_configured else '5-Source Web Ready' }}
+    </span>
+  </div>
+  <div class="cc-policy-grid">
+    <div class="cc-policy-field">
+      <div class="cc-policy-top"><label for="ccAiProviderSel">Active AI Provider</label><span class="cmp-badge" style="font-size:0.68rem;">Router</span></div>
+      <select id="ccAiProviderSel" name="ai_provider" class="cmp-select">
+        {% for pkey, pmeta in ai_presets.items() %}
+          <option value="{{ pkey }}" {{ 'selected' if ai_cfg.provider == pkey else '' }}>{{ pmeta.label }}</option>
+        {% endfor %}
+      </select>
+      <div class="cc-policy-hint">Auto picks any configured free key, then falls back cleanly to 5-source web search.</div>
+    </div>
+    <div class="cc-policy-field">
+      <div class="cc-policy-top"><label for="ccAiModelInp">Model ID</label><span class="cmp-badge" style="font-size:0.68rem;">Optional</span></div>
+      <input id="ccAiModelInp" name="ai_model" class="cmp-input" type="text" value="{{ ai_cfg.llm_model or '' }}" placeholder="e.g., gemini-2.0-flash / llama-3.3-70b-versatile" />
+      <div class="cc-policy-hint">Leave blank to use the provider's recommended free model.</div>
+    </div>
+    <div class="cc-policy-field">
+      <div class="cc-policy-top"><label for="ccAiKeyInp">API Key (Encrypted)</label><span class="cmp-badge" style="font-size:0.68rem;">Secret</span></div>
+      <input id="ccAiKeyInp" name="ai_api_key" class="cmp-input" type="password" autocomplete="new-password"
+             placeholder="{{ ('Saved (' ~ ai_cfg.masked_key ~ ') — leave blank to keep') if ai_cfg.masked_key else 'Paste free Gemini / Groq / OpenRouter key' }}" />
+      {% if ai_cfg.masked_key %}
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.75rem;color:var(--text-secondary);cursor:pointer;">
+          <input type="checkbox" name="clear_ai_api_key" value="1" style="width:auto;height:auto;margin:0;" /> Clear saved key
+        </label>
+      {% endif %}
+    </div>
+    <div class="cc-policy-field" id="ccAiBaseUrlWrap">
+      <div class="cc-policy-top"><label for="ccAiBaseUrlInp">Custom Base URL</label><span class="cmp-badge" style="font-size:0.68rem;">Custom</span></div>
+      <input id="ccAiBaseUrlInp" name="ai_base_url" class="cmp-input" type="url" value="{{ ai_cfg.base_url or '' }}" placeholder="https://api.groq.com/openai/v1/chat/completions" />
+      <div class="cc-policy-hint">Required only for Custom OpenAI-compatible endpoints (HTTPS).</div>
+    </div>
+  </div>
+  <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;padding:10px 12px;background:var(--bg-surface-alt);border:1px solid var(--border-subtle);border-radius:10px;">
+    <label style="display:inline-flex;align-items:center;gap:8px;font-size:0.83rem;font-weight:700;cursor:pointer;">
+      <input type="checkbox" name="ai_google_grounding" value="1" {{ 'checked' if ai_cfg.google_grounding_enabled else '' }} style="width:auto;height:auto;margin:0;accent-color:var(--primary);" />
+      Official Google Search Grounding (Gemini)
+    </label>
+    <label style="display:inline-flex;align-items:center;gap:8px;font-size:0.83rem;font-weight:700;cursor:pointer;">
+      <input type="checkbox" name="ai_free_open_llm" value="1" {{ 'checked' if ai_cfg.free_open_llm_enabled else '' }} style="width:auto;height:auto;margin:0;accent-color:var(--primary);" />
+      Free Zero-Key Open-Model Fallback Synthesis
+    </label>
+  </div>
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:14px;">
+    <div id="ccAiTestResult" style="font-size:0.82rem;color:var(--text-secondary);">Active sources: {{ ai_cfg.sources_enabled|join(', ') }}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" id="ccAiTestBtn">🧪 Test Live Connection</button>
+      <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-sm">💾 Save AI Provider</button>
+    </div>
+  </div>
+</form>
+
 <!-- Feature Flags Matrix -->
 <form method="POST" class="cmp-card" id="ccFlagsForm">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
@@ -306,6 +369,32 @@
       applyFilters();
     });
   });
+
+  var testBtn = document.getElementById('ccAiTestBtn');
+  var testOut = document.getElementById('ccAiTestResult');
+  if (testBtn && testOut) {
+    testBtn.addEventListener('click', function () {
+      testBtn.disabled = true;
+      testOut.textContent = 'Testing live AI sources…';
+      var tok = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+      fetch('/ai/api/admin/test-provider', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': tok }
+      }).then(function (r) { return r.json(); }).then(function (j) {
+        var d = (j && j.data) || {};
+        if (j && j.ok && d.ok) {
+          testOut.innerHTML = '<strong style="color:#059669;">✓ OK</strong> (' + d.latency_ms + 'ms) — <strong>' + (d.badge || d.provider) + '</strong> • ' + (d.sources_count || 0) + ' source(s)';
+        } else {
+          testOut.innerHTML = '<strong style="color:#dc2626;">✗ Test failed</strong>: ' + ((j && j.error) || 'Could not reach provider.');
+        }
+      }).catch(function () {
+        testOut.innerHTML = '<strong style="color:#dc2626;">✗ Network error</strong> testing AI provider.';
+      }).finally(function () {
+        testBtn.disabled = false;
+      });
+    });
+  }
 })();
 </script>
 {% endblock %}
