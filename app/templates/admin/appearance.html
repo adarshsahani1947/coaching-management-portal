@@ -1,0 +1,127 @@
+{% extends "layout/base.html" %}
+{% block title %}Appearance Settings — {{ cfg.INSTITUTE_FULL_NAME }}{% endblock %}
+{% block content %}
+<div class="as-container" style="max-width:980px;margin:20px auto;padding:0 16px;">
+  <div class="as-page-header">
+    <div>
+      <div class="as-breadcrumb">
+        <a href="{{ url_for('admin.admin_dashboard') }}">Admin Dashboard</a>
+        <span>/</span>
+        <span>Appearance Settings</span>
+      </div>
+      <h1 class="as-page-title">Appearance &amp; Theme Settings</h1>
+      <p style="margin:4px 0 0;color:var(--as-muted);font-size:0.9rem;">
+        Configure the institute-wide theme using safe, accessible allowlisted presets. Arbitrary CSS or JavaScript is strictly rejected.
+      </p>
+    </div>
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_dashboard') }}">Back to Dashboard</a>
+  </div>
+
+  <form method="POST" action="{{ url_for('platform_ext.admin_appearance') }}" class="as-card" style="padding:20px;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+
+    <h2 style="margin:0 0 12px;font-size:1.05rem;">1. Theme Mode &amp; Preset</h2>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:18px;">
+      <div class="as-field">
+        <label for="themeMode">Theme Mode</label>
+        <select id="themeMode" name="theme_mode">
+          {% for m in allowed_modes %}
+          <option value="{{ m }}" {% if appearance.theme_mode == m %}selected{% endif %}>
+            {% if m == 'original' %}Original Sky-Blue Theme{% elif m == 'light' %}Clean Light{% else %}High-Contrast Dark{% endif %}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="as-field">
+        <label for="themePreset">Color Preset</label>
+        <select id="themePreset" name="theme_preset">
+          {% for key, info in allowed_presets.items() %}
+          <option value="{{ key }}" {% if appearance.theme_preset == key %}selected{% endif %}>{{ info.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="as-field">
+        <label for="themeFont">Typography</label>
+        <select id="themeFont" name="theme_font">
+          {% for f in allowed_fonts %}
+          <option value="{{ f }}" {% if appearance.theme_font == f %}selected{% endif %}>{{ f|title }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="as-field">
+        <label for="themeRadius">Card Border Radius (px)</label>
+        <select id="themeRadius" name="theme_radius">
+          {% for r in allowed_radii %}
+          <option value="{{ r }}" {% if appearance.theme_radius == r %}selected{% endif %}>{{ r }}px</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <h2 style="margin:0 0 12px;font-size:1.05rem;">2. Quick Preset Swatches</h2>
+    <div class="as-appearance-swatches" style="margin-bottom:18px;">
+      {% for key, info in allowed_presets.items() %}
+      <button type="button" class="as-swatch-card" onclick="document.getElementById('themePreset').value='{{ key }}';document.getElementById('cPrimary').value='{{ info.primary }}';document.getElementById('cSecondary').value='{{ info.secondary }}';document.getElementById('cAccent').value='{{ info.accent }}';document.getElementById('cSidebar').value='{{ info.sidebar }}';document.getElementById('cBg').value='{{ info.bg }}';">
+        <span class="as-swatch-dot" style="background:{{ info.primary }};"></span>
+        <span>{{ info.label }}</span>
+      </button>
+      {% endfor %}
+    </div>
+
+    <h2 style="margin:0 0 12px;font-size:1.05rem;">3. Custom Hex Palette (Validated Allowlist)</h2>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:18px;">
+      <div class="as-field">
+        <label for="cPrimary">Primary Color</label>
+        <input id="cPrimary" type="color" name="theme_primary" value="{{ appearance.theme_primary }}" style="height:42px;width:100%;" />
+      </div>
+      <div class="as-field">
+        <label for="cSecondary">Secondary Color</label>
+        <input id="cSecondary" type="color" name="theme_secondary" value="{{ appearance.theme_secondary }}" style="height:42px;width:100%;" />
+      </div>
+      <div class="as-field">
+        <label for="cAccent">Accent Color</label>
+        <input id="cAccent" type="color" name="theme_accent" value="{{ appearance.theme_accent }}" style="height:42px;width:100%;" />
+      </div>
+      <div class="as-field">
+        <label for="cSidebar">Sidebar Color</label>
+        <input id="cSidebar" type="color" name="theme_sidebar" value="{{ appearance.theme_sidebar }}" style="height:42px;width:100%;" />
+      </div>
+      <div class="as-field">
+        <label for="cBg">Background Color</label>
+        <input id="cBg" type="color" name="theme_bg" value="{{ appearance.theme_bg }}" style="height:42px;width:100%;" />
+      </div>
+    </div>
+
+    <h2 style="margin:0 0 12px;font-size:1.05rem;">4. Layout &amp; User Overrides</h2>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:20px;">
+      <div class="as-field">
+        <label for="themeSpacing">Spacing Density</label>
+        <select id="themeSpacing" name="theme_spacing">
+          {% for sp in allowed_spacing %}
+          <option value="{{ sp }}" {% if appearance.theme_spacing == sp %}selected{% endif %}>{{ sp|title }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="as-field">
+        <label for="themeSidebarState">Default Sidebar State</label>
+        <select id="themeSidebarState" name="theme_sidebar_state">
+          {% for st in allowed_sidebar_states %}
+          <option value="{{ st }}" {% if appearance.theme_sidebar_state == st %}selected{% endif %}>{{ st|title }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="as-field" style="flex-direction:row;align-items:center;gap:10px;padding-top:24px;">
+        <input id="allowOverride" type="checkbox" name="theme_allow_user_override" value="1" {% if appearance.theme_allow_user_override == '1' %}checked{% endif %} />
+        <label for="allowOverride" style="margin:0;cursor:pointer;white-space:nowrap;">Allow users to pick personal theme</label>
+      </div>
+    </div>
+
+    <div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;">
+      <button type="submit" class="as-btn as-btn-primary">Save Appearance Settings</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

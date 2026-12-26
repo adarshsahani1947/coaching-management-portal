@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "coaching-management-portal"
+version = "1.0.0"
+description = "Coaching Management Portal v1.0.0 (Flask, Unified CBT Exam Engine, 5-Digit Admission IDs, Live GK AI, Same-Line Seating, QR Receipts & WhatsApp Sharing)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "Flask>=3.1.0,<4.0.0",
+    "Werkzeug>=3.1.0,<4.0.0",
+    "Jinja2>=3.1.4,<4.0.0",
+    "itsdangerous>=2.2.0,<3.0.0",
+    "MarkupSafe>=3.0.0,<4.0.0",
+    "click>=8.1.7,<9.0.0",
+    "blinker>=1.7.0,<2.0.0",
+    "reportlab>=4.2.0,<6.0.0",
+    "Pillow>=10.4.0,<14.0.0",
+    "cryptography>=43.0.0",
+    "openpyxl>=3.1.2,<4.0.0",
+    "tzdata>=2024.1",
+    "pypdf>=5.0.0,<8.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.0.3,<10.0.0",
+    "bandit>=1.8.0,<2.0.0",
+    "pip-audit>=2.7.0,<3.0.0",
+    "playwright>=1.48.0,<2.0.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.bandit]
+exclude_dirs = ["tests", ".git", "storage"]
+skips = []

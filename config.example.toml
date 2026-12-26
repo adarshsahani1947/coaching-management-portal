@@ -1,0 +1,61 @@
+# AS Institute Coaching Management Platform — Configuration Template (`config.example.toml`)
+# Copy or generate `config.toml` via `python install.py`. Never commit `config.toml`.
+
+[app]
+name = "Coaching Management Portal"
+environment = "development" # development | production
+debug = false
+
+[institute]
+centre_code = "MAIN"
+short_name = "My Institute"
+full_name = "My Coaching Institute"
+tagline = "Excellence in Education, Transparency in Management"
+branch_name = "Headquarters Branch"
+branch_code = "HQ"
+address = ""
+phone = ""
+email = ""
+
+[database]
+# Leave path empty to use default `storage/as_institute.sqlite3`
+path = "storage/as_institute.sqlite3"
+# Optional future PostgreSQL DSN override
+url = ""
+
+[exam_database]
+# Separate logical examination database (Phase 7)
+enabled = true
+path = "storage/as_exams.sqlite3"
+url = ""
+
+[security]
+# Idle browser session timeout in seconds (600 = 10 minutes)
+inactivity_timeout_sec = 600
+session_cookie_secure = false
+# Provide secrets via environment variables or generate during install.py
+# FLASK_SECRET_KEY / AS_DATA_ENCRYPTION_KEY
+
+[localization]
+default_language = "en" # en | hi
+timezone = "Asia/Kolkata"
+currency_symbol = "₹"
+currency_code = "INR"
+academic_session = "2026-27"
+
+[admissions]
+prefix = "ASI"
+# Tokens: {prefix}, {branch}, {year}, {seq:06d}
+format = "{prefix}-{year}-{seq:06d}"
+
+[email]
+smtp_host = ""
+smtp_port = 587
+smtp_user = ""
+from_address = ""
+
+[features]
+enable_mock_tests = true
+enable_guest_exams = true
+enable_ai_assistant = true
+enable_online_payments = false

@@ -1,0 +1,116 @@
+{% extends "layout/base.html" %}
+{% block title %}Attendance-Locked Marks & Change Requests — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>📝 Exam Marks &amp; Student Change Requests</h1>
+    <p class="as-page-sub">Students marked ABSENT on exam day are strictly locked for faculty. Review student marks change requests forwarded to you as Class Teacher or Subject Teacher.</p>
+  </div>
+  {% if marks_sheet %}
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('teacher.teacher_seating_plan_print', exam_id=marks_sheet.exam.id) }}" target="_blank">🪑 Notice-Board Seating</a>
+    <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('teacher.teacher_exam_report_cards', exam_id=marks_sheet.exam.id) }}" target="_blank">📜 Print Report Cards</a>
+  </div>
+  {% endif %}
+</div>
+
+{% if change_requests %}
+<div class="as-card" style="border-top:4px solid var(--as-primary);">
+  <h2>📩 Marks Change Requests Routed to You ({{ change_requests|length }})</h2>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Student &amp; Exam</th><th>Your Role</th><th>Current &rarr; Requested</th><th>Reason &amp; Notes</th><th>Status</th><th>Review Note</th></tr></thead>
+      <tbody>
+        {% for cr in change_requests %}
+        <tr>
+          <td><strong>{{ cr.student_name }}</strong> ({{ cr.school_class }})<br><small>{{ cr.subject_name }} &bull; {{ cr.exam_name }}</small></td>
+          <td><span class="as-badge as-badge-sky" style="white-space:nowrap;">{{ cr.my_role_badge }}</span></td>
+          <td><strong>{{ cr.current_marks }}</strong> &rarr; {{ cr.requested_marks or 'Re-check' }}</td>
+          <td style="max-width:260px;">
+            <div>{{ cr.reason }}</div>
+            {% if cr.class_teacher_note %}<div style="font-size:0.78rem;color:#0369a1;">CT: {{ cr.class_teacher_note }}</div>{% endif %}
+            {% if cr.subject_teacher_note %}<div style="font-size:0.78rem;color:#0f766e;">ST: {{ cr.subject_teacher_note }}</div>{% endif %}
+          </td>
+          <td><span class="as-badge as-badge-{{ 'success' if cr.status == 'Approved' else ('danger' if cr.status == 'Rejected' else 'warning') }}">{{ cr.status }}</span></td>
+          <td>
+            {% if cr.status in ('Pending', 'Reviewed') %}
+            <form method="POST" style="display:flex;flex-direction:column;gap:5px;min-width:190px;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="review_change_request" />
+              <input type="hidden" name="exam_id" value="{{ selected_exam_id }}" />
+              <input type="hidden" name="request_id" value="{{ cr.id }}" />
+              <input name="note" placeholder="Verification note for Admin" required style="padding:5px 7px;border:1px solid var(--border-subtle);border-radius:7px;" />
+              <div style="display:flex;gap:5px;">
+                <button name="decision" value="recommend" class="as-btn as-btn-success as-btn-sm">✅ Recommend</button>
+                <button name="decision" value="reject" class="as-btn as-btn-outline as-btn-sm">Not Valid</button>
+              </div>
+            </form>
+            {% else %}
+            <small>Closed ({{ cr.status }})</small>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+<div class="as-card">
+  <form method="GET" style="display:flex;gap:8px;margin-bottom:14px;">
+    <select name="exam_id" onchange="this.form.submit()" style="padding:8px 10px;border:1px solid var(--border-subtle);border-radius:8px;">
+      {% for e in exams %}<option value="{{ e.id }}" {{ 'selected' if e.id == selected_exam_id else '' }}>{{ e.name }} ({{ e.status }})</option>{% endfor %}
+    </select>
+  </form>
+
+  {% if marks_sheet and marks_sheet.subjects %}
+  <div class="as-tabs">
+    {% for s in marks_sheet.subjects %}
+    <a class="as-tab {{ 'is-active' if marks_sheet.selected_subject and s.id == marks_sheet.selected_subject.id else '' }}"
+       href="{{ url_for('teacher.teacher_exams', exam_id=marks_sheet.exam.id, subject_id=s.id) }}">
+      {{ s.subject_name }} ({{ s.exam_date or 'TBA' }})
+    </a>
+    {% endfor %}
+  </div>
+
+  {% if marks_sheet.selected_subject %}
+  {% set sub = marks_sheet.selected_subject %}
+  <form method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="exam_id" value="{{ marks_sheet.exam.id }}" />
+    <input type="hidden" name="subject_id" value="{{ sub.id }}" />
+    <div class="as-table-wrap">
+      <table class="as-table">
+        <thead><tr><th>Student</th><th>Exam-Day Attendance</th><th>Marks (Max {{ sub.max_marks|int }})</th><th>Remarks</th></tr></thead>
+        <tbody>
+          {% for r in marks_sheet.rows %}
+          <tr>
+            <td><strong>{{ r.name }}</strong> <small>(#{{ r.admission_number }})</small><input type="hidden" name="student_id[]" value="{{ r.student_id }}" /></td>
+            <td>
+              {% if r.attendance_status == 'PRESENT' %}<span class="as-badge as-badge-success">PRESENT</span>
+              {% elif r.attendance_status == 'ABSENT' %}<span class="as-badge as-badge-danger">ABSENT — Locked</span>
+              {% else %}<span class="as-badge as-badge-warning">NOT MARKED</span>{% endif %}
+            </td>
+            <td>
+              {% if r.locked_for_teacher %}
+                <input type="text" value="ABSENT — Locked" disabled data-locked-absent="1" style="width:150px;padding:6px 8px;border-radius:8px;background:#fee2e2;color:#991b1b;font-weight:700;border:1px solid #fca5a5;" />
+                <input type="hidden" name="absent_{{ r.student_id }}" value="1" />
+              {% else %}
+                <input name="marks_{{ r.student_id }}" type="number" step="0.5" min="0" max="{{ sub.max_marks }}" value="{{ r.marks_obtained if r.marks_obtained is not none else '' }}" style="width:110px;padding:6px 8px;border:1px solid var(--border-subtle);border-radius:8px;" />
+              {% endif %}
+            </td>
+            <td><input name="remarks_{{ r.student_id }}" value="{{ r.remarks }}" placeholder="Optional" {{ 'disabled' if r.locked_for_teacher else '' }} /></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <button type="submit" class="as-btn as-btn-primary" style="margin-top:12px;">💾 Save Marks</button>
+  </form>
+  {% endif %}
+  {% else %}
+  <p style="color:var(--as-muted);">No exams or subjects scheduled yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

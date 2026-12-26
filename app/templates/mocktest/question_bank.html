@@ -1,0 +1,939 @@
+{% extends "layout/base.html" %}
+{% block title %}Question Bank — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block extra_head %}
+<style>
+  .qb-layout { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; margin-top: 16px; }
+  .qb-table-builder { border: 1px solid var(--border-strong); border-radius: 10px; padding: 12px; background: var(--bg-surface-alt); }
+  .qb-tb-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+  .qb-tb-tabs { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden; margin-bottom: 8px; }
+  .qb-tb-tab { border: none; background: var(--bg-surface); color: var(--text-secondary); padding: 5px 12px; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+  .qb-tb-tab.is-active { background: var(--primary); color: #fff; }
+  .qb-grid-scroll { overflow-x: auto; }
+  .qb-grid-table { width: 100%; border-collapse: collapse; min-width: 360px; }
+  .qb-grid-table th, .qb-grid-table td { border: 1px solid var(--border-strong); padding: 4px; background: var(--bg-surface); }
+  .qb-grid-table th { background: rgba(94, 53, 242, 0.08); }
+  .qb-grid-table input { width: 100%; border: 1px solid transparent; background: transparent; color: var(--text-primary); padding: 5px 6px; font-size: 0.84rem; border-radius: 4px; box-sizing: border-box; }
+  .qb-grid-table th input { font-weight: 700; }
+  .qb-grid-table input:focus { outline: none; border-color: var(--primary); background: var(--bg-surface); }
+  .qb-preview-box { margin-top: 10px; padding: 10px; background: var(--bg-surface); border: 1px dashed var(--border-strong); border-radius: 8px; }
+  .qb-preview-box .cbt-qtable { width: 100%; border-collapse: collapse; font-size: 0.84rem; margin: 0; }
+  .qb-preview-box .cbt-qtable th, .qb-preview-box .cbt-qtable td { border: 1px solid var(--border-strong); padding: 6px 9px; text-align: left; }
+  .qb-preview-box .cbt-qtable th { background: var(--bg-surface-alt); font-weight: 700; }
+  .qb-subtabs { display: inline-flex; gap: 6px; margin-bottom: 10px; border-bottom: 1px solid var(--border-strong); width: 100%; padding-bottom: 8px; }
+  .qb-subtab { border: 1px solid var(--border-strong); background: var(--bg-surface-alt); color: var(--text-secondary); padding: 5px 12px; border-radius: 7px; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+  .qb-subtab.is-active { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .qb-prompt-box { width: 100%; min-height: 230px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.78rem; line-height: 1.48; background: var(--bg-surface-alt); color: var(--text-primary); border: 1px solid var(--border-strong); border-radius: 8px; padding: 10px; resize: vertical; }
+  .qb-tag-chip { display: inline-flex; align-items: center; gap: 3px; font-size: 0.72rem; font-weight: 700; padding: 2px 7px; border-radius: 999px; margin: 2px 2px 0 0; }
+  .qb-tag-table { background: rgba(94, 53, 242, 0.12); color: #5e35f2; }
+  .qb-tag-passage { background: rgba(2, 132, 199, 0.12); color: #0284c7; }
+  .qb-tag-math { background: rgba(234, 88, 12, 0.12); color: #c2410c; }
+  .qb-tag-ai { background: rgba(16, 185, 129, 0.14); color: #047857; }
+  .qb-import-result { margin-top: 10px; padding: 10px 12px; border-radius: 8px; font-size: 0.85rem; background: var(--bg-surface-alt); border: 1px solid var(--border-strong); display: none; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="as-card">
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;">
+    <div>
+      <h1 style="margin:0;font-size:1.35rem;">📚 Mock Test Question Bank ({{ qb.total }})</h1>
+      <p style="margin:4px 0 0;color:var(--as-muted);font-size:0.9rem;">Single, Multiple-correct &amp; Match-the-Following Table questions, Hindi/English, LaTeX math, AI PDF-to-JSON/HTML Master Prompt &amp; bulk import.</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a class="as-btn as-btn-outline" href="{{ url_for('mocktest.manage_console') }}">&larr; Back to Tests</a>
+      <a class="as-btn as-btn-outline" href="/mocktest/api/questions/sample-json">⬇ Sample AI JSON</a>
+      <a class="as-btn as-btn-outline" href="/mocktest/api/questions/export?format=csv">⬇ Export CSV</a>
+      <a class="as-btn as-btn-outline" href="/mocktest/api/questions/export?format=json">⬇ Export JSON</a>
+    </div>
+  </div>
+</div>
+
+<!-- Row 1: Add/Edit Question (with Match-the-Following Table Builder) + Bulk Import -->
+<div class="qb-layout">
+  <div class="as-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+      <h2 id="qbFormHeading" style="margin:0;font-size:1.05rem;">➕ Add Question</h2>
+      <button type="button" id="qbCancelEditBtn" class="as-btn as-btn-outline as-btn-sm" style="display:none;" onclick="cancelEditQuestion()">Cancel Edit</button>
+    </div>
+    <form id="qbAddForm" onsubmit="return saveQuestion(event)" style="display:flex;flex-direction:column;gap:10px;">
+      <input type="hidden" id="qbEditId" value="" />
+      <div class="as-form-grid">
+        <div class="as-field">
+          <label class="as-label">Type</label>
+          <select class="as-input" name="question_type" id="qbQuestionType" onchange="onQuestionTypeChange()">
+            <option value="single_mcq">Single-Correct MCQ</option>
+            <option value="match_following">Match the Following (Table)</option>
+            <option value="multi_mcq">Multiple-Correct MCQ</option>
+          </select>
+        </div>
+        <div class="as-field">
+          <label class="as-label">Difficulty</label>
+          <select class="as-input" name="difficulty">
+            <option value="easy">Easy</option>
+            <option value="medium" selected>Medium</option>
+            <option value="hard">Hard</option>
+          </select>
+        </div>
+        <div class="as-field"><label class="as-label">Subject *</label><input class="as-input" name="subject" value="General" required /></div>
+        <div class="as-field"><label class="as-label">Topic</label><input class="as-input" name="topic" placeholder="e.g. Polity / Algebra" /></div>
+        <div class="as-field"><label class="as-label">Marks (+)</label><input class="as-input" type="number" step="0.25" min="0" max="100" name="pos_marks" value="4" /></div>
+        <div class="as-field"><label class="as-label">Negative (-)</label><input class="as-input" type="number" step="0.25" min="0" max="100" name="neg_marks" value="1" /></div>
+      </div>
+
+      <div class="as-field">
+        <label class="as-label">Question Text (English) *</label>
+        <textarea class="as-input" name="question_text_en" rows="2" required style="width:100%;" placeholder="e.g. Match List-I with List-II and select the correct answer using the code given below:"></textarea>
+      </div>
+      <div class="as-field">
+        <label class="as-label">Question Text (Hindi, optional)</label>
+        <textarea class="as-input" name="question_text_hi" rows="2" style="width:100%;" placeholder="सूची-I को सूची-II से सुमेलित कीजिए..."></textarea>
+      </div>
+
+      <!-- Interactive Match-the-Following & Custom Table Builder -->
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="as-btn as-btn-outline as-btn-sm" id="qbToggleTableBtn" onclick="toggleTableBuilder()">📊 Add / Edit Match Table</button>
+        <span id="qbTableStatus" style="font-size:0.78rem;color:var(--as-muted);">No table attached</span>
+      </div>
+      <div id="qbTableBuilder" class="qb-table-builder" style="display:none;">
+        <div class="qb-tb-toolbar">
+          <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="applyMatchPreset()">📋 Match List I &amp; List II (4×2)</button>
+          <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="fillMatchCodeOptions()">🧩 Fill Match Codes (A/B/C/D)</button>
+          <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="tbAddRow()">+ Row</button>
+          <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="tbRemoveRow()">− Row</button>
+          <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="tbAddCol()">+ Col</button>
+          <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="tbRemoveCol()">− Col</button>
+          <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="tbClear()">Clear Table</button>
+        </div>
+        <div class="qb-tb-tabs">
+          <button type="button" class="qb-tb-tab is-active" id="qbTbTabEn" onclick="switchTbLang('en')">English Table</button>
+          <button type="button" class="qb-tb-tab" id="qbTbTabHi" onclick="switchTbLang('hi')">Hindi Table (Optional)</button>
+        </div>
+        <div class="qb-grid-scroll" id="qbGridWrap"></div>
+        <div class="qb-preview-box">
+          <div style="font-size:0.74rem;font-weight:700;color:var(--as-muted);text-transform:uppercase;margin-bottom:6px;">Live CBT Table Preview</div>
+          <div id="qbTablePreview" style="font-size:0.82rem;color:var(--as-muted);">Empty table — click a preset or fill cells above.</div>
+        </div>
+      </div>
+
+      <div class="as-form-grid">
+        <div class="as-field"><label class="as-label">Option A (EN) *</label><input class="as-input" name="opt_a" placeholder="Option A *" required /></div>
+        <div class="as-field"><label class="as-label">Option B (EN) *</label><input class="as-input" name="opt_b" placeholder="Option B *" required /></div>
+        <div class="as-field"><label class="as-label">Option C (EN) *</label><input class="as-input" name="opt_c" placeholder="Option C *" required /></div>
+        <div class="as-field"><label class="as-label">Option D (EN) *</label><input class="as-input" name="opt_d" placeholder="Option D *" required /></div>
+      </div>
+      <details style="font-size:0.83rem;">
+        <summary style="cursor:pointer;color:var(--primary);font-weight:600;">Optional Hindi Options (A–D)</summary>
+        <div class="as-form-grid" style="margin-top:8px;">
+          <div class="as-field"><label class="as-label">Option A (HI)</label><input class="as-input" name="opt_a_hi" /></div>
+          <div class="as-field"><label class="as-label">Option B (HI)</label><input class="as-input" name="opt_b_hi" /></div>
+          <div class="as-field"><label class="as-label">Option C (HI)</label><input class="as-input" name="opt_c_hi" /></div>
+          <div class="as-field"><label class="as-label">Option D (HI)</label><input class="as-input" name="opt_d_hi" /></div>
+        </div>
+      </details>
+
+      <div class="as-form-grid">
+        <div class="as-field">
+          <label class="as-label">Correct Option(s) (e.g. A or A,C)</label>
+          <input class="as-input" name="correct_keys" value="A" required />
+        </div>
+        <div class="as-field">
+          <label class="as-label">Tags (comma-separated)</label>
+          <input class="as-input" name="tags" placeholder="ssc, match, polity" />
+        </div>
+      </div>
+
+      <div class="as-field">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <label class="as-label" style="margin:0;">Explanation (English)</label>
+          <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.78rem;font-weight:600;color:var(--mint-dark);cursor:pointer;white-space:nowrap;">
+            <input type="checkbox" id="qbExpAiFlag" name="explanation_ai_generated" value="1" /> 🤖 Mark as [AI Generated]
+          </label>
+        </div>
+        <textarea class="as-input" name="explanation_en" rows="2" style="width:100%;margin-top:4px;"></textarea>
+      </div>
+      <div class="as-field">
+        <label class="as-label">Explanation (Hindi, optional)</label>
+        <textarea class="as-input" name="explanation_hi" rows="2" style="width:100%;"></textarea>
+      </div>
+      <div class="as-field">
+        <label class="as-label">Passage / Seating Puzzle Directions (optional, use <code>|||</code> between EN &amp; HI)</label>
+        <textarea class="as-input" name="passage_text" rows="2" style="width:100%;" placeholder="Shared directions for sequential questions..."></textarea>
+      </div>
+      <div class="as-form-grid">
+        <div class="as-field">
+          <label class="as-label">Diagram / Image URL (optional)</label>
+          <input class="as-input" name="image_url" placeholder="/static/image/mock_diagrams/..." />
+        </div>
+        <div class="as-field" style="justify-content:center;">
+          <label style="display:inline-flex;align-items:center;gap:8px;margin-top:18px;font-weight:600;font-size:0.85rem;cursor:pointer;white-space:nowrap;">
+            <input type="checkbox" name="math_enabled" value="1" /> Enable LaTeX Math (<code>$...$</code>)
+          </label>
+        </div>
+      </div>
+      <div>
+        <button type="submit" id="qbSaveBtn" class="as-btn as-btn-primary">Save Question</button>
+        <span id="qbAddMsg" style="margin-left:8px;font-size:0.85rem;"></span>
+      </div>
+    </form>
+  </div>
+
+  <!-- Bulk Import Card (File Upload + Direct Paste AI JSON/HTML + Optional Test Attach) -->
+  <div class="as-card" style="display:flex;flex-direction:column;gap:12px;">
+    <div>
+      <h2 style="margin:0;font-size:1.05rem;">📥 Bulk Import (JSON / HTML / CSV / Excel)</h2>
+      <p style="font-size:0.84rem;color:var(--as-muted);margin:4px 0 0;">
+        Upload <code>.json</code>, standalone AI <code>.html</code> (with embedded JSON), <code>.csv</code>, or <code>.xlsx</code> — or paste ChatGPT/Gemini output directly (including Markdown <code>```json</code> blocks). Supports Match-the-Following tables, passages, math &amp; <code>[AI Generated]</code> explanations.
+      </p>
+    </div>
+
+    <div class="qb-subtabs">
+      <button type="button" class="qb-subtab is-active" id="qbImpTabFile" onclick="switchImportTab('file')">Upload File</button>
+      <button type="button" class="qb-subtab" id="qbImpTabPaste" onclick="switchImportTab('paste')">Paste AI JSON / HTML</button>
+    </div>
+
+    <!-- Shared Attach-to-Test options -->
+    <div style="padding:10px;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-surface-alt);">
+      <label class="as-label" style="font-size:0.82rem;">Also attach imported questions to Mock Test (optional)</label>
+      <select class="as-input" id="qbAttachMode" onchange="onAttachModeChange()" style="margin-top:4px;width:100%;">
+        <option value="none">Question Bank Only</option>
+        <option value="new">➕ Auto-create New Draft Mock Test</option>
+        {% if tests %}
+          {% for t in tests %}
+          <option value="existing:{{ t.id }}">Attach to: {{ t.title }} ({{ t.total_questions }} Qs)</option>
+          {% endfor %}
+        {% endif %}
+      </select>
+      <div id="qbNewTestWrap" style="display:none;margin-top:8px;">
+        <div class="as-form-grid">
+          <div class="as-field">
+            <label class="as-label" style="font-size:0.78rem;">New Test Title (optional)</label>
+            <input class="as-input" id="qbNewTestTitle" placeholder="Uses paper_meta.title from JSON" />
+          </div>
+          <div class="as-field">
+            <label class="as-label" style="font-size:0.78rem;">Duration (mins)</label>
+            <input class="as-input" type="number" min="5" max="600" id="qbNewTestDur" value="60" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <form id="qbImportFileForm" onsubmit="return importFromFile(event)">
+      <input type="file" name="file" accept=".json,.html,.htm,.csv,.xlsx" class="as-input" required style="width:100%;" />
+      <button type="submit" class="as-btn as-btn-primary" style="margin-top:10px;">Upload &amp; Import</button>
+    </form>
+
+    <form id="qbImportPasteForm" onsubmit="return importFromPaste(event)" style="display:none;">
+      <textarea class="as-input" id="qbPasteRaw" rows="9" data-no-translate="1" style="width:100%;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:0.78rem;" placeholder='Paste JSON, ```json ... ``` fenced block, or standalone HTML with <script type="application/json" id="cmp-question-paper-json">...'></textarea>
+      <button type="submit" class="as-btn as-btn-primary" style="margin-top:10px;">Parse &amp; Import Pasted Output</button>
+    </form>
+
+    <div id="qbImportMsg" class="qb-import-result"></div>
+  </div>
+</div>
+
+<!-- Row 2: Built-in AI PDF-to-JSON / HTML Master Prompt Generator -->
+<div class="as-card" style="margin-top:16px;">
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
+    <div>
+      <h2 style="margin:0;font-size:1.08rem;">🤖 AI PDF-to-JSON / HTML Master Prompt (ChatGPT / Gemini / Claude)</h2>
+      <p style="margin:3px 0 0;color:var(--as-muted);font-size:0.86rem;">
+        Upload any offline PDF test paper to ChatGPT, Gemini, or Claude along with this prompt. It converts every question (including Match-the-Following tables, passages &amp; LaTeX math) into a ready-to-upload file — preserving PDF explanations verbatim and tagging generated explanations with <strong><code>[AI Generated]</code></strong>.
+      </p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="copyMasterPrompt()">📋 Copy Master Prompt</button>
+      <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="downloadMasterPrompt()">⬇ Download Prompt (.txt)</button>
+      <a class="as-btn as-btn-outline as-btn-sm" href="/mocktest/api/questions/sample-json">⬇ Download Sample JSON</a>
+    </div>
+  </div>
+
+  <div class="as-form-grid" style="margin-bottom:10px;">
+    <div class="as-field">
+      <label class="as-label">Output Format</label>
+      <select class="as-input" id="mpFormat" onchange="buildMasterPrompt()">
+        <option value="json">JSON (.json) — Best for direct upload</option>
+        <option value="html">Standalone HTML + Embedded JSON (.html) — Preview &amp; upload</option>
+      </select>
+    </div>
+    <div class="as-field">
+      <label class="as-label">Exam Name / Category</label>
+      <input class="as-input" id="mpExamName" value="BSSC CGL / BPSC / CSBC / Banking" oninput="buildMasterPrompt()" />
+    </div>
+    <div class="as-field">
+      <label class="as-label">Default Marking Scheme</label>
+      <select class="as-input" id="mpMarking" onchange="buildMasterPrompt()">
+        <option value="4,1">+4 / −1 (BSSC / CSBC)</option>
+        <option value="1,0.25">+1 / −0.25 (Banking / SSC)</option>
+        <option value="1,0.33">+1 / −0.33 (BPSC)</option>
+        <option value="1,0">+1 / 0 (No Negative Marking)</option>
+      </select>
+    </div>
+    <div class="as-field">
+      <label class="as-label">Language Mode</label>
+      <select class="as-input" id="mpLangMode" onchange="buildMasterPrompt()">
+        <option value="pdf">Keep PDF Language(s) As-Is</option>
+        <option value="bilingual">Generate Bilingual English + Hindi</option>
+      </select>
+    </div>
+  </div>
+
+  <textarea id="qbMasterPromptBox" class="qb-prompt-box" readonly data-no-translate="1"></textarea>
+  <div id="mpCopyStatus" style="font-size:0.8rem;color:#047857;font-weight:600;margin-top:6px;"></div>
+</div>
+
+<!-- Row 3: Question Bank Directory Table -->
+<div class="as-card" style="margin-top:16px;">
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
+    <h2 style="margin:0;font-size:1.05rem;">Questions (Page {{ qb.page }} of {{ qb.total_pages }} &bull; {{ qb.total }} total)</h2>
+    <form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <input class="as-input" name="q" value="{{ request.args.get('q', '') }}" placeholder="Search questions..." style="width:180px;" />
+      <input class="as-input" name="subject" value="{{ request.args.get('subject', '') }}" placeholder="Subject" style="width:130px;" />
+      <select class="as-input" name="difficulty" style="width:120px;">
+        <option value="">All Levels</option>
+        <option value="easy" {{ 'selected' if request.args.get('difficulty') == 'easy' else '' }}>Easy</option>
+        <option value="medium" {{ 'selected' if request.args.get('difficulty') == 'medium' else '' }}>Medium</option>
+        <option value="hard" {{ 'selected' if request.args.get('difficulty') == 'hard' else '' }}>Hard</option>
+      </select>
+      <button type="submit" class="as-btn as-btn-primary as-btn-sm">Filter</button>
+      {% if request.args.get('q') or request.args.get('subject') or request.args.get('difficulty') %}
+      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('mocktest.question_bank_view') }}">Reset</a>
+      {% endif %}
+    </form>
+  </div>
+  {% if qb['items'] %}
+  <div style="overflow-x:auto;">
+    <table class="as-table">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Question</th>
+          <th>Subject / Topic</th>
+          <th>Difficulty</th>
+          <th>Correct</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for q in qb['items'] %}
+        {% set exp_blob = ((q.explanation_en or '') ~ ' ' ~ (q.explanation_hi or ''))|lower %}
+        {% set tag_blob = ((q.tags or [])|join(' '))|lower %}
+        {% set is_ai_exp = ('[ai generated]' in exp_blob) or ('[ai जनरेटेड]' in exp_blob) or ('ai generated' in tag_blob) %}
+        <tr>
+          <td>#{{ q.id }}</td>
+          <td>
+            <div>{{ ((q.question_text_en or q.question_text_hi) or '')[:120] }}</div>
+            <div>
+              {% if q.table_en_json or q.table_hi_json %}<span class="qb-tag-chip qb-tag-table">📊 Table</span>{% endif %}
+              {% if q.passage_text %}<span class="qb-tag-chip qb-tag-passage">📖 Passage</span>{% endif %}
+              {% if q.math_enabled %}<span class="qb-tag-chip qb-tag-math">∑ Math</span>{% endif %}
+              {% if is_ai_exp %}<span class="qb-tag-chip qb-tag-ai">🤖 AI Exp</span>{% endif %}
+            </div>
+          </td>
+          <td>{{ q.subject }}{% if q.topic %} / {{ q.topic }}{% endif %}</td>
+          <td><span class="as-badge">{{ q.difficulty|title }}</span></td>
+          <td><strong>{{ q.correct_options|join(', ') }}</strong></td>
+          <td>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="editQ({{ q.id }})">Edit</button>
+              <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="dupQ({{ q.id }})">Duplicate</button>
+              <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="delQ({{ q.id }})">Delete</button>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if qb.total_pages > 1 %}
+  <div style="display:flex;justify-content:center;align-items:center;gap:8px;margin-top:14px;flex-wrap:wrap;">
+    {% if qb.page > 1 %}
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('mocktest.question_bank_view', page=qb.page - 1, q=request.args.get('q',''), subject=request.args.get('subject',''), difficulty=request.args.get('difficulty','')) }}">&lsaquo; Previous</a>
+    {% endif %}
+    <span style="font-size:0.84rem;font-weight:700;color:var(--as-muted);">Page {{ qb.page }} of {{ qb.total_pages }}</span>
+    {% if qb.page < qb.total_pages %}
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('mocktest.question_bank_view', page=qb.page + 1, q=request.args.get('q',''), subject=request.args.get('subject',''), difficulty=request.args.get('difficulty','')) }}">Next &rsaquo;</a>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% else %}
+  <p style="color:var(--as-muted);">No questions found.</p>
+  {% endif %}
+</div>
+
+<script>
+const CSRF = document.querySelector('meta[name="csrf-token"]').content;
+
+// ── Interactive Match-the-Following / Table Builder State ───────────────────
+let tbLang = 'en';
+let tbData = {
+  en: { headers: [], rows: [] },
+  hi: { headers: [], rows: [] }
+};
+
+function escHtml(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function isTableNonEmpty(tbl) {
+  if (!tbl || !Array.isArray(tbl.rows)) return false;
+  return tbl.rows.some(r => Array.isArray(r) && r.some(c => String(c || '').trim() !== ''));
+}
+
+function ensureTbInitialized() {
+  const cur = tbData[tbLang];
+  if (!cur.headers.length) cur.headers = ['List I', 'List II'];
+  if (!cur.rows.length) cur.rows = [['', ''], ['', '']];
+}
+
+function toggleTableBuilder(forceOpen) {
+  const wrap = document.getElementById('qbTableBuilder');
+  const open = typeof forceOpen === 'boolean' ? forceOpen : (wrap.style.display === 'none');
+  wrap.style.display = open ? 'block' : 'none';
+  if (open) {
+    ensureTbInitialized();
+    renderTbGrid();
+  }
+}
+
+function onQuestionTypeChange() {
+  const t = document.getElementById('qbQuestionType').value;
+  if (t === 'match_following') {
+    if (!isTableNonEmpty(tbData.en) && !tbData.en.rows.length) {
+      applyMatchPreset();
+    }
+    toggleTableBuilder(true);
+  }
+}
+
+function switchTbLang(lang) {
+  tbLang = lang === 'hi' ? 'hi' : 'en';
+  document.getElementById('qbTbTabEn').classList.toggle('is-active', tbLang === 'en');
+  document.getElementById('qbTbTabHi').classList.toggle('is-active', tbLang === 'hi');
+  if (tbLang === 'hi' && !tbData.hi.headers.length && tbData.en.headers.length) {
+    const colCount = tbData.en.headers.length;
+    tbData.hi.headers = colCount === 2 ? ['सूची I', 'सूची II'] : Array.from({ length: colCount }, (_, i) => 'कॉलम ' + (i + 1));
+    tbData.hi.rows = tbData.en.rows.map(() => Array(colCount).fill(''));
+  }
+  ensureTbInitialized();
+  renderTbGrid();
+}
+
+function applyMatchPreset() {
+  tbData.en = {
+    headers: ['List I', 'List II'],
+    rows: [
+      ['A. ', '1. '],
+      ['B. ', '2. '],
+      ['C. ', '3. '],
+      ['D. ', '4. ']
+    ]
+  };
+  tbData.hi = {
+    headers: ['सूची I', 'सूची II'],
+    rows: [
+      ['A. ', '1. '],
+      ['B. ', '2. '],
+      ['C. ', '3. '],
+      ['D. ', '4. ']
+    ]
+  };
+  document.getElementById('qbTableBuilder').style.display = 'block';
+  renderTbGrid();
+}
+
+function fillMatchCodeOptions() {
+  const f = document.getElementById('qbAddForm');
+  f.opt_a.value = 'A-2, B-1, C-4, D-3';
+  f.opt_b.value = 'A-1, B-2, C-3, D-4';
+  f.opt_c.value = 'A-3, B-4, C-1, D-2';
+  f.opt_d.value = 'A-4, B-3, C-2, D-1';
+  if (!f.opt_a_hi.value) f.opt_a_hi.value = f.opt_a.value;
+  if (!f.opt_b_hi.value) f.opt_b_hi.value = f.opt_b.value;
+  if (!f.opt_c_hi.value) f.opt_c_hi.value = f.opt_c.value;
+  if (!f.opt_d_hi.value) f.opt_d_hi.value = f.opt_d.value;
+}
+
+function tbAddRow() {
+  ensureTbInitialized();
+  const cols = tbData[tbLang].headers.length || 2;
+  tbData[tbLang].rows.push(Array(cols).fill(''));
+  renderTbGrid();
+}
+
+function tbRemoveRow() {
+  if (tbData[tbLang].rows.length > 1) {
+    tbData[tbLang].rows.pop();
+    renderTbGrid();
+  }
+}
+
+function tbAddCol() {
+  ensureTbInitialized();
+  const idx = tbData[tbLang].headers.length + 1;
+  tbData[tbLang].headers.push((tbLang === 'hi' ? 'कॉलम ' : 'Column ') + idx);
+  tbData[tbLang].rows.forEach(r => r.push(''));
+  renderTbGrid();
+}
+
+function tbRemoveCol() {
+  if (tbData[tbLang].headers.length > 1) {
+    tbData[tbLang].headers.pop();
+    tbData[tbLang].rows.forEach(r => r.pop());
+    renderTbGrid();
+  }
+}
+
+function tbClear() {
+  tbData[tbLang] = { headers: [], rows: [] };
+  renderTbGrid();
+}
+
+function onTbCellInput(kind, rIdx, cIdx, val) {
+  if (kind === 'h') tbData[tbLang].headers[cIdx] = val;
+  else tbData[tbLang].rows[rIdx][cIdx] = val;
+  renderTbPreview();
+}
+
+function renderTbGrid() {
+  const wrap = document.getElementById('qbGridWrap');
+  const cur = tbData[tbLang];
+  if (!cur.headers.length && !cur.rows.length) {
+    wrap.innerHTML = '<div style="font-size:0.82rem;color:var(--as-muted);padding:6px;">Table cleared. Click <strong>Match List I &amp; List II</strong> or <strong>+ Row</strong> to start.</div>';
+    renderTbPreview();
+    return;
+  }
+  let html = '<table class="qb-grid-table"><thead><tr>';
+  cur.headers.forEach((h, c) => {
+    html += `<th><input type="text" value="${escHtml(h)}" placeholder="Header ${c + 1}" oninput="onTbCellInput('h',0,${c},this.value)" /></th>`;
+  });
+  html += '</tr></thead><tbody>';
+  cur.rows.forEach((row, r) => {
+    html += '<tr>';
+    for (let c = 0; c < cur.headers.length; c++) {
+      html += `<td><input type="text" value="${escHtml(row[c] || '')}" placeholder="Row ${r + 1}, Col ${c + 1}" oninput="onTbCellInput('r',${r},${c},this.value)" /></td>`;
+    }
+    html += '</tr>';
+  });
+  html += '</tbody></table>';
+  wrap.innerHTML = html;
+  renderTbPreview();
+}
+
+function renderTbPreview() {
+  const prev = document.getElementById('qbTablePreview');
+  const st = document.getElementById('qbTableStatus');
+  const hasEn = isTableNonEmpty(tbData.en);
+  const hasHi = isTableNonEmpty(tbData.hi);
+  if (hasEn && hasHi) st.textContent = `EN (${tbData.en.rows.length}×${tbData.en.headers.length}) + HI table attached`;
+  else if (hasEn) st.textContent = `EN table attached (${tbData.en.rows.length}×${tbData.en.headers.length})`;
+  else if (hasHi) st.textContent = `HI table attached (${tbData.hi.rows.length}×${tbData.hi.headers.length})`;
+  else st.textContent = 'No table attached';
+
+  const cur = tbData[tbLang];
+  if (!isTableNonEmpty(cur)) {
+    prev.textContent = 'Fill at least one table cell to preview.';
+    return;
+  }
+  let html = '<table class="cbt-qtable"><thead><tr>' +
+    cur.headers.map(h => `<th>${escHtml(h)}</th>`).join('') +
+    '</tr></thead><tbody>' +
+    cur.rows.map(r => '<tr>' + r.map(c => `<td>${escHtml(c)}</td>`).join('') + '</tr>').join('') +
+    '</tbody></table>';
+  prev.innerHTML = html;
+}
+
+function serializeTableForSubmit(tbl) {
+  if (!isTableNonEmpty(tbl)) return '';
+  const cleanRows = tbl.rows
+    .map(r => r.map(c => String(c || '').trim()))
+    .filter(r => r.some(Boolean));
+  if (!cleanRows.length) return '';
+  return JSON.stringify({
+    headers: tbl.headers.map(h => String(h || '').trim()),
+    rows: cleanRows
+  });
+}
+
+// ── Create / Edit Question CRUD ─────────────────────────────────────────────
+async function saveQuestion(e) {
+  e.preventDefault();
+  const f = e.target;
+  const editId = document.getElementById('qbEditId').value.trim();
+  const corr = (f.correct_keys.value || '').toUpperCase().split(',').map(s => s.trim()).filter(Boolean);
+  let expEn = (f.explanation_en.value || '').trim();
+  let expHi = (f.explanation_hi.value || '').trim();
+  let tags = (f.tags.value || '').split(',').map(s => s.trim()).filter(Boolean);
+  const aiFlag = document.getElementById('qbExpAiFlag').checked;
+  if (aiFlag) {
+    if (expEn && !/^\s*\[\s*ai[\s_\-]*gen/i.test(expEn)) expEn = '[AI Generated] ' + expEn;
+    if (expHi && !/^\s*\[\s*ai[\s_\-]*gen/i.test(expHi)) expHi = '[AI Generated] ' + expHi;
+    if (!tags.some(t => t.toLowerCase() === 'ai generated')) tags.push('AI Generated');
+  }
+  const payload = {
+    question_type: f.question_type.value,
+    difficulty: f.difficulty.value,
+    subject: f.subject.value,
+    topic: f.topic.value,
+    pos_marks: parseFloat(f.pos_marks.value || '4'),
+    neg_marks: parseFloat(f.neg_marks.value || '1'),
+    question_text_en: f.question_text_en.value,
+    question_text_hi: f.question_text_hi.value,
+    explanation_en: expEn,
+    explanation_hi: expHi,
+    passage_text: f.passage_text.value || '',
+    table_en_json: serializeTableForSubmit(tbData.en),
+    table_hi_json: serializeTableForSubmit(tbData.hi),
+    image_url: f.image_url.value || '',
+    math_enabled: f.math_enabled.checked,
+    tags: tags,
+    options: [
+      { option_key: 'A', option_text_en: f.opt_a.value, option_text_hi: f.opt_a_hi.value, is_correct: corr.includes('A') },
+      { option_key: 'B', option_text_en: f.opt_b.value, option_text_hi: f.opt_b_hi.value, is_correct: corr.includes('B') },
+      { option_key: 'C', option_text_en: f.opt_c.value, option_text_hi: f.opt_c_hi.value, is_correct: corr.includes('C') },
+      { option_key: 'D', option_text_en: f.opt_d.value, option_text_hi: f.opt_d_hi.value, is_correct: corr.includes('D') }
+    ]
+  };
+  const url = editId ? `/mocktest/api/questions/${editId}` : '/mocktest/api/questions';
+  const method = editId ? 'PUT' : 'POST';
+  const r = await fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+    body: JSON.stringify(payload)
+  });
+  const d = await r.json();
+  document.getElementById('qbAddMsg').textContent = d.ok ? (editId ? 'Updated!' : 'Saved!') : (d.error || 'Error');
+  if (d.ok) location.reload();
+  return false;
+}
+
+function parseTableSafe(raw) {
+  if (!raw) return { headers: [], rows: [] };
+  try {
+    const obj = JSON.parse(raw);
+    if (obj && Array.isArray(obj.rows)) {
+      return { headers: Array.isArray(obj.headers) ? obj.headers : [], rows: obj.rows };
+    }
+  } catch (_) {}
+  return { headers: [], rows: [] };
+}
+
+async function editQ(id) {
+  const r = await fetch(`/mocktest/api/questions/${id}`);
+  const d = await r.json();
+  if (!d.ok || !d.data) { alert(d.error || 'Could not load question.'); return; }
+  const q = d.data;
+  const f = document.getElementById('qbAddForm');
+  document.getElementById('qbEditId').value = String(q.id);
+  document.getElementById('qbFormHeading').textContent = `✏️ Edit Question #${q.id}`;
+  document.getElementById('qbSaveBtn').textContent = `Update Question #${q.id}`;
+  document.getElementById('qbCancelEditBtn').style.display = 'inline-flex';
+  f.question_type.value = q.question_type || 'single_mcq';
+  f.difficulty.value = q.difficulty || 'medium';
+  f.subject.value = q.subject || 'General';
+  f.topic.value = q.topic || '';
+  f.pos_marks.value = q.pos_marks != null ? q.pos_marks : 4;
+  f.neg_marks.value = q.neg_marks != null ? q.neg_marks : 1;
+  f.question_text_en.value = q.question_text_en || '';
+  f.question_text_hi.value = q.question_text_hi || '';
+  f.explanation_en.value = q.explanation_en || '';
+  f.explanation_hi.value = q.explanation_hi || '';
+  f.passage_text.value = q.passage_text || '';
+  f.image_url.value = q.image_url || '';
+  f.math_enabled.checked = Boolean(q.math_enabled);
+  f.tags.value = (q.tags || []).join(', ');
+  const expBlob = ((q.explanation_en || '') + ' ' + (q.explanation_hi || '')).toLowerCase();
+  document.getElementById('qbExpAiFlag').checked = expBlob.includes('[ai generated]') || (q.tags || []).some(t => String(t).toLowerCase() === 'ai generated');
+
+  const optMap = {};
+  (q.options || []).forEach(o => { optMap[String(o.option_key).toUpperCase()] = o; });
+  ['a', 'b', 'c', 'd'].forEach(k => {
+    const o = optMap[k.toUpperCase()] || {};
+    f['opt_' + k].value = o.option_text_en || '';
+    f['opt_' + k + '_hi'].value = o.option_text_hi || '';
+  });
+  f.correct_keys.value = (q.correct_options || []).join(',');
+
+  tbData.en = parseTableSafe(q.table_en_json);
+  tbData.hi = parseTableSafe(q.table_hi_json);
+  tbLang = 'en';
+  document.getElementById('qbTbTabEn').classList.add('is-active');
+  document.getElementById('qbTbTabHi').classList.remove('is-active');
+  const shouldShowTbl = isTableNonEmpty(tbData.en) || isTableNonEmpty(tbData.hi) || q.question_type === 'match_following';
+  toggleTableBuilder(shouldShowTbl);
+  if (shouldShowTbl) renderTbGrid();
+  else renderTbPreview();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function cancelEditQuestion() {
+  const f = document.getElementById('qbAddForm');
+  f.reset();
+  document.getElementById('qbEditId').value = '';
+  document.getElementById('qbFormHeading').textContent = '➕ Add Question';
+  document.getElementById('qbSaveBtn').textContent = 'Save Question';
+  document.getElementById('qbCancelEditBtn').style.display = 'none';
+  tbData = { en: { headers: [], rows: [] }, hi: { headers: [], rows: [] } };
+  toggleTableBuilder(false);
+  renderTbPreview();
+}
+
+async function dupQ(id) {
+  const r = await fetch(`/mocktest/api/questions/${id}/duplicate`, { method: 'POST', headers: { 'X-CSRFToken': CSRF } });
+  if ((await r.json()).ok) location.reload();
+}
+
+async function delQ(id) {
+  if (!confirm('Delete or archive this question?')) return;
+  const r = await fetch(`/mocktest/api/questions/${id}`, { method: 'DELETE', headers: { 'X-CSRFToken': CSRF } });
+  const d = await r.json();
+  if (d.ok) location.reload(); else alert(d.error || 'Delete failed.');
+}
+
+// ── Bulk Import (File Upload + Paste JSON/HTML + Optional Attach) ───────────
+function switchImportTab(tab) {
+  const isFile = tab === 'file';
+  document.getElementById('qbImpTabFile').classList.toggle('is-active', isFile);
+  document.getElementById('qbImpTabPaste').classList.toggle('is-active', !isFile);
+  document.getElementById('qbImportFileForm').style.display = isFile ? 'block' : 'none';
+  document.getElementById('qbImportPasteForm').style.display = isFile ? 'none' : 'block';
+}
+
+function onAttachModeChange() {
+  const val = document.getElementById('qbAttachMode').value;
+  document.getElementById('qbNewTestWrap').style.display = (val === 'new') ? 'block' : 'none';
+}
+
+function getAttachParams() {
+  const val = document.getElementById('qbAttachMode').value;
+  if (val === 'new') {
+    return {
+      attach_mode: 'new',
+      attach_test_id: '',
+      new_test_title: document.getElementById('qbNewTestTitle').value.trim(),
+      new_test_duration_mins: document.getElementById('qbNewTestDur').value || '60'
+    };
+  }
+  if (val.startsWith('existing:')) {
+    return { attach_mode: 'existing', attach_test_id: val.split(':')[1], new_test_title: '', new_test_duration_mins: '' };
+  }
+  return { attach_mode: 'none', attach_test_id: '', new_test_title: '', new_test_duration_mins: '' };
+}
+
+function showImportResult(d) {
+  const box = document.getElementById('qbImportMsg');
+  box.style.display = 'block';
+  if (!d.ok) {
+    box.style.borderColor = '#dc2626';
+    box.innerHTML = `<strong style="color:#dc2626;">Import failed:</strong> ${escHtml(d.error || 'Unknown error')}`;
+    return;
+  }
+  const info = d.data || {};
+  box.style.borderColor = info.imported_count > 0 ? '#16a34a' : '#d97706';
+  let html = `<strong>Imported ${info.imported_count || 0} question(s)</strong> (${info.failed_count || 0} failed)`;
+  const bits = [];
+  if (info.table_count) bits.push(`📊 ${info.table_count} table(s)`);
+  if (info.passage_count) bits.push(`📖 ${info.passage_count} passage Q(s)`);
+  if (info.ai_explanation_count) bits.push(`🤖 ${info.ai_explanation_count} [AI Generated] exp`);
+  if (bits.length) html += `<div style="margin-top:4px;color:var(--as-muted);">${bits.join(' &bull; ')}</div>`;
+  if (info.attached_test_title) {
+    html += `<div style="margin-top:4px;color:#047857;"><strong>✓ Attached to Mock Test:</strong> ${escHtml(info.attached_test_title)} (#${info.attached_test_id})</div>`;
+  }
+  if (info.attach_error) {
+    html += `<div style="margin-top:4px;color:#b45309;">Attach warning: ${escHtml(info.attach_error)}</div>`;
+  }
+  if (Array.isArray(info.errors) && info.errors.length) {
+    html += '<ul style="margin:6px 0 0;padding-left:18px;color:#dc2626;">' +
+      info.errors.slice(0, 6).map(er => `<li>Row ${er.row}: ${escHtml(er.error)}</li>`).join('') +
+      '</ul>';
+  }
+  box.innerHTML = html;
+  if (info.imported_count > 0) {
+    setTimeout(() => location.reload(), 1600);
+  }
+}
+
+async function importFromFile(e) {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const ap = getAttachParams();
+  Object.keys(ap).forEach(k => fd.append(k, ap[k]));
+  const r = await fetch('/mocktest/api/questions/import', {
+    method: 'POST',
+    headers: { 'X-CSRFToken': CSRF },
+    body: fd
+  });
+  showImportResult(await r.json());
+  return false;
+}
+
+async function importFromPaste(e) {
+  e.preventDefault();
+  const raw = document.getElementById('qbPasteRaw').value.trim();
+  if (!raw) { alert('Paste JSON or HTML content first.'); return false; }
+  const payload = Object.assign({ format: 'auto', content: raw }, getAttachParams());
+  const r = await fetch('/mocktest/api/questions/import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+    body: JSON.stringify(payload)
+  });
+  showImportResult(await r.json());
+  return false;
+}
+
+// ── AI PDF-to-JSON / HTML Master Prompt Generator ───────────────────────────
+function buildMasterPrompt() {
+  const fmt = document.getElementById('mpFormat').value;
+  const examName = (document.getElementById('mpExamName').value || 'Competitive Exam').trim();
+  const [posStr, negStr] = (document.getElementById('mpMarking').value || '4,1').split(',');
+  const langMode = document.getElementById('mpLangMode').value;
+
+  const langRule = langMode === 'bilingual'
+    ? 'Provide BOTH English AND Hindi (`question_text_en`/`question_text_hi`, `option_text_en`/`option_text_hi`, `table_en`/`table_hi`, `passage_en`/`passage_hi`, `explanation_en`/`explanation_hi`). If the PDF is in only one language, accurately translate into the other language too.'
+    : 'Preserve the exact language(s) present in the PDF (`question_text_en` / `question_text_hi` as available). Keep exact Devanagari Hindi spelling intact without romanizing.';
+
+  const schemaExample = `{
+  "paper_meta": {
+    "title": "${examName} - Practice Set",
+    "subject": "General Studies",
+    "duration_mins": 60,
+    "default_pos_marks": ${posStr},
+    "default_neg_marks": ${negStr}
+  },
+  "questions": [
+    {
+      "question_type": "single_mcq",
+      "subject": "Polity",
+      "topic": "Constitution",
+      "difficulty": "medium",
+      "pos_marks": ${posStr},
+      "neg_marks": ${negStr},
+      "math_enabled": false,
+      "question_text_en": "Which article guarantees Constitutional Remedies?",
+      "question_text_hi": "कौन सा अनुच्छेद संवैधानिक उपचारों की गारंटी देता है?",
+      "options": [
+        { "option_key": "A", "option_text_en": "Article 19", "option_text_hi": "अनुच्छेद 19", "is_correct": false },
+        { "option_key": "B", "option_text_en": "Article 32", "option_text_hi": "अनुच्छेद 32", "is_correct": true },
+        { "option_key": "C", "option_text_en": "Article 44", "option_text_hi": "अनुच्छेद 44", "is_correct": false },
+        { "option_key": "D", "option_text_en": "Article 51", "option_text_hi": "अनुच्छेद 51", "is_correct": false }
+      ],
+      "explanation_source": "pdf",
+      "explanation_ai_generated": false,
+      "explanation_en": "Article 32 allows citizens to approach the Supreme Court for enforcement of Fundamental Rights.",
+      "explanation_hi": "अनुच्छेद 32 नागरिकों को मौलिक अधिकारों के प्रवर्तन हेतु सर्वोच्च न्यायालय जाने का अधिकार देता है।",
+      "tags": ["polity"]
+    },
+    {
+      "question_type": "match_following",
+      "subject": "History & Polity",
+      "topic": "Match List",
+      "difficulty": "medium",
+      "pos_marks": ${posStr},
+      "neg_marks": ${negStr},
+      "question_text_en": "Match List-I with List-II and select the correct code:",
+      "question_text_hi": "सूची-I को सूची-II से सुमेलित कीजिए और सही कूट चुनिए:",
+      "table_en": {
+        "headers": ["List I", "List II"],
+        "rows": [
+          ["A. Item 1", "1. Match X"],
+          ["B. Item 2", "2. Match Y"],
+          ["C. Item 3", "3. Match Z"],
+          ["D. Item 4", "4. Match W"]
+        ]
+      },
+      "table_hi": {
+        "headers": ["सूची I", "सूची II"],
+        "rows": [
+          ["A. मद 1", "1. मिलान X"],
+          ["B. मद 2", "2. मिलान Y"],
+          ["C. मद 3", "3. मिलान Z"],
+          ["D. मद 4", "4. मिलान W"]
+        ]
+      },
+      "options": [
+        { "option_key": "A", "option_text_en": "A-2, B-1, C-4, D-3", "option_text_hi": "A-2, B-1, C-4, D-3", "is_correct": true },
+        { "option_key": "B", "option_text_en": "A-1, B-2, C-3, D-4", "option_text_hi": "A-1, B-2, C-3, D-4", "is_correct": false },
+        { "option_key": "C", "option_text_en": "A-3, B-4, C-1, D-2", "option_text_hi": "A-3, B-4, C-1, D-2", "is_correct": false },
+        { "option_key": "D", "option_text_en": "A-4, B-3, C-2, D-1", "option_text_hi": "A-4, B-3, C-2, D-1", "is_correct": false }
+      ],
+      "explanation_source": "ai_generated",
+      "explanation_ai_generated": true,
+      "explanation_en": "[AI Generated] Step-by-step verification of each pair gives A-2, B-1, C-4, D-3.",
+      "explanation_hi": "[AI Generated] प्रत्येक जोड़ी का मिलान करने पर सही उत्तर A-2, B-1, C-4, D-3 प्राप्त होता है।",
+      "tags": ["match", "AI Generated"]
+    }
+  ]
+}`;
+
+  const outputInstruction = fmt === 'html'
+    ? `OUTPUT FORMAT — SINGLE SELF-CONTAINED HTML FILE (.html) WITH EMBEDDED JSON:
+1. Return ONE complete, valid HTML5 file containing NO external CDN dependencies.
+2. Visually display a clean printable paper preview showing: paper title, every question number, Match-the-Following HTML <table>, passages, options (highlight the correct option), and explanations with a visible "[AI Generated]" badge whenever the explanation was generated by you.
+3. CRITICAL FOR AUTOMATIC IMPORT: Inside the HTML body, embed the EXACT valid JSON object inside this exact tag:
+   <script type="application/json" id="cmp-question-paper-json">
+   { ...exact JSON matching the schema below... }
+   ${'</'}script>
+4. Ensure valid JSON escaping inside the script tag (escape backslashes for LaTeX like \\\\frac, escape quotes, and never include a literal closing script tag inside JSON strings).`
+    : `OUTPUT FORMAT — PURE VALID JSON FILE (.json):
+1. Return ONLY valid UTF-8 JSON matching the exact schema below (inside a single \`\`\`json ... \`\`\` code block or downloadable .json file).
+2. Do NOT add trailing commas, comments, ellipses (...), or truncated sections.
+3. Escape all LaTeX backslashes properly in JSON (example: "$x + \\\\frac{1}{x} = 5$").`;
+
+  const prompt = `You are an expert exam-paper digitization assistant. Convert EVERY SINGLE question from the attached PDF test paper ("${examName}") into a Coaching Management Portal import file with 100% accuracy and ZERO skipped questions.
+
+${outputInstruction}
+
+CRITICAL EXTRACTION RULES:
+1. COMPLETENESS: Extract ALL questions sequentially from Question 1 to the final question. Do NOT summarize, skip, or say "continue for remaining questions". If the PDF is very large, tell me which question numbers are included and split cleanly into numbered parts where each part is independently valid ${fmt.toUpperCase()}.
+2. LANGUAGES: ${langRule}
+3. MATCH-THE-FOLLOWING & TABLES: For every "Match List-I with List-II" or tabular data question:
+   - Set "question_type": "match_following".
+   - Put the table inside "table_en" (and "table_hi" when applicable) as { "headers": ["List I", "List II"], "rows": [["A. ...", "1. ..."], ...] }.
+   - Keep the matching code choices (e.g. "A-2, B-1, C-4, D-3") inside "options".
+4. PASSAGES & SEATING PUZZLES: When multiple sequential questions share an Unseen Passage, Comprehension, DI set, or Seating Arrangement puzzle, copy the EXACT same "passage_en" / "passage_hi" (or "passage_text" using " ||| " between EN and HI) onto every question in that group so the CBT split-pane stays linked.
+5. MATHEMATICAL EXPRESSIONS: Wrap LaTeX math inside $...$ (e.g. "$\\sqrt{x^2 + 1}$", "$\\frac{a}{b}$") and set "math_enabled": true.
+6. ANSWER OPTIONS: Include all options (A, B, C, D — or E if present) and mark the correct option(s) with "is_correct": true. Use "question_type": "multi_mcq" only if multiple options are correct.
+7. EXPLANATION RULE (VERY IMPORTANT — FOLLOW STRICTLY):
+   - CASE A — PDF HAS AN EXPLANATION / SOLUTION: Copy/adapt it faithfully from the PDF without altering facts, and set:
+     "explanation_source": "pdf",
+     "explanation_ai_generated": false
+   - CASE B — PDF DOES NOT HAVE AN EXPLANATION / SOLUTION: Generate a clear, concise, step-by-step explanation verifying the correct answer, prefix the explanation text with "[AI Generated] ", and set:
+     "explanation_source": "ai_generated",
+     "explanation_ai_generated": true,
+     and include "AI Generated" in the "tags" array.
+8. DEFAULT MARKS: Use "pos_marks": ${posStr}, "neg_marks": ${negStr} unless the PDF specifies different marks per section/question.
+
+EXACT JSON SCHEMA EXAMPLE:
+${schemaExample}`;
+
+  document.getElementById('qbMasterPromptBox').value = prompt;
+}
+
+function copyMasterPrompt() {
+  const box = document.getElementById('qbMasterPromptBox');
+  const st = document.getElementById('mpCopyStatus');
+  navigator.clipboard.writeText(box.value).then(() => {
+    st.textContent = '✓ Master Prompt copied! Paste it into ChatGPT, Gemini, or Claude along with your PDF test paper.';
+    setTimeout(() => { st.textContent = ''; }, 4000);
+  }).catch(() => {
+    box.select();
+    document.execCommand('copy');
+    st.textContent = '✓ Master Prompt copied!';
+    setTimeout(() => { st.textContent = ''; }, 4000);
+  });
+}
+
+function downloadMasterPrompt() {
+  const fmt = document.getElementById('mpFormat').value;
+  const txt = document.getElementById('qbMasterPromptBox').value;
+  const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `ai_pdf_to_${fmt}_master_prompt.txt`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// Initialize Master Prompt on load
+buildMasterPrompt();
+</script>
+{% endblock %}

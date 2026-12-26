@@ -1,0 +1,999 @@
+"""
+Coaching Management Portal — Independent Mock Test Engine Primary Module (`core/mocktest.py`)
+Zero-budget, SQLite-backed competitive examination platform completely independent of
+attendance, fees, and academic administration logic while reusing existing authentication
+and role-based access control.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Dict, Optional, Tuple
+
+from flask import (
+    Blueprint,
+    Response,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+
+from app.database.schema import get_db_connection
+from exam_system.database.connection import exam_db_transaction, get_exam_db_connection
+from app.modules.examinations.engine import analytics, exam_engine, importers, question_bank, test_manager
+from app.core.security import (
+    check_bruteforce_lock,
+    clear_bruteforce_failures,
+    get_active_web_session,
+    is_api_request,
+    is_rate_limited,
+    is_rate_limited_with_remaining,
+    record_bruteforce_failure,
+    rotate_csrf_token,
+)
+from app.services.domain import log_structured_event
+
+mocktest_bp = Blueprint("mocktest", __name__, url_prefix="/mocktest")
+
+
+def _get_guest_exam_session() -> Optional[Dict[str, Any]]:
+    """Resolve an isolated, time-limited Guest Exam Session (NEVER grants student portal access)."""
+    import time
+    sid = str(session.get("guest_exam_sid") or "").strip()
+    if not sid:
+        return None
+    now = time.time()
+    try:
+        econn = get_exam_db_connection()
+        try:
+            row = econn.execute(
+                "SELECT rowid AS guest_row_id, * FROM guest_exam_sessions WHERE session_uid = ? AND revoked = 0",
+                (sid,),
+            ).fetchone()
+            if not row:
+                session.pop("guest_exam_sid", None)
+                return None
+            if now >= float(row["expires_at_ts"] or 0.0):
+                econn.execute("UPDATE guest_exam_sessions SET revoked = 1 WHERE session_uid = ?", (sid,))
+                econn.commit()
+                session.pop("guest_exam_sid", None)
+                return None
+            # Slide activity quietly (every 30s)
+            if (now - float(row["last_activity_ts"] or 0.0)) >= 30.0:
+                econn.execute(
+                    "UPDATE guest_exam_sessions SET last_activity_ts = ?, expires_at_ts = ? WHERE session_uid = ?",
+                    (now, now + 3600.0, sid),
+                )
+                econn.commit()
+            return dict(row)
+        finally:
+            econn.close()
+    except Exception:
+        return None
+
+
+def _get_current_actor() -> Optional[Dict[str, Any]]:
+    """Resolve authenticated Admin, Teacher, Student, OR isolated Guest Exam Candidate."""
+    role, uid, _, _, _ = get_active_web_session()
+    if role and uid:
+        if role == "admin":
+            return {"role": "admin", "id": int(uid), "name": str(session.get("admin_name") or session.get("admin_username") or "Admin"), "is_guest": False}
+        if role == "teacher":
+            if not session.get("teacher_pending"):
+                return {"role": "teacher", "id": int(uid), "name": str(session.get("teacher_name") or session.get("teacher_username") or "Teacher"), "is_guest": False}
+        if role == "student":
+            if session.get("student_id"):
+                return {"role": "student", "id": int(uid), "name": str(session.get("student_name") or session.get("student_username") or "Student"), "is_guest": False}
+    guest = _get_guest_exam_session()
+    if guest:
+        stu_id = int(guest.get("student_id") or 0)
+        is_walkin = stu_id == 0
+        return {
+            "role": "guest" if is_walkin else "student",
+            "id": int(guest.get("guest_row_id") or 0) if is_walkin else stu_id,
+            "name": str(guest["candidate_name"]),
+            "admission_number": "" if is_walkin else str(guest["admission_number"]),
+            "school_class": str(guest.get("school_class") or ""),
+            "batch": str(guest.get("batch") or ""),
+            "guest_session_uid": str(guest["session_uid"]),
+            "is_guest": True,
+            "is_walkin": is_walkin,
+        }
+    return None
+
+
+def _require_mock_manager() -> Tuple[Optional[Dict[str, Any]], Optional[Any]]:
+    """
+    Authorize Admin or permitted Teacher (`can_manage_mock_tests = 1`).
+    Teachers NEVER receive automatic Administrator privileges — ownership checks apply downstream.
+    """
+    actor = _get_current_actor()
+    if not actor or actor["role"] not in ("admin", "teacher"):
+        if is_api_request() or request.path.startswith("/mocktest/api/"):
+            return None, (jsonify({"ok": False, "error": "Administrator or Faculty authentication required."}), 401)
+        flash("Please sign in as Administrator or Faculty to access Mock Test Management.", "warning")
+        return None, redirect(url_for("public.portal_home", role="teacher"))
+
+    if actor["role"] == "teacher":
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT can_manage_mock_tests, status FROM teachers WHERE id = ?", (actor["id"],)).fetchone()
+        finally:
+            conn.close()
+        if not row or str(row["status"] or "") != "Active" or int(row["can_manage_mock_tests"] or 0) != 1:
+            msg = "Mock Test Management permission is disabled for your faculty account."
+            if is_api_request() or request.path.startswith("/mocktest/api/"):
+                return None, (jsonify({"ok": False, "error": msg}), 403)
+            flash(msg, "danger")
+            return None, redirect(url_for("teacher.teacher_dashboard"))
+    return actor, None
+
+
+def _require_authenticated_user() -> Tuple[Optional[Dict[str, Any]], Optional[Any]]:
+    actor = _get_current_actor()
+    if not actor:
+        if is_api_request() or request.path.startswith("/mocktest/api/"):
+            return None, (jsonify({"ok": False, "error": "Authentication required."}), 401)
+        flash("Please sign in to access Mock Tests.", "warning")
+        return None, redirect(url_for("public.portal_home", role="student"))
+    return actor, None
+
+
+# ------------------------------------------------------------------------------
+# Web Views: Management Console, Question Bank, Student Hub, CBT Runner, Results
+# ------------------------------------------------------------------------------
+# Public catalog view (accessible to guests and signed-in users)
+@mocktest_bp.route("/public")
+def public_catalog() -> Any:
+    actor = _get_current_actor()
+    conn = get_exam_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM mock_tests WHERE status = 'published' ORDER BY id DESC"
+        ).fetchall()
+    finally:
+        conn.close()
+    return render_template(
+        "mocktest/public_catalog.html",
+        actor=actor,
+        tests=[dict(r) for r in rows],
+    )
+
+
+# ------------------------------------------------------------------------------
+# 7-Step Secure Guest Examination Access (Admission No + DOB -> Confirm -> Tests)
+# ------------------------------------------------------------------------------
+@mocktest_bp.route("/guest", methods=["GET", "POST"])
+def guest_exam_entry() -> Any:
+    """Step 1 & 2: Candidate identification — supports Registered (5-digit YYNNN + DOB) AND Walk-In (Name + Village)."""
+    from app.core.validators.identity import normalize_and_validate_dob
+    from app.services.admission_numbers import validate_admission_number
+
+    if _get_guest_exam_session():
+        return redirect(url_for("mocktest.guest_exam_tests"))
+
+    if request.method == "POST":
+        entry_mode = (request.form.get("entry_mode") or "registered").strip().lower()
+        if entry_mode not in ("registered", "walkin"):
+            entry_mode = "registered"
+
+        limited, rl_rem = is_rate_limited_with_remaining("guest_exam_verify", max_attempts=20, window_sec=120)
+        if limited:
+            flash("Too many attempts. Please wait for the countdown timer to finish.", "warning")
+            return render_template(
+                "mocktest/guest_entry.html",
+                form_data=request.form,
+                entry_mode=entry_mode,
+                lockout_remaining_sec=rl_rem,
+            ), 429
+
+        # Mode B: Unregistered Walk-In Guest Candidate (NO admission number required!)
+        if entry_mode == "walkin":
+            guest_name = " ".join((request.form.get("guest_name") or "").strip().split())[:80]
+            guest_village = " ".join((request.form.get("guest_village") or "").strip().split())[:100]
+            if len(guest_name) < 2 or len(guest_village) < 2:
+                flash("Please enter your full name and village/city (at least 2 characters each).", "danger")
+                return render_template(
+                    "mocktest/guest_entry.html",
+                    form_data=request.form,
+                    entry_mode="walkin",
+                    lockout_remaining_sec=0,
+                ), 400
+            rotate_csrf_token()
+            session["guest_exam_pending"] = {
+                "student_id": 0,
+                "tenant_id": 1,
+                "admission_number": "",
+                "name": guest_name.upper(),
+                "village": guest_village,
+                "school_class": "",
+                "batch": "",
+                "is_walkin": True,
+            }
+            log_structured_event("guest_walkin_start", "guest", 0, {"village": guest_village[:40]})
+            return redirect(url_for("mocktest.guest_exam_confirm"))
+
+        # Mode A: Registered Student (5-digit YYNNN admission number + DOB)
+        adm_raw = (request.form.get("admission_number") or "").strip()
+        dob_raw = (request.form.get("dob") or "").strip()
+        adm_no, adm_err = validate_admission_number(adm_raw, required=True)
+        dob_iso, _is_minor, dob_err = normalize_and_validate_dob(dob_raw, required=True)
+
+        lock_key = adm_no or "invalid"
+        locked, rem = check_bruteforce_lock("guest_exam", lock_key)
+        if locked:
+            flash("Too many failed attempts. Please wait for the countdown timer before trying again.", "warning")
+            return render_template(
+                "mocktest/guest_entry.html",
+                form_data=request.form,
+                entry_mode="registered",
+                lockout_remaining_sec=rem,
+            ), 429
+
+        generic_err = "Could not verify candidate details. Please check your 5-digit admission number and date of birth (DD-MM-YYYY or YYYY-MM-DD)."
+        if adm_err or dob_err:
+            is_locked, _left, lsec = record_bruteforce_failure("guest_exam", lock_key)
+            log_structured_event("guest_verify_fail", "guest", 0, {"reason": "format"})
+            flash(generic_err, "danger")
+            return render_template(
+                "mocktest/guest_entry.html",
+                form_data=request.form,
+                entry_mode="registered",
+                lockout_remaining_sec=lsec if is_locked else 0,
+            ), (429 if is_locked else 400)
+
+        conn = get_db_connection()
+        try:
+            row = conn.execute(
+                """
+                SELECT id, name, address_line, school_class, batch, admission_number, dob, status, tenant_id
+                FROM students
+                WHERE TRIM(admission_number) = ? AND status = 'Active'
+                LIMIT 1
+                """,
+                (adm_no,),
+            ).fetchone()
+        finally:
+            conn.close()
+
+        stored_dob_norm = ""
+        if row and row["dob"]:
+            s_norm, _, _ = normalize_and_validate_dob(str(row["dob"]), required=False)
+            stored_dob_norm = s_norm or str(row["dob"]).strip()[:10]
+
+        if not row or stored_dob_norm != dob_iso:
+            is_locked, _left, lsec = record_bruteforce_failure("guest_exam", lock_key)
+            log_structured_event("guest_verify_fail", "guest", 0, {"adm": adm_no[:2] + "***"})
+            flash(
+                "Too many failed attempts. Please wait for the countdown timer before trying again." if is_locked else generic_err,
+                "warning" if is_locked else "danger",
+            )
+            return render_template(
+                "mocktest/guest_entry.html",
+                form_data=request.form,
+                entry_mode="registered",
+                lockout_remaining_sec=lsec if is_locked else 0,
+            ), (429 if is_locked else 401)
+
+        clear_bruteforce_failures("guest_exam", lock_key)
+        rotate_csrf_token()
+        session["guest_exam_pending"] = {
+            "student_id": int(row["id"]),
+            "tenant_id": int(row["tenant_id"] or 1) if "tenant_id" in row.keys() else 1,
+            "admission_number": str(row["admission_number"]),
+            "name": str(row["name"]),
+            "village": str(row["address_line"] or "Not specified"),
+            "school_class": str(row["school_class"] or ""),
+            "batch": str(row["batch"] or ""),
+            "is_walkin": False,
+        }
+        log_structured_event("guest_verify_ok", "guest", int(row["id"]), {"adm": adm_no})
+        return redirect(url_for("mocktest.guest_exam_confirm"))
+
+    mode_q = (request.args.get("mode") or "registered").strip().lower()
+    if mode_q not in ("registered", "walkin"):
+        mode_q = "registered"
+    return render_template("mocktest/guest_entry.html", form_data={}, entry_mode=mode_q, lockout_remaining_sec=0)
+
+
+@mocktest_bp.route("/guest/confirm", methods=["GET", "POST"])
+def guest_exam_confirm() -> Any:
+    """Step 3: Minimal candidate confirmation (Name + Village ONLY) before creating isolated guest session."""
+    import hashlib, secrets as _sec, time
+    pending = session.get("guest_exam_pending")
+    if not pending:
+        return redirect(url_for("mocktest.guest_exam_entry"))
+
+    if request.method == "POST":
+        if request.form.get("confirm") != "yes":
+            session.pop("guest_exam_pending", None)
+            flash("Verification cancelled. Please re-enter your details if needed.", "info")
+            return redirect(url_for("mocktest.guest_exam_entry"))
+
+        gs_uid = f"gx_{_sec.token_urlsafe(32)}"
+        now = time.time()
+        ua = hashlib.sha256((request.headers.get("User-Agent") or "").encode("utf-8", errors="ignore")).hexdigest()[:24]
+        with exam_db_transaction() as econn:
+            econn.execute(
+                """
+                INSERT INTO guest_exam_sessions
+                    (session_uid, tenant_id, student_id, admission_number, candidate_name, candidate_village,
+                     school_class, batch, ip_addr, user_agent_hash, created_at_ts, expires_at_ts, last_activity_ts, revoked)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                """,
+                (
+                    gs_uid,
+                    int(pending.get("tenant_id") or 1),
+                    int(pending["student_id"]),
+                    str(pending["admission_number"]),
+                    str(pending["name"]),
+                    str(pending["village"]),
+                    str(pending.get("school_class") or ""),
+                    str(pending.get("batch") or ""),
+                    (request.remote_addr or "")[:64],
+                    ua,
+                    now,
+                    now + 3600.0,
+                    now,
+                ),
+            )
+        session.pop("guest_exam_pending", None)
+        rotate_csrf_token()
+        # CRITICAL: Set ONLY guest_exam_sid — NEVER set session["student_id"]!
+        session["guest_exam_sid"] = gs_uid
+        log_structured_event("guest_confirm", "guest", int(pending["student_id"]), {"adm": pending["admission_number"]})
+        return redirect(url_for("mocktest.guest_exam_tests"))
+
+    return render_template("mocktest/guest_confirm.html", candidate={"name": pending["name"], "village": pending["village"]})
+
+
+@mocktest_bp.route("/guest/tests")
+def guest_exam_tests() -> Any:
+    """Step 4: List ONLY guest-eligible published tests matching this student's class/batch."""
+    guest = _get_guest_exam_session()
+    if not guest:
+        flash("Please verify your admission number and date of birth to continue.", "info")
+        return redirect(url_for("mocktest.guest_exam_entry"))
+    actor = _get_current_actor()
+    catalog = test_manager.list_tests_for_student(actor["role"], actor["id"])
+
+    def _eligible(t: Dict[str, Any]) -> bool:
+        if int(t.get("allow_guest") if t.get("allow_guest") is not None else 1) != 1:
+            return False
+        import json as _j
+        try:
+            cls_list = _j.loads(t.get("eligible_classes_json") or "[]")
+            bch_list = _j.loads(t.get("eligible_batches_json") or "[]")
+        except Exception:
+            cls_list, bch_list = [], []
+        if cls_list and str(guest.get("school_class") or "").lower() not in [str(c).lower() for c in cls_list]:
+            return False
+        if bch_list and str(guest.get("batch") or "").lower() not in [str(b).lower() for b in bch_list]:
+            return False
+        return True
+
+    eligible_tests = [t for t in (catalog.get("available") or []) if _eligible(t)]
+    resumable = [t for t in (catalog.get("resumable") or []) if _eligible(t)]
+    completed = [t for t in (catalog.get("completed") or []) if _eligible(t)]
+    return render_template(
+        "mocktest/guest_tests.html",
+        guest=guest,
+        actor=actor,
+        available_tests=eligible_tests,
+        resumable_tests=resumable,
+        completed_tests=completed,
+    )
+
+
+@mocktest_bp.route("/guest/exit", methods=["POST"])
+def guest_exam_exit() -> Any:
+    sid = str(session.pop("guest_exam_sid", "") or "")
+    session.pop("guest_exam_pending", None)
+    if sid:
+        try:
+            with exam_db_transaction() as econn:
+                econn.execute("UPDATE guest_exam_sessions SET revoked = 1 WHERE session_uid = ?", (sid,))
+        except Exception:
+            pass
+    flash("Guest examination session ended securely.", "info")
+    return redirect(url_for("mocktest.guest_exam_entry"))
+
+
+# ------------------------------------------------------------------------------
+# 2-Page Pre-Exam Gate (General Instructions -> Test Instructions + Language + Declaration)
+# ------------------------------------------------------------------------------
+@mocktest_bp.route("/pre-exam/<int:test_id>")
+def pre_exam_instructions(test_id: int) -> Any:
+    """Step 5: General Instructions & 5-state question palette legend."""
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    test = test_manager.get_test(test_id, include_questions=False, include_answers=False)
+    if not test or (test["status"] != "published" and actor["role"] not in ("admin", "teacher")):
+        flash("Examination not found or unavailable.", "warning")
+        return redirect(url_for("mocktest.guest_exam_tests" if actor.get("is_guest") else "mocktest.student_dashboard"))
+    back_url = url_for("mocktest.guest_exam_tests") if actor.get("is_guest") else url_for("mocktest.student_dashboard")
+    return render_template("mocktest/pre_exam_instructions.html", actor=actor, test=test, back_url=back_url)
+
+
+@mocktest_bp.route("/pre-exam/<int:test_id>/ready", methods=["GET", "POST"])
+def pre_exam_ready(test_id: int) -> Any:
+    """Step 6 & 7: Test-Specific Instructions, Default Language selection & Declaration acknowledgment."""
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    test = test_manager.get_test(test_id, include_questions=False, include_answers=False)
+    if not test or (test["status"] != "published" and actor["role"] not in ("admin", "teacher")):
+        flash("Examination not found or unavailable.", "warning")
+        return redirect(url_for("mocktest.guest_exam_tests" if actor.get("is_guest") else "mocktest.student_dashboard"))
+
+    if request.method == "POST":
+        chosen_lang = str(request.form.get("default_lang") or "").strip().lower()
+        accepted = request.form.get("declaration") == "1"
+        if chosen_lang not in ("en", "hi"):
+            flash("Please choose your default language before starting.", "warning")
+            return render_template("mocktest/pre_exam_ready.html", actor=actor, test=test)
+        if not accepted:
+            flash("Please confirm that you have read and agreed to all instructions.", "warning")
+            return render_template("mocktest/pre_exam_ready.html", actor=actor, test=test)
+        session[f"exam_ack_{test_id}"] = chosen_lang
+        return redirect(url_for("mocktest.take_test_view", test_id=test_id, lang=chosen_lang))
+
+    return render_template("mocktest/pre_exam_ready.html", actor=actor, test=test)
+
+
+@mocktest_bp.route("/manage")
+def manage_console() -> Any:
+    actor, deny = _require_mock_manager()
+    if deny:
+        return deny
+    tests = test_manager.list_tests_for_manager(actor["role"], actor["id"])
+    q_summary = question_bank.list_questions(
+        owner_role="" if actor["role"] == "admin" else "teacher",
+        owner_id=None if actor["role"] == "admin" else actor["id"],
+        page=1,
+        per_page=10,
+        include_answers=True,
+    )
+    return render_template(
+        "mocktest/manage.html",
+        actor=actor,
+        tests=tests,
+        question_total=q_summary["total"],
+        recent_questions=q_summary["items"],
+    )
+
+
+@mocktest_bp.route("/question-bank")
+def question_bank_view() -> Any:
+    actor, deny = _require_mock_manager()
+    if deny:
+        return deny
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    res = question_bank.list_questions(
+        subject=(request.args.get("subject") or "").strip(),
+        difficulty=(request.args.get("difficulty") or "").strip(),
+        search=(request.args.get("q") or "").strip(),
+        owner_role="" if actor["role"] == "admin" else "teacher",
+        owner_id=None if actor["role"] == "admin" else actor["id"],
+        page=page,
+        per_page=20,
+        include_answers=True,
+    )
+    manager_tests = test_manager.list_tests_for_manager(actor["role"], actor["id"])
+    return render_template("mocktest/question_bank.html", actor=actor, qb=res, tests=manager_tests)
+
+
+@mocktest_bp.route("/student")
+def student_dashboard() -> Any:
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    catalog = test_manager.list_tests_for_student(actor["role"], actor["id"])
+    perf = analytics.get_student_performance_dashboard(actor["role"], actor["id"])
+    return render_template(
+        "mocktest/student_dashboard.html",
+        actor=actor,
+        catalog=catalog,
+        perf=perf,
+    )
+
+
+@mocktest_bp.route("/take/<int:test_id>")
+def take_test_view(test_id: int) -> Any:
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    practice_from = (request.args.get("practice_incorrect_from") or "").strip() or None
+    chosen_lang = (request.args.get("lang") or session.pop(f"exam_ack_{test_id}", None) or "").strip().lower() or None
+    state, err, _code = exam_engine.start_attempt(
+        test_id,
+        actor["role"],
+        actor["id"],
+        actor["name"],
+        practice_incorrect_from_attempt_uid=practice_from,
+        selected_lang=chosen_lang,
+        is_guest_access=bool(actor.get("is_guest")),
+        guest_session_uid=str(actor.get("guest_session_uid") or ""),
+        candidate_admission_no=str(actor.get("admission_number") or ""),
+    )
+    if err or not state:
+        flash(err or "Unable to start mock test.", "danger")
+        return redirect(url_for("mocktest.guest_exam_tests" if actor.get("is_guest") else "mocktest.student_dashboard"))
+    if state["status"] == "paused" and request.args.get("resume") == "1":
+        resumed, r_err, _ = exam_engine.resume_attempt(state["attempt_uid"], actor["role"], actor["id"])
+        if resumed and not r_err:
+            if resumed.get("auto_submitted"):
+                flash("Your exam time expired and your attempt was submitted automatically.", "info")
+                return redirect(url_for("mocktest.result_view", attempt_uid=state["attempt_uid"]))
+            # Strip ?resume=1 from URL so refreshing after pause won't auto-resume!
+            return redirect(url_for("mocktest.take_test_view", test_id=test_id))
+    dash_url = url_for("mocktest.guest_exam_tests") if actor.get("is_guest") else url_for("mocktest.student_dashboard")
+    return render_template(
+        "mocktest/exam_runner.html",
+        actor=actor,
+        attempt_state=state,
+        attempt_state_json=json.dumps(state, ensure_ascii=False),
+        result_url_base=url_for("mocktest.result_view", attempt_uid="__UID__"),
+        dashboard_url=dash_url,
+    )
+
+
+@mocktest_bp.route("/result/<attempt_uid>")
+def result_view(attempt_uid: str) -> Any:
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    data, err, _code = analytics.get_attempt_result_and_review(attempt_uid, actor["role"], actor["id"])
+    if err or not data:
+        flash(err or "Result not available.", "danger")
+        return redirect(url_for("mocktest.guest_exam_tests" if actor.get("is_guest") else "mocktest.student_dashboard"))
+    return render_template("mocktest/result_review.html", actor=actor, result=data)
+
+
+# ------------------------------------------------------------------------------
+# JSON APIs: Question Bank Management
+# ------------------------------------------------------------------------------
+@mocktest_bp.route("/api/questions", methods=["GET", "POST"])
+def api_questions() -> Any:
+    actor, deny = _require_mock_manager()
+    if deny:
+        return deny
+    if request.method == "GET":
+        res = question_bank.list_questions(
+            subject=(request.args.get("subject") or "").strip(),
+            topic=(request.args.get("topic") or "").strip(),
+            chapter=(request.args.get("chapter") or "").strip(),
+            difficulty=(request.args.get("difficulty") or "").strip(),
+            status=(request.args.get("status") or "").strip(),
+            tag=(request.args.get("tag") or "").strip(),
+            search=(request.args.get("q") or "").strip(),
+            owner_role="" if actor["role"] == "admin" else "teacher",
+            owner_id=None if actor["role"] == "admin" else actor["id"],
+            page=request.args.get("page", 1, type=int) or 1,
+            per_page=request.args.get("per_page", 20, type=int) or 20,
+            include_answers=True,
+        )
+        return jsonify({"ok": True, "data": res, "error": None})
+
+    body = request.get_json(silent=True) or {}
+    q, err = question_bank.create_question(body, actor["role"], actor["id"])
+    if err or not q:
+        return jsonify({"ok": False, "data": None, "error": err or "Invalid question payload."}), 400
+    log_structured_event("mock_question_created", actor["role"], actor["id"], {"question_id": q["id"]})
+    return jsonify({"ok": True, "data": q, "error": None}), 201
+
+
+@mocktest_bp.route("/api/questions/<int:question_id>", methods=["GET", "PUT", "DELETE"])
+def api_question_detail(question_id: int) -> Any:
+    actor, deny = _require_mock_manager()
+    if deny:
+        return deny
+    if request.method == "GET":
+        q = question_bank.get_question(question_id, include_answers=True)
+        if not q:
+            return jsonify({"ok": False, "error": "Question not found."}), 404
+        if actor["role"] == "teacher" and (q.get("created_by_role") != "teacher" or int(q.get("created_by_id") or 0) != actor["id"]):
+            return jsonify({"ok": False, "error": "Permission denied."}), 403
+        return jsonify({"ok": True, "data": q, "error": None})
+    if request.method == "PUT":
+        body = request.get_json(silent=True) or {}
+        q, err = question_bank.update_question(question_id, body, actor["role"], actor["id"])
+        if err or not q:
+            return jsonify({"ok": False, "error": err or "Update failed."}), 403 if "permission" in (err or "").lower() else 400
+        return jsonify({"ok": True, "data": q, "error": None})
+    ok, msg = question_bank.delete_question(question_id, actor["role"], actor["id"])
+    if not ok:
+        return jsonify({"ok": False, "error": msg}), 403 if "permission" in msg.lower() else 400
+    return jsonify({"ok": True, "data": {"message": msg}, "error": None})
+
+
+@mocktest_bp.route("/api/questions/<int:question_id>/duplicate", methods=["POST"])
+def api_question_duplicate(question_id: int) -> Any:
+    actor, deny = _require_mock_manager()
+    if deny:
+        return deny
+    q, err = question_bank.duplicate_question(question_id, actor["role"], actor["id"])
+    if err or not q:
+        return jsonify({"ok": False, "error": err or "Duplicate failed."}), 400
+    return jsonify({"ok": True, "data": q, "error": None}), 201
+
+
+@mocktest_bp.route("/api/questions/import", methods=["POST"])
+def api_questions_import() -> Any:
+    actor, deny = _require_mock_manager()
+    if deny:
+        return deny
+    if is_rate_limited("mock_q_import", max_attempts=30, window_sec=300):
+        return jsonify({"ok": False, "error": "Too many import requests. Please wait."}), 429
+
+    fmt = (request.form.get("format") or request.args.get("format") or "").strip().lower()
+    body: Dict[str, Any] = {}
+    if "file" in request.files and request.files["file"].filename:
+        f = request.files["file"]
+        fname = (f.filename or "").lower()
+        raw = f.read()
+        if len(raw) > 5 * 1024 * 1024:
+            return jsonify({"ok": False, "error": "Import file exceeds 5 MB limit."}), 400
+        if fname.endswith(".xlsx") or fmt == "xlsx":
+            if not raw.startswith(b"PK\x03\x04"):
+                return jsonify({"ok": False, "error": "Invalid Excel (.xlsx) file signature."}), 400
+            res = importers.import_questions_excel(raw, actor["role"], actor["id"])
+        elif fname.endswith((".html", ".htm")) or fmt == "html":
+            res = importers.import_questions_html(raw.decode("utf-8", errors="replace"), actor["role"], actor["id"])
+        elif fname.endswith(".json") or fmt == "json":
+            res = importers.import_questions_json(raw.decode("utf-8", errors="replace"), actor["role"], actor["id"])
+        else:
+            res = importers.import_questions_csv(raw.decode("utf-8", errors="replace"), actor["role"], actor["id"])
+        attach_mode = (request.form.get("attach_mode") or "none").strip().lower()
+        attach_test_id = (request.form.get("attach_test_id") or "").strip()
+        new_test_title = (request.form.get("new_test_title") or "").strip()
+        new_test_duration_mins = request.form.get("new_test_duration_mins", type=int)
+        new_test_status = (request.form.get("new_test_status") or "draft").strip().lower()
+    else:
+        body = request.get_json(silent=True) or {}
+        raw_text = str(request.form.get("raw_text") or body.get("content") or body.get("raw_text") or "")
+        fmt = fmt or str(body.get("format") or "auto").lower()
+        if fmt == "csv":
+            res = importers.import_questions_csv(raw_text, actor["role"], actor["id"])
+        elif fmt == "html":
+            res = importers.import_questions_html(raw_text, actor["role"], actor["id"])
+        else:
+            content = raw_text if raw_text.strip() else json.dumps(body.get("questions") or [])
+            res = importers.import_questions_json(content, actor["role"], actor["id"])
+        attach_mode = str(request.form.get("attach_mode") or body.get("attach_mode") or "none").strip().lower()
+        attach_test_id = str(request.form.get("attach_test_id") or body.get("attach_test_id") or "").strip()
+        new_test_title = str(request.form.get("new_test_title") or body.get("new_test_title") or "").strip()
+        new_test_duration_mins = request.form.get("new_test_duration_mins", type=int) or body.get("new_test_duration_mins")
+        new_test_status = str(request.form.get("new_test_status") or body.get("new_test_status") or "draft").strip().lower()
+
+    # Optional direct attachment to an existing or newly created mock test
+    created_ids = res.get("created_ids") or []
+    paper_meta = res.get("paper_meta") or {}
+    if created_ids and attach_mode == "existing" and attach_test_id.isdigit():
+        t_obj, t_err = test_manager.attach_questions_to_test(int(attach_test_id), created_ids, actor["role"], actor["id"])
+        if t_obj and not t_err:
+            res["attached_test_id"] = int(t_obj["id"])
+            res["attached_test_title"] = str(t_obj["title"])
+        elif t_err:
+            res["attach_error"] = t_err
+    elif created_ids and attach_mode == "new":
+        t_title = new_test_title or str(paper_meta.get("title") or "").strip() or "Imported Test Paper"
+        try:
+            t_dur = int(new_test_duration_mins or paper_meta.get("duration_mins") or 60)
+        except Exception:
+            t_dur = 60
+        t_pos = float(paper_meta.get("default_pos_marks") if paper_meta.get("default_pos_marks") is not None else 4.0)
+        t_neg = float(paper_meta.get("default_neg_marks") if paper_meta.get("default_neg_marks") is not None else 1.0)
+        t_status = "published" if new_test_status == "published" else "draft"
+        t_obj, t_err = test_manager.create_test(
+            {
+                "title": t_title,
+                "subject": str(paper_meta.get("subject") or "General"),
+                "duration_mins": max(5, min(600, t_dur)),
+                "default_pos_marks": t_pos,
+                "default_neg_marks": t_neg,
+                "negative_marking_enabled": t_neg > 0,
+                "status": t_status,
+                "question_ids": created_ids,
+            },
+            actor["role"],
+            actor["id"],
+            actor["name"],
+        )
+        if t_obj and not t_err:
+            res["attached_test_id"] = int(t_obj["id"])
+            res["attached_test_title"] = str(t_obj["title"])
+        elif t_err:
+            res["attach_error"] = t_err
+
+    log_structured_event(
+        "mock_questions_imported",
+        actor["role"],
+        actor["id"],
+        {
+            "imported": res["imported_count"],
+            "failed": res["failed_count"],
+            "ai_explanations": res.get("ai_explanation_count", 0),
+            "tables": res.get("table_count", 0),
+        },
+    )
+    return jsonify({"ok": True, "data": res, "error": None})
+
+
+@mocktest_bp.route("/api/questions/sample-json")
+def api_questions_sample_json() -> Any:
+    actor, deny = _require_mock_manager()
+    if deny:
+        return deny
+    data = importers.build_sample_paper_json()
+    return Response(data, mimetype="application/json", headers={"Content-Disposition": "attachment; filename=sample_ai_paper.json"})
+
+
+@mocktest_bp.route("/api/questions/export")
+def api_questions_export() -> Any:
+    actor, deny = _require_mock_manager()
+    if deny:
+        return deny
+    fmt = (request.args.get("format") or "json").strip().lower()
+    filters = {
+        "subject": (request.args.get("subject") or "").strip(),
+        "topic": (request.args.get("topic") or "").strip(),
+        "difficulty": (request.args.get("difficulty") or "").strip(),
+    }
+    if fmt == "csv":
+        data = importers.export_questions_csv(filters)
+        return Response(data, mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=question_bank.csv"})
+    data = importers.export_questions_json(filters)
+    return Response(data, mimetype="application/json", headers={"Content-Disposition": "attachment; filename=question_bank.json"})
+
+
+# ------------------------------------------------------------------------------
+# JSON APIs: Test Management
+# ------------------------------------------------------------------------------
+@mocktest_bp.route("/api/tests", methods=["GET", "POST"])
+def api_tests() -> Any:
+    actor, deny = _require_mock_manager()
+    if deny:
+        return deny
+    if request.method == "GET":
+        tests = test_manager.list_tests_for_manager(actor["role"], actor["id"], status=(request.args.get("status") or "").strip())
+        return jsonify({"ok": True, "data": {"tests": tests}, "error": None})
+    body = request.get_json(silent=True) or {}
+    t, err = test_manager.create_test(body, actor["role"], actor["id"], actor["name"])
+    if err or not t:
+        return jsonify({"ok": False, "error": err or "Could not create test."}), 400
+    log_structured_event("mock_test_created", actor["role"], actor["id"], {"test_id": t["id"], "title": t["title"]})
+    return jsonify({"ok": True, "data": t, "error": None}), 201
+
+
+@mocktest_bp.route("/api/tests/<int:test_id>", methods=["GET", "PUT"])
+def api_test_detail(test_id: int) -> Any:
+    actor, deny = _require_mock_manager()
+    if deny:
+        return deny
+    if request.method == "GET":
+        t = test_manager.get_test(test_id, include_questions=True, include_answers=True)
+        if not t:
+            return jsonify({"ok": False, "error": "Mock test not found."}), 404
+        if actor["role"] == "teacher" and (t.get("created_by_role") != "teacher" or int(t.get("created_by_id") or 0) != actor["id"]):
+            return jsonify({"ok": False, "error": "Permission denied."}), 403
+        return jsonify({"ok": True, "data": t, "error": None})
+    body = request.get_json(silent=True) or {}
+    t, err = test_manager.update_test(test_id, body, actor["role"], actor["id"])
+    if err or not t:
+        return jsonify({"ok": False, "error": err or "Update failed."}), 403 if "permission" in (err or "").lower() else 400
+    return jsonify({"ok": True, "data": t, "error": None})
+
+
+@mocktest_bp.route("/api/tests/<int:test_id>/status", methods=["POST"])
+def api_test_status(test_id: int) -> Any:
+    actor, deny = _require_mock_manager()
+    if deny:
+        return deny
+    body = request.get_json(silent=True) or {}
+    new_status = str(body.get("status") or request.form.get("status") or "").strip().lower()
+    t, err = test_manager.set_test_status(test_id, new_status, actor["role"], actor["id"])
+    if err or not t:
+        return jsonify({"ok": False, "error": err or "Status update failed."}), 403 if "permission" in (err or "").lower() else 400
+    return jsonify({"ok": True, "data": t, "error": None})
+
+
+@mocktest_bp.route("/api/tests/<int:test_id>/duplicate", methods=["POST"])
+def api_test_duplicate(test_id: int) -> Any:
+    actor, deny = _require_mock_manager()
+    if deny:
+        return deny
+    t, err = test_manager.duplicate_test(test_id, actor["role"], actor["id"], actor["name"])
+    if err or not t:
+        return jsonify({"ok": False, "error": err or "Duplicate failed."}), 400
+    return jsonify({"ok": True, "data": t, "error": None}), 201
+
+
+@mocktest_bp.route("/api/tests/<int:test_id>/analytics")
+def api_test_analytics(test_id: int) -> Any:
+    actor, deny = _require_mock_manager()
+    if deny:
+        return deny
+    data, err, code = analytics.get_test_analytics_for_manager(test_id, actor["role"], actor["id"])
+    if err:
+        return jsonify({"ok": False, "error": err}), code
+    return jsonify({"ok": True, "data": data, "error": None})
+
+
+# ------------------------------------------------------------------------------
+# JSON APIs: Examination Runtime (Start, State, Visit, Answer, Pause, Resume, Submit)
+# ------------------------------------------------------------------------------
+@mocktest_bp.route("/api/tests/<int:test_id>/start", methods=["POST"])
+def api_start_attempt(test_id: int) -> Any:
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    body = request.get_json(silent=True) or {}
+    practice_from = (body.get("practice_incorrect_from") or "").strip() or None
+    chosen_lang = (body.get("selected_lang") or "").strip().lower() or None
+    state, err, code = exam_engine.start_attempt(
+        test_id,
+        actor["role"],
+        actor["id"],
+        actor["name"],
+        practice_incorrect_from_attempt_uid=practice_from,
+        selected_lang=chosen_lang,
+        is_guest_access=bool(actor.get("is_guest")),
+        guest_session_uid=str(actor.get("guest_session_uid") or ""),
+        candidate_admission_no=str(actor.get("admission_number") or ""),
+    )
+    if err:
+        return jsonify({"ok": False, "error": err}), code
+    return jsonify({"ok": True, "data": state, "error": None}), code
+
+
+@mocktest_bp.route("/api/attempts/<attempt_uid>/state")
+def api_attempt_state(attempt_uid: str) -> Any:
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    claim = request.args.get("claim_tab") == "1"
+    state, err, code = exam_engine.get_attempt_state(attempt_uid, actor["role"], actor["id"], claim_tab=claim)
+    if err:
+        return jsonify({"ok": False, "error": err}), code
+    return jsonify({"ok": True, "data": state, "error": None})
+
+
+@mocktest_bp.route("/api/attempts/<attempt_uid>/visit", methods=["POST"])
+def api_attempt_visit(attempt_uid: str) -> Any:
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    body = request.get_json(silent=True) or {}
+    qid = body.get("question_id")
+    if not qid:
+        return jsonify({"ok": False, "error": "question_id is required."}), 400
+    data, err, code = exam_engine.visit_question(
+        attempt_uid,
+        actor["role"],
+        actor["id"],
+        int(qid),
+        question_index=body.get("question_index"),
+        previous_question_id=body.get("previous_question_id"),
+        previous_delta_sec=body.get("previous_delta_sec"),
+        tab_token=str(body.get("tab_token") or ""),
+    )
+    if err:
+        return jsonify({"ok": False, "error": err}), code
+    return jsonify({"ok": True, "data": data, "error": None})
+
+
+@mocktest_bp.route("/api/attempts/<attempt_uid>/answer", methods=["POST"])
+def api_attempt_answer(attempt_uid: str) -> Any:
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    body = request.get_json(silent=True) or {}
+    qid = body.get("question_id")
+    if not qid:
+        return jsonify({"ok": False, "error": "question_id is required."}), 400
+    data, err, code = exam_engine.save_answer(
+        attempt_uid,
+        actor["role"],
+        actor["id"],
+        int(qid),
+        selected_options=body.get("selected_options"),
+        is_marked_for_review=body.get("is_marked_for_review"),
+        clear_response=bool(body.get("clear_response", False)),
+        time_spent_delta_sec=body.get("time_spent_delta_sec"),
+        current_question_index=body.get("current_question_index"),
+        tab_token=str(body.get("tab_token") or ""),
+    )
+    if err:
+        return jsonify({"ok": False, "error": err}), code
+    return jsonify({"ok": True, "data": data, "error": None})
+
+
+@mocktest_bp.route("/api/attempts/<attempt_uid>/pause", methods=["POST"])
+def api_attempt_pause(attempt_uid: str) -> Any:
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    body = request.get_json(silent=True) or {}
+    data, err, code = exam_engine.pause_attempt(
+        attempt_uid,
+        actor["role"],
+        actor["id"],
+        current_question_index=body.get("current_question_index"),
+        current_question_id=body.get("current_question_id"),
+        time_spent_delta_sec=body.get("time_spent_delta_sec"),
+        tab_token=str(body.get("tab_token") or ""),
+    )
+    if err:
+        return jsonify({"ok": False, "error": err}), code
+    return jsonify({"ok": True, "data": data, "error": None})
+
+
+@mocktest_bp.route("/api/attempts/<attempt_uid>/resume", methods=["POST"])
+def api_attempt_resume(attempt_uid: str) -> Any:
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    data, err, code = exam_engine.resume_attempt(attempt_uid, actor["role"], actor["id"])
+    if err:
+        return jsonify({"ok": False, "error": err}), code
+    return jsonify({"ok": True, "data": data, "error": None})
+
+
+@mocktest_bp.route("/api/attempts/<attempt_uid>/submit", methods=["POST"])
+def api_attempt_submit(attempt_uid: str) -> Any:
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    if is_rate_limited("mock_submit", max_attempts=30, window_sec=300):
+        return jsonify({"ok": False, "error": "Rate limit exceeded."}), 429
+    body = request.get_json(silent=True) or {}
+    data, err, code = exam_engine.submit_attempt(
+        attempt_uid,
+        actor["role"],
+        actor["id"],
+        auto_submitted=bool(body.get("auto_submitted", False)),
+        tab_token=str(body.get("tab_token") or ""),
+    )
+    if err:
+        return jsonify({"ok": False, "error": err}), code
+    return jsonify({"ok": True, "data": data, "error": None})
+
+
+@mocktest_bp.route("/api/attempts/<attempt_uid>/result")
+def api_attempt_result(attempt_uid: str) -> Any:
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    data, err, code = analytics.get_attempt_result_and_review(attempt_uid, actor["role"], actor["id"])
+    if err:
+        return jsonify({"ok": False, "error": err}), code
+    return jsonify({"ok": True, "data": data, "error": None})
+
+
+@mocktest_bp.route("/api/student/analytics")
+def api_student_analytics() -> Any:
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    data = analytics.get_student_performance_dashboard(actor["role"], actor["id"])
+    return jsonify({"ok": True, "data": data, "error": None})
+
+
+@mocktest_bp.route("/api/attempts/<attempt_uid>/report", methods=["POST"])
+def api_attempt_report_question(attempt_uid: str) -> Any:
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    body = request.get_json(silent=True) or {}
+    qid = body.get("question_id")
+    reason = str(body.get("reason") or "")
+    if not str(qid or "").isdigit():
+        return jsonify({"ok": False, "error": "Valid question_id is required."}), 400
+    ok, msg, code = exam_engine.report_question(attempt_uid, int(qid), reason, actor["role"], actor["id"])
+    return jsonify({"ok": ok, "message": msg, "error": None if ok else msg}), code

@@ -1,0 +1,42 @@
+{% extends "layout/base.html" %}
+{% block title %}Admin MFA Verification — {{ cfg.INSTITUTE_FULL_NAME }}{% endblock %}
+{% block content %}
+<div class="as-card" style="max-width:460px;margin:32px auto;border-top:4px solid var(--as-primary);padding:26px 28px;">
+  <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px;">
+    <div style="width:42px;height:42px;border-radius:12px;background:#e0f2fe;color:#0369a1;display:flex;align-items:center;justify-content:center;font-size:1.3rem;">🔐</div>
+    <div>
+      <h1 style="margin:0;font-size:1.25rem;">Two-Factor Authentication</h1>
+      <p class="as-page-sub" style="margin:2px 0 0;">Verify sign-in{% if username %} for <strong>{{ username }}</strong>{% endif %}</p>
+    </div>
+  </div>
+  <p style="font-size:0.88rem;color:var(--as-muted);margin:10px 0 16px;">
+    Enter the 6-digit code from your authenticator app or a single-use recovery code to access the Admin Dashboard.
+  </p>
+  {% if error %}<div class="as-alert as-alert-danger" role="alert">{{ error }}</div>{% endif %}
+  <form method="POST" action="{{ url_for('public.admin_mfa_verify') }}" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <div class="as-field">
+      <label for="mfaCode">6-Digit Authenticator Code or Recovery Code</label>
+      <input
+        id="mfaCode"
+        name="code"
+        type="text"
+        required
+        autofocus
+        inputmode="text"
+        maxlength="32"
+        placeholder="e.g. 123456 or ABCD-EFGH"
+        style="letter-spacing:0.12em;font-weight:700;font-size:1.05rem;text-align:center;"
+      />
+    </div>
+    <button type="submit" class="as-btn as-btn-primary" style="width:100%;margin-top:12px;">
+      ✅ Verify &amp; Continue to Dashboard
+    </button>
+  </form>
+  <div style="text-align:center;margin-top:16px;padding-top:12px;border-top:1px solid #e2e8f0;">
+    <a href="{{ url_for('public.portal_home', role='admin') }}" style="font-size:0.85rem;color:var(--as-muted);text-decoration:none;">
+      &larr; Cancel and return to Admin Sign In
+    </a>
+  </div>
+</div>
+{% endblock %}

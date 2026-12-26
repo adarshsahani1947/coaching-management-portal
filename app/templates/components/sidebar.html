@@ -1,0 +1,239 @@
+{# Vibrant Electric Indigo Customizable Sidebar (`components/sidebar.html`) #}
+{% macro nav_item(id, href, icon, label, is_active=false) %}
+<a class="cmp-nav-item cmp-nav-item-src {{ 'is-active' if is_active else '' }}"
+   href="{{ href }}" data-nav-id="{{ id }}" data-tooltip="{{ label }}" title="{{ label }}">
+  <span class="cmp-nav-icon" aria-hidden="true">{{ icon }}</span>
+  <span class="cmp-nav-label">{{ label }}</span>
+  <button type="button" class="cmp-nav-pin-btn" aria-label="Pin {{ label }}" title="Pin item">☆</button>
+</a>
+{% endmacro %}
+
+<aside class="cmp-sidebar as-no-print" id="cmpSidebar" aria-label="Primary Navigation">
+  <div class="cmp-sidebar-brand">
+    <a href="{{ url_for('public.portal_home') }}" class="cmp-brand-badge" aria-label="{{ cfg.INSTITUTE_NAME }}">
+      {% if cfg.LOGO_PATH %}
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.remove();" />
+      {% else %}
+        {{ (cfg.INSTITUTE_NAME or 'C')[:1]|upper }}
+      {% endif %}
+    </a>
+    <a href="{{ url_for('public.portal_home') }}" class="cmp-brand-box" title="{{ cfg.INSTITUTE_FULL_NAME }}">
+      {{ cfg.INSTITUTE_NAME }}
+    </a>
+  </div>
+
+  <div class="cmp-sidebar-search">
+    <input type="search" id="cmpSidebarSearch" placeholder="Search menu… (Ctrl+K)" aria-label="Search navigation menu" autocomplete="off" />
+  </div>
+
+  <nav class="cmp-sidebar-nav" id="cmpSidebarNav">
+    {# Pinned Favorites Section (auto-populated by sidebar.js) #}
+    <div id="cmpPinnedSection" style="display:none;">
+      <div class="cmp-nav-section-head"><span>📌 Pinned</span></div>
+      <div id="cmpPinnedItems"></div>
+    </div>
+
+    {% if session.get('developer_logged_in') and effective_nav_role != 'developer' %}
+    <div data-nav-group="bridge">
+      <div class="cmp-nav-group-items">
+        {{ nav_item('dev_bridge', url_for('developer.developer_console', close_bridge=1), '🛠️', 'Back to Developer') }}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if effective_nav_role == 'admin' %}
+      <div data-nav-group="admin_overview">
+        <button type="button" class="cmp-nav-section-head" data-toggle-group="admin_overview"><span>Overview</span><span>▾</span></button>
+        <div class="cmp-nav-group-items">
+          {{ nav_item('adm_dash', url_for('admin.admin_dashboard'), '🏠', 'Dashboard', ep == 'admin.admin_dashboard') }}
+          {% if modules.module_announcements %}
+            {{ nav_item('adm_notices', url_for('admin.admin_notices'), '📢', 'Notices', ep == 'admin.admin_notices') }}
+          {% endif %}
+        </div>
+      </div>
+
+      <div data-nav-group="admin_people">
+        <button type="button" class="cmp-nav-section-head" data-toggle-group="admin_people"><span>People</span><span>▾</span></button>
+        <div class="cmp-nav-group-items">
+          {{ nav_item('adm_hub', url_for('admin.admin_student_hub'), '👥', 'Student Hub', ep == 'admin.admin_student_hub') }}
+          {{ nav_item('adm_students', url_for('admin.admin_students'), '🎓', 'Students', ep == 'admin.admin_students') }}
+          {{ nav_item('adm_enroll', url_for('admin.admin_student_form'), '➕', 'Enroll Student', ep == 'admin.admin_student_form') }}
+          {% if modules.module_admissions %}
+            {{ nav_item('adm_approvals', url_for('admin.admin_admissions'), '📥', 'Approvals', ep == 'admin.admin_admissions') }}
+          {% endif %}
+          {{ nav_item('adm_faculty', url_for('admin.admin_faculty'), '👨‍🏫', 'Faculty', ep == 'admin.admin_faculty') }}
+          {{ nav_item('adm_idcards', url_for('admin.admin_id_cards_batch_print'), '🪪', 'Batch ID Cards', ep == 'admin.admin_id_cards_batch_print') }}
+        </div>
+      </div>
+
+      {% if modules.module_attendance or modules.module_teacher_attendance or modules.module_fees or modules.module_transport %}
+      <div data-nav-group="admin_ops">
+        <button type="button" class="cmp-nav-section-head" data-toggle-group="admin_ops"><span>Operations</span><span>▾</span></button>
+        <div class="cmp-nav-group-items">
+          {% if modules.module_attendance %}
+            {{ nav_item('adm_att', url_for('admin.admin_attendance'), '✅', 'Attendance', ep == 'admin.admin_attendance') }}
+          {% endif %}
+          {% if modules.module_teacher_attendance %}
+            {{ nav_item('adm_fac_att', url_for('admin.admin_faculty_attendance'), '🗓️', 'Faculty Attendance', ep == 'admin.admin_faculty_attendance') }}
+            {{ nav_item('adm_payouts', url_for('admin.admin_faculty_payouts'), '💼', 'Staff Payouts', ep == 'admin.admin_faculty_payouts') }}
+          {% endif %}
+          {% if modules.module_fees %}
+            {{ nav_item('adm_fees', url_for('admin.admin_fees'), '💳', 'Fees & Receipts', ep == 'admin.admin_fees') }}
+          {% endif %}
+          {% if modules.module_transport %}
+            {{ nav_item('adm_transport', url_for('admin.admin_transport'), '🚌', 'Transport & Bus', ep == 'admin.admin_transport') }}
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if modules.module_exams %}
+      <div data-nav-group="admin_exams">
+        <button type="button" class="cmp-nav-section-head" data-toggle-group="admin_exams"><span>Examinations</span><span>▾</span></button>
+        <div class="cmp-nav-group-items">
+          {{ nav_item('adm_exams', url_for('admin.admin_exams'), '📝', 'Offline Exams', ep == 'admin.admin_exams') }}
+          {{ nav_item('adm_mock', url_for('mocktest.manage_console'), '🎯', 'Online CBT Tests', ep.startswith('mocktest.') and ep != 'mocktest.question_bank_view') }}
+          {{ nav_item('adm_qbank', url_for('mocktest.question_bank_view'), '📚', 'Question Bank', ep == 'mocktest.question_bank_view') }}
+          {{ nav_item('adm_exhub', url_for('exams_hub.hub_home'), '🧪', 'Exam DB Hub', ep.startswith('exams_hub.')) }}
+          {{ nav_item('adm_admit', url_for('admin.admin_admit_cards'), '🎫', 'Admit Cards', ep == 'admin.admin_admit_cards') }}
+          {% if modules.module_qr_scan %}
+            {{ nav_item('adm_scan', url_for('scanner.exam_scanner'), '📷', 'QR Scanner', ep == 'scanner.exam_scanner') }}
+          {% endif %}
+          {{ nav_item('adm_promo', url_for('admin.admin_promotion'), '🚀', 'Promotion', ep == 'admin.admin_promotion') }}
+        </div>
+      </div>
+      {% endif %}
+
+      <div data-nav-group="admin_settings">
+        <button type="button" class="cmp-nav-section-head" data-toggle-group="admin_settings"><span>Settings</span><span>▾</span></button>
+        <div class="cmp-nav-group-items">
+          {{ nav_item('adm_cc', url_for('control_center.admin_control_center'), '🎛️', 'Control Center', ep == 'control_center.admin_control_center') }}
+          {{ nav_item('adm_centres', url_for('tenants.manage_centres'), '🏢', 'Centres', ep == 'tenants.manage_centres') }}
+          {{ nav_item('adm_mods', url_for('admin.admin_modules'), '⚙️', 'Modules', ep == 'admin.admin_modules') }}
+          {{ nav_item('adm_app', url_for('platform_ext.admin_appearance'), '🎨', 'Appearance', ep == 'platform_ext.admin_appearance') }}
+          {{ nav_item('adm_priv', url_for('privacy.admin_privacy_console'), '🛡️', 'Privacy & DPDP', ep == 'privacy.admin_privacy_console') }}
+          {{ nav_item('adm_logs', url_for('admin.admin_activity_log'), '📜', 'Audit Logs', ep == 'admin.admin_activity_log') }}
+          {{ nav_item('adm_prof', url_for('admin.admin_profile'), '👤', 'Admin Profile', ep == 'admin.admin_profile') }}
+        </div>
+      </div>
+
+    {% elif effective_nav_role == 'teacher' %}
+      <div data-nav-group="tch_main">
+        <button type="button" class="cmp-nav-section-head" data-toggle-group="tch_main"><span>Teaching</span><span>▾</span></button>
+        <div class="cmp-nav-group-items">
+          {{ nav_item('tch_dash', url_for('teacher.teacher_dashboard'), '🏠', 'Dashboard', ep == 'teacher.teacher_dashboard') }}
+          {% if modules.module_attendance %}
+            {{ nav_item('tch_att', url_for('teacher.teacher_attendance'), '✅', 'Attendance', ep == 'teacher.teacher_attendance') }}
+          {% endif %}
+          {% if modules.module_admissions %}
+            {{ nav_item('tch_adm', url_for('teacher.teacher_admissions'), '📥', 'Admissions', ep == 'teacher.teacher_admissions') }}
+          {% endif %}
+          {% if modules.module_fees %}
+            {{ nav_item('tch_fees', url_for('teacher.teacher_fees'), '💳', 'Fees & Receipts', ep == 'teacher.teacher_fees') }}
+          {% endif %}
+          {% if modules.module_announcements %}
+            {{ nav_item('tch_notices', url_for('teacher.teacher_notices'), '📢', 'Notices', ep == 'teacher.teacher_notices') }}
+          {% endif %}
+        </div>
+      </div>
+      {% if modules.module_exams %}
+      <div data-nav-group="tch_exams">
+        <button type="button" class="cmp-nav-section-head" data-toggle-group="tch_exams"><span>Examinations</span><span>▾</span></button>
+        <div class="cmp-nav-group-items">
+          {{ nav_item('tch_exams', url_for('teacher.teacher_exams'), '📝', 'Marks & Exams', ep == 'teacher.teacher_exams') }}
+          {{ nav_item('tch_mock', url_for('mocktest.manage_console'), '🎯', 'Online CBT Tests', ep.startswith('mocktest.') and ep != 'mocktest.question_bank_view') }}
+          {{ nav_item('tch_qbank', url_for('mocktest.question_bank_view'), '📚', 'Question Bank', ep == 'mocktest.question_bank_view') }}
+          {{ nav_item('tch_admit', url_for('teacher.teacher_admit_cards'), '🎫', 'Admit Cards', ep == 'teacher.teacher_admit_cards') }}
+          {% if modules.module_qr_scan %}
+            {{ nav_item('tch_scan', url_for('scanner.exam_scanner'), '📷', 'QR Scanner', ep == 'scanner.exam_scanner') }}
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+      <div data-nav-group="tch_me">
+        <button type="button" class="cmp-nav-section-head" data-toggle-group="tch_me"><span>My Workspace</span><span>▾</span></button>
+        <div class="cmp-nav-group-items">
+          {% if modules.module_teacher_attendance %}
+            {{ nav_item('tch_myatt', url_for('teacher.teacher_my_attendance'), '🗓️', 'My Attendance', ep == 'teacher.teacher_my_attendance') }}
+            {{ nav_item('tch_pay', url_for('teacher.teacher_payouts'), '💼', 'My Payouts', ep == 'teacher.teacher_payouts') }}
+          {% endif %}
+          {{ nav_item('tch_prof', url_for('teacher.teacher_profile'), '👤', 'My Profile', ep == 'teacher.teacher_profile') }}
+        </div>
+      </div>
+
+    {% elif effective_nav_role == 'student' %}
+      <div data-nav-group="stu_main">
+        <button type="button" class="cmp-nav-section-head" data-toggle-group="stu_main"><span>Student Portal</span><span>▾</span></button>
+        <div class="cmp-nav-group-items">
+          {{ nav_item('stu_dash', url_for('student.student_dashboard'), '🏠', 'Dashboard', ep == 'student.student_dashboard') }}
+          {{ nav_item('stu_id', url_for('student.student_id_card'), '🪪', 'ID Card', ep == 'student.student_id_card') }}
+          {% if modules.module_exams %}
+            {{ nav_item('stu_mock', url_for('mocktest.student_dashboard'), '🎯', 'Online Mock Tests', ep.startswith('mocktest.')) }}
+            {{ nav_item('stu_exams', url_for('student.student_exams'), '📊', 'Results & Marks', ep == 'student.student_exams') }}
+            {{ nav_item('stu_admit', url_for('student.student_admit_cards'), '🎫', 'Admit Cards', ep == 'student.student_admit_cards') }}
+          {% endif %}
+          {% if modules.module_fees %}
+            {{ nav_item('stu_fees', url_for('student.student_fees'), '💳', 'Fees & Receipts', ep == 'student.student_fees') }}
+          {% endif %}
+          {{ nav_item('stu_prof', url_for('student.student_profile'), '👤', 'My Profile', ep == 'student.student_profile') }}
+        </div>
+      </div>
+
+    {% elif effective_nav_role == 'developer' %}
+      <div data-nav-group="dev_main">
+        <button type="button" class="cmp-nav-section-head" data-toggle-group="dev_main"><span>Diagnostics</span><span>▾</span></button>
+        <div class="cmp-nav-group-items">
+          {{ nav_item('dev_con', url_for('developer.developer_console'), '🛠️', 'Developer Console', ep == 'developer.developer_console') }}
+          {{ nav_item('dev_logs', url_for('developer.developer_logs'), '📜', 'System Logs', ep == 'developer.developer_logs') }}
+          {{ nav_item('dev_app', url_for('platform_ext.admin_appearance'), '🎨', 'Appearance', ep == 'platform_ext.admin_appearance') }}
+        </div>
+      </div>
+    {% endif %}
+  </nav>
+
+  {# Contextual Bottom Quick Card (mirrors Screenshot #15 translucent card + yellow pill CTA) #}
+  <div class="cmp-sidebar-cta">
+    {% if effective_nav_role == 'admin' %}
+      <div class="cmp-sidebar-cta-title">Quick Backup</div>
+      <div class="cmp-sidebar-cta-sub">Download a verified archive of portal records &amp; config.</div>
+      <a class="cmp-sidebar-cta-btn" href="{{ url_for('admin.admin_backup') }}">Download ZIP</a>
+    {% elif effective_nav_role == 'student' %}
+      <div class="cmp-sidebar-cta-title">Exam Center</div>
+      <div class="cmp-sidebar-cta-sub">Ready for practice? Open bilingual CBT mock tests.</div>
+      <a class="cmp-sidebar-cta-btn" href="{{ url_for('mocktest.student_dashboard') }}">Start Practice</a>
+    {% elif effective_nav_role == 'teacher' %}
+      <div class="cmp-sidebar-cta-title">Question Bank</div>
+      <div class="cmp-sidebar-cta-sub">Manage bilingual questions &amp; online assessments.</div>
+      <a class="cmp-sidebar-cta-btn" href="{{ url_for('mocktest.question_bank_view') }}">Open Bank</a>
+    {% else %}
+      <div class="cmp-sidebar-cta-title">System Health</div>
+      <div class="cmp-sidebar-cta-sub">Inspect database diagnostics &amp; runtime telemetry.</div>
+      <a class="cmp-sidebar-cta-btn" href="/health" target="_blank">Check /health</a>
+    {% endif %}
+  </div>
+
+  <div class="cmp-sidebar-foot">
+    <span class="cmp-sidebar-ver">v{{ app_version }}</span>
+    <div style="display:flex;gap:6px;align-items:center;">
+      <button type="button" class="cmp-sidebar-collapse-btn" id="cmpOpenCustomizeNav" title="Customize Sidebar" aria-label="Customize Sidebar">⚙</button>
+      <button type="button" class="cmp-sidebar-collapse-btn" id="cmpSidebarCollapseBtn" title="Collapse sidebar" aria-label="Collapse sidebar">«</button>
+    </div>
+  </div>
+</aside>
+<div class="cmp-sidebar-backdrop as-no-print" id="cmpSidebarBackdrop"></div>
+
+{# Customize Navigation Modal #}
+<div id="cmpCustomizeNavModal" class="cmp-modal-backdrop as-no-print" aria-hidden="true">
+  <div class="cmp-modal-box" role="dialog" aria-modal="true" aria-labelledby="cmpCustTitle">
+    <button type="button" class="cmp-modal-close" data-close-modal="cmpCustomizeNavModal">✕ Close</button>
+    <h3 id="cmpCustTitle" style="margin:0 0 6px;">Customize Navigation</h3>
+    <p style="font-size:0.83rem;color:var(--text-secondary);margin:0 0 14px;">
+      Pin favorites, toggle menu visibility, or drag items in the sidebar to reorder. Permissions are always enforced by the server.
+    </p>
+    <div id="cmpCustomizeNavList"></div>
+    <div style="display:flex;justify-content:space-between;gap:10px;margin-top:16px;flex-wrap:wrap;">
+      <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" id="cmpRestoreNavDefaults">↺ Restore Defaults</button>
+      <button type="button" class="cmp-btn cmp-btn-primary cmp-btn-sm" data-close-modal="cmpCustomizeNavModal">Done</button>
+    </div>
+  </div>
+</div>

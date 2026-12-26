@@ -1,0 +1,30 @@
+{% extends "layout/base.html" %}
+{% block title %}Bus / Transport Service — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head"><div><h1>🚌 Transport &amp; Bus Routes</h1></div></div>
+<form method="POST" class="as-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <h2>Add Transport Route</h2>
+  <div class="as-form-grid">
+    <div class="as-field"><label>Route Name *</label><input name="route_name" required placeholder="Route 1 — North Sector" /></div>
+    <div class="as-field"><label>Vehicle Number</label><input name="bus_number" placeholder="BR-01-XX-0001" /></div>
+    <div class="as-field"><label>Driver Name</label><input name="driver_name" /></div>
+    <div class="as-field"><label>Driver Phone</label><input name="driver_phone" /></div>
+    <div class="as-field"><label>Monthly Fee ({{ currency_symbol }})</label><input name="monthly_fee" type="number" step="0.01" value="0" /></div>
+    <div class="as-field"><label>Stops (comma separated)</label><input name="stops" /></div>
+  </div>
+  <button type="submit" class="as-btn as-btn-primary" style="margin-top:8px;">➕ Add Route</button>
+</form>
+<div class="as-card">
+  <table class="as-table">
+    <thead><tr><th>Route</th><th>Vehicle</th><th>Driver</th><th>Fee</th><th>Stops</th></tr></thead>
+    <tbody>
+      {% for r in routes %}
+      <tr><td><strong>{{ r.route_name }}</strong></td><td>{{ r.bus_number }}</td><td>{{ r.driver_name }} ({{ r.driver_phone }})</td><td>{{ currency_symbol }}{{ "%.2f"|format(r.monthly_fee) }}</td><td>{{ r.stops }}</td></tr>
+      {% else %}
+      <tr><td colspan="5" style="color:var(--as-muted);">No transport routes configured.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

@@ -1,0 +1,1 @@
+# Keeps storage/logs directory in git while rotating *.log files remain gitignored.

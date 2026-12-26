@@ -1,0 +1,350 @@
+{% extends "layout/base.html" %}
+{% block title %}Faculty Hub, Permissions & Class Teachers — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>👨‍🏫 Faculty Hub, Permissions &amp; Class Teachers</h1>
+    <p class="as-page-sub">Register faculty, assign Class Teachers by Class/Batch or Teacher Name, and manage granular permissions on demand.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <button type="button" class="as-btn as-btn-primary" id="asBtnToggleRegFaculty" onclick="asToggleFacultyPanel('asRegFacultyPanel', this)">➕ Register New Faculty 👨‍🏫</button>
+    <button type="button" class="as-btn as-btn-secondary" id="asBtnToggleCTAssign" onclick="asToggleFacultyPanel('asCTAssignPanel', this)">🏫 Assign Class Teacher</button>
+  </div>
+</div>
+
+<!-- Shareable Faculty Registration Link -->
+<div class="as-card" style="padding:12px 16px;background:var(--primary-soft);border-color:#bae6fd;">
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+    <div>
+      <strong>🔗 Faculty Self-Registration Link:</strong>
+      <code id="asFacultyInviteUrl" style="margin-left:6px;color:#0369a1;">{{ url_for('public.teacher_self_register', _external=True) }}</code>
+    </div>
+    <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="ASUI.copyText(document.getElementById('asFacultyInviteUrl').textContent, this)">📋 Copy Link</button>
+  </div>
+</div>
+
+<!-- COLLAPSED BY DEFAULT: Register New Faculty Form -->
+<div id="asRegFacultyPanel" class="as-card" style="display:none;border-color:#0284c7;">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+    <h2 style="margin:0;">👨‍🏫 Register New Faculty Member</h2>
+    <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="asToggleFacultyPanel('asRegFacultyPanel')">✕ Close</button>
+  </div>
+  <form method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="add_teacher" />
+    <div class="as-form-grid">
+      <div class="as-field"><label>Full Name *</label><input name="full_name" required /></div>
+      <div class="as-field"><label>Username *</label><input name="username" required /></div>
+      <div class="as-field">
+        <label>Password *</label>
+        <div class="as-pw-wrap">
+          <input id="asAddTeacherPw" name="password" type="password" value="" placeholder="Leave blank for random temp password" required />
+          <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asAddTeacherPw', this)" title="Show/Hide">👁️</button>
+        </div>
+      </div>
+      <div class="as-field">
+        <label>Subject (Stored Subject / Add New)</label>
+        {% with sp_name='subject', sp_id='asAddFacSubjectWrap', sp_value='General', sp_required=true, sp_empty_label='-- Select Stored Subject --', sp_can_add_api=true %}
+        {% include "layout/_subject_picker.html" %}
+        {% endwith %}
+      </div>
+      <div class="as-field"><label>Qualification</label><input name="qualification" placeholder="e.g. M.Sc, B.Ed" /></div>
+      <div class="as-field"><label>Mobile (Global &rarr; 10 digits)</label><input name="phone" /></div>
+      <div class="as-field"><label>Email</label><input name="email" type="email" /></div>
+      <div class="as-field"><label>Aadhaar / 12-Digit ID</label><input name="national_id" /></div>
+      <div class="as-field"><label>Monthly Salary ({{ currency_symbol }})</label><input name="salary_amount" type="number" step="0.01" value="0" /></div>
+      <div class="as-field">
+        <label>Class Teacher {{ cfg.CLASS_LABEL }} (Optional)</label>
+        <select name="class_teacher_class"><option value="">Not Assigned</option>{% for c in class_options %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select>
+      </div>
+      <div class="as-field">
+        <label>Class Teacher {{ cfg.GROUP_LABEL }} (Optional)</label>
+        <select name="class_teacher_batch"><option value="">All Batches</option>{% for b in batch_options %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</select>
+      </div>
+    </div>
+    <div style="margin-top:10px;">
+      {% with addr={} %}{% include "layout/_address_fields.html" %}{% endwith %}
+    </div>
+    <div class="as-field" style="margin-top:8px;">
+      <label>Initial Access Permissions</label>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;padding:8px 10px;background:var(--primary-soft);border:1px solid #bae6fd;border-radius:9px;">
+        {% for pkey, plabel in permission_fields %}
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.8rem;font-weight:600;cursor:pointer;">
+          <input type="checkbox" name="{{ pkey }}" value="1" checked /> {{ plabel }}
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+    <button type="submit" class="as-btn as-btn-primary" style="margin-top:10px;">✅ Save &amp; Register Faculty</button>
+  </form>
+</div>
+
+<!-- COLLAPSED BY DEFAULT: 2-Way Class Teacher Assignment Panel -->
+<div id="asCTAssignPanel" class="as-card" style="display:none;border-color:#0f766e;">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+    <h2 style="margin:0;">🏫 Assign Class Teacher (2 Search Modes)</h2>
+    <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="asToggleFacultyPanel('asCTAssignPanel')">✕ Close</button>
+  </div>
+
+  <!-- Mode Switcher Tabs -->
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+    <button type="button" id="asCtModeClassBtn" class="as-btn as-btn-primary as-btn-sm" onclick="asSwitchCTMode('class')">1️⃣ Pick Class &amp; Section &rarr; Search Teacher</button>
+    <button type="button" id="asCtModeTeacherBtn" class="as-btn as-btn-outline as-btn-sm" onclick="asSwitchCTMode('teacher')">2️⃣ Search Teacher &rarr; Pick Class &amp; Section</button>
+  </div>
+
+  <!-- Mode 1: Class/Section First -> Search Teacher -->
+  <form method="POST" id="asCtFormByClass" style="margin-bottom:14px;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="assign_class_teacher" />
+    <input type="hidden" name="teacher_id" id="asCtClassTeacherId" required />
+    <div class="as-form-grid">
+      <div class="as-field">
+        <label>{{ cfg.CLASS_LABEL }} *</label>
+        <select name="school_class" required>
+          <option value="">-- Select {{ cfg.CLASS_LABEL }} --</option>
+          {% for c in class_options %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="as-field">
+        <label>{{ cfg.GROUP_LABEL }} / Section (Optional)</label>
+        <select name="batch">
+          <option value="">All Batches</option>
+          {% for b in batch_options %}<option value="{{ b }}">{{ b }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="as-field" style="position:relative;">
+        <label>Search &amp; Pick Teacher *</label>
+        <input id="asCtClassTeacherSearch" type="text" placeholder="Type teacher name or subject..." autocomplete="off" />
+        <div id="asCtClassTeacherPicked" style="font-size:0.78rem;color:#0369a1;font-weight:700;margin-top:4px;"></div>
+        <div id="asCtClassTeacherResults" class="as-suggest-list" style="display:none;"></div>
+      </div>
+    </div>
+    <button type="submit" class="as-btn as-btn-secondary as-btn-sm" onclick="if(!document.getElementById('asCtClassTeacherId').value){alert('Please search and select a teacher first.');return false;}">✅ Assign Class Teacher</button>
+  </form>
+
+  <!-- Mode 2: Search Teacher First -> Pick Class/Section -->
+  <form method="POST" id="asCtFormByTeacher" style="display:none;margin-bottom:14px;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="assign_class_teacher" />
+    <input type="hidden" name="teacher_id" id="asCtTeacherFirstId" required />
+    <div class="as-form-grid">
+      <div class="as-field" style="position:relative;">
+        <label>1. Search &amp; Select Faculty *</label>
+        <input id="asCtTeacherFirstSearch" type="text" placeholder="Type teacher name, username, or subject..." autocomplete="off" />
+        <div id="asCtTeacherFirstPicked" style="font-size:0.78rem;color:#0369a1;font-weight:700;margin-top:4px;"></div>
+        <div id="asCtTeacherFirstResults" class="as-suggest-list" style="display:none;"></div>
+      </div>
+      <div class="as-field">
+        <label>2. Assign {{ cfg.CLASS_LABEL }} *</label>
+        <select name="school_class" required>
+          <option value="">-- Select {{ cfg.CLASS_LABEL }} --</option>
+          {% for c in class_options %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="as-field">
+        <label>3. {{ cfg.GROUP_LABEL }} / Section (Optional)</label>
+        <select name="batch">
+          <option value="">All Batches</option>
+          {% for b in batch_options %}<option value="{{ b }}">{{ b }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+    <button type="submit" class="as-btn as-btn-secondary as-btn-sm" onclick="if(!document.getElementById('asCtTeacherFirstId').value){alert('Please search and select a teacher first.');return false;}">✅ Assign Selected Teacher as Class Teacher</button>
+  </form>
+
+  <!-- Current Class Teacher Assignments -->
+  <h3 style="margin:12px 0 8px;">Current Class Teacher Assignments ({{ class_assignments|length }})</h3>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>{{ cfg.CLASS_LABEL }}</th><th>{{ cfg.GROUP_LABEL }}</th><th>Class Teacher</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for ca in class_assignments %}
+        <tr>
+          <td><strong>{{ ca.school_class }}</strong></td>
+          <td>{{ ca.batch or 'All' }}</td>
+          <td>{{ ca.teacher_name }} <small style="color:var(--as-muted);">({{ ca.teacher_subject or 'Faculty' }})</small></td>
+          <td>
+            <form method="POST" style="display:inline;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="remove_class_teacher" />
+              <input type="hidden" name="assignment_id" value="{{ ca.id }}" />
+              <button type="submit" class="as-btn as-btn-danger as-btn-sm">Remove</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" style="color:var(--as-muted);">No Class Teachers assigned yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Search-First & Permission-Filtered Faculty & Granular Permissions -->
+<div class="as-card">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+    <div>
+      <h2 style="margin:0;">🔐 Registered Faculty &amp; Granular Permissions ({{ total_teachers_count }} Total)</h2>
+      <p style="margin:3px 0 0;font-size:0.82rem;color:var(--as-muted);">Search by faculty name/subject OR click a permission below to view allowed faculty and remove permissions in 1 click.</p>
+    </div>
+    <form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;">
+      {% if perm_filter %}<input type="hidden" name="perm" value="{{ perm_filter }}" />{% endif %}
+      <input name="q" value="{{ search_q }}" placeholder="🔍 Typo-search faculty name, subject..." style="padding:7px 11px;border:1px solid var(--border-subtle);border-radius:8px;min-width:220px;" />
+      <button type="submit" class="as-btn as-btn-primary as-btn-sm">Search</button>
+      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_faculty', show_all=1) }}">Show All ({{ total_teachers_count }})</a>
+      {% if list_loaded %}<a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_faculty') }}">Clear</a>{% endif %}
+    </form>
+  </div>
+
+  <!-- Permission Filter Chips -->
+  <div style="display:flex;flex-wrap:wrap;gap:7px;margin-bottom:14px;padding:10px;background:var(--primary-soft);border:1px solid #bae6fd;border-radius:10px;">
+    <span style="font-size:0.78rem;font-weight:800;color:#0c4a6e;align-self:center;margin-right:4px;">Filter by Permission:</span>
+    {% for pkey, plabel in permission_fields %}
+    <a href="{{ url_for('admin.admin_faculty', perm=pkey, q=search_q) }}"
+       class="as-btn as-btn-sm {{ 'as-btn-primary' if perm_filter == pkey else 'as-btn-outline' }}">
+      {{ plabel }} ({{ perm_counts.get(pkey, 0) }})
+    </a>
+    {% endfor %}
+  </div>
+
+  {% if not list_loaded %}
+  <div style="text-align:center;padding:24px 14px;background:var(--bg-surface-alt);border:1px dashed #94a3b8;border-radius:10px;color:var(--text-secondary);">
+    <div style="font-size:1.1rem;font-weight:800;color:#0c4a6e;margin-bottom:4px;">🔍 Search or Select a Permission Filter to Load Faculty</div>
+    <div style="font-size:0.84rem;">The full faculty roster is hidden by default for faster loading. Use the search box or any permission chip above (15/page paginated).</div>
+  </div>
+  {% else %}
+  {% if perm_filter %}
+    {% set active_perm_label = (permission_fields | selectattr('0', 'equalto', perm_filter) | map(attribute='1') | first) or perm_filter %}
+    <div class="as-alert as-alert-info" style="margin-bottom:12px;">
+      Showing <strong>{{ pager.total }}</strong> faculty member(s) currently granted <strong>{{ active_perm_label }}</strong>. Click <strong>✕ Remove</strong> to revoke it immediately.
+    </div>
+  {% endif %}
+
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead>
+        <tr>
+          <th>Faculty</th>
+          <th>Subject &amp; Contact</th>
+          <th>Status</th>
+          <th>Granular Permissions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in teachers %}
+        <tr>
+          <td><strong>{{ t.full_name }}</strong><br><small>@{{ t.username }}</small></td>
+          <td>{{ t.subject }}<br><small>📱 {{ t.phone|format_mobile10 or '-' }}</small>{% if t.national_id %}<br><small>🪪 <code>{{ t.national_id|format_aadhaar }}</code></small>{% endif %}</td>
+          <td>
+            <span class="as-badge as-badge-{{ 'success' if t.status == 'Active' else 'warning' }}">{{ t.status }}</span>
+            <form method="POST" style="margin-top:6px;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="toggle_status" />
+              <input type="hidden" name="teacher_id" value="{{ t.id }}" />
+              <select name="status" onchange="this.form.submit()" style="padding:4px 6px;border:1px solid var(--border-subtle);border-radius:6px;font-size:0.78rem;">
+                {% for st in ('Active', 'Inactive', 'Left') %}<option value="{{ st }}" {{ 'selected' if t.status == st else '' }}>{{ st }}</option>{% endfor %}
+              </select>
+            </form>
+          </td>
+          <td>
+            {% if perm_filter %}
+            <form method="POST" style="margin-bottom:8px;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="revoke_single_permission" />
+              <input type="hidden" name="teacher_id" value="{{ t.id }}" />
+              <input type="hidden" name="permission_key" value="{{ perm_filter }}" />
+              <input type="hidden" name="return_perm" value="{{ perm_filter }}" />
+              <input type="hidden" name="return_q" value="{{ search_q }}" />
+              <button type="submit" class="as-btn as-btn-danger as-btn-sm">✕ Remove from {{ active_perm_label }}</button>
+            </form>
+            {% endif %}
+            <form method="POST" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="save_permissions" />
+              <input type="hidden" name="teacher_id" value="{{ t.id }}" />
+              {% for pkey, plabel in permission_fields %}
+              <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.75rem;background:var(--primary-soft);border:1px solid #bae6fd;padding:3px 7px;border-radius:7px;cursor:pointer;">
+                <input type="checkbox" name="{{ pkey }}" value="1" {{ 'checked' if t[pkey] else '' }} />
+                {{ plabel }}
+              </label>
+              {% endfor %}
+              <button type="submit" class="as-btn as-btn-primary as-btn-sm">Save Perms</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" style="text-align:center;color:var(--as-muted);">No faculty matched your filter.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "layout/_pagination.html" %}
+  {% endif %}
+</div>
+
+<script>
+function asToggleFacultyPanel(panelId) {
+  var el = document.getElementById(panelId);
+  if (!el) return;
+  el.style.display = (el.style.display === "none" || !el.style.display) ? "block" : "none";
+}
+function asSwitchCTMode(mode) {
+  var fClass = document.getElementById("asCtFormByClass");
+  var fTchr = document.getElementById("asCtFormByTeacher");
+  var bClass = document.getElementById("asCtModeClassBtn");
+  var bTchr = document.getElementById("asCtModeTeacherBtn");
+  if (mode === "teacher") {
+    fClass.style.display = "none"; fTchr.style.display = "block";
+    bTchr.className = "as-btn as-btn-primary as-btn-sm"; bClass.className = "as-btn as-btn-outline as-btn-sm";
+  } else {
+    fClass.style.display = "block"; fTchr.style.display = "none";
+    bClass.className = "as-btn as-btn-primary as-btn-sm"; bTchr.className = "as-btn as-btn-outline as-btn-sm";
+  }
+}
+
+(function(){
+  var esc = function(v){ return window.ASUI ? ASUI.escapeHtml(v) : String(v || ""); };
+  function bindTeacherSearch(inpId, boxId, hidId, pickedId) {
+    var inp = document.getElementById(inpId);
+    var box = document.getElementById(boxId);
+    var hid = document.getElementById(hidId);
+    var pick = document.getElementById(pickedId);
+    if (!inp || !box) return;
+    var timer = null;
+    inp.addEventListener("input", function(){
+      clearTimeout(timer);
+      var q = inp.value.trim();
+      hid.value = "";
+      if (!q) { box.style.display = "none"; return; }
+      timer = setTimeout(function(){
+        fetch("{{ url_for('admin.admin_api_teacher_search') }}?q=" + encodeURIComponent(q))
+          .then(function(r){ return r.json(); })
+          .then(function(d){
+            if (!d.ok || !d.items || !d.items.length) {
+              box.innerHTML = '<div class="as-suggest-item">No matching active faculty.</div>';
+              box.style.display = "block";
+              return;
+            }
+            box.innerHTML = d.items.map(function(t){
+              return '<div class="as-suggest-item" style="cursor:pointer;" data-tid="' + t.id + '" data-tlabel="' + esc(t.full_name + ' (' + t.subject + ')') + '">' +
+                '<div><strong>👨‍🏫 ' + esc(t.full_name) + '</strong> <small>(' + esc(t.subject) + ' &bull; @' + esc(t.username) + ')</small></div>' +
+                '<span class="as-badge as-badge-sky">Select</span></div>';
+            }).join("");
+            box.style.display = "block";
+            box.querySelectorAll("[data-tid]").forEach(function(el){
+              el.addEventListener("click", function(){
+                hid.value = el.dataset.tid;
+                inp.value = el.dataset.tlabel;
+                if (pick) pick.textContent = "✅ Selected: " + el.dataset.tlabel;
+                box.style.display = "none";
+              });
+            });
+          }).catch(function(){});
+      }, 200);
+    });
+  }
+  bindTeacherSearch("asCtClassTeacherSearch", "asCtClassTeacherResults", "asCtClassTeacherId", "asCtClassTeacherPicked");
+  bindTeacherSearch("asCtTeacherFirstSearch", "asCtTeacherFirstResults", "asCtTeacherFirstId", "asCtTeacherFirstPicked");
+})();
+</script>
+{% endblock %}

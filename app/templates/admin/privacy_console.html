@@ -1,0 +1,101 @@
+{% extends "layout/base.html" %}
+{% block title %}Admin Privacy & Compliance Console — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🛡️ Privacy &amp; Compliance Console</h1>
+    <p class="as-page-sub">DPDP Act 2023 DSAR queue, breach register, retention schedules &amp; sensitive access audit.</p>
+  </div>
+  <a class="as-btn as-btn-outline" href="{{ url_for('control_center.admin_control_center') }}">Control Center &rarr;</a>
+</div>
+
+<section class="as-card" style="margin-bottom:16px;">
+  <h2 style="margin-top:0;">DSAR &amp; Grievance Requests</h2>
+  <table class="as-table">
+    <thead><tr><th>Ref</th><th>User</th><th>Type</th><th>Subject</th><th>Status</th><th>Update</th></tr></thead>
+    <tbody>
+      {% for r in dsar_items %}
+      <tr>
+        <td><code>{{ r.request_uid }}</code></td>
+        <td>{{ r.user_role|title }} #{{ r.user_id }}</td>
+        <td>{{ r.request_type|title }}</td>
+        <td><strong>{{ r.subject }}</strong><br><small>{{ r.details[:120] }}</small></td>
+        <td><span class="as-badge as-badge-info">{{ r.status|title }}</span></td>
+        <td>
+          <form method="POST" style="display:flex;gap:4px;flex-wrap:wrap;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+            <input type="hidden" name="action" value="update_request_status" />
+            <input type="hidden" name="request_id" value="{{ r.id }}" />
+            <select name="status" style="padding:3px;">
+              <option value="open" {{ 'selected' if r.status=='open' else '' }}>Open</option>
+              <option value="in_review" {{ 'selected' if r.status=='in_review' else '' }}>In Review</option>
+              <option value="resolved" {{ 'selected' if r.status=='resolved' else '' }}>Resolved</option>
+              <option value="rejected" {{ 'selected' if r.status=='rejected' else '' }}>Rejected</option>
+            </select>
+            <button type="submit" class="as-btn as-btn-outline as-btn-sm">Save</button>
+          </form>
+        </td>
+      </tr>
+      {% else %}<tr><td colspan="6">No privacy requests in queue.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<div class="as-grid as-grid-2">
+  <section class="as-card">
+    <h2 style="margin-top:0;">Retention Schedules</h2>
+    <table class="as-table">
+      <thead><tr><th>Category</th><th>Days</th><th>Legal Basis</th><th></th></tr></thead>
+      <tbody>
+        {% for rp in retentions %}
+        <tr>
+          <td><code>{{ rp.data_category }}</code></td>
+          <td>{{ rp.retention_days }}</td>
+          <td><small>{{ rp.legal_basis }}</small></td>
+          <td>
+            <form method="POST" style="display:flex;gap:4px;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="update_retention" />
+              <input type="hidden" name="data_category" value="{{ rp.data_category }}" />
+              <input name="retention_days" type="number" value="{{ rp.retention_days }}" style="width:72px;padding:3px;" />
+              <button type="submit" class="as-btn as-btn-outline as-btn-sm">Set</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="as-card">
+    <h2 style="margin-top:0;">Data Breach Register (CERT-In / DPBI)</h2>
+    <form method="POST" style="margin-bottom:12px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="log_breach" />
+      <div class="as-form-grid">
+        <div class="as-field"><label>Severity</label><select name="severity"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="critical">Critical</option></select></div>
+        <div class="as-field"><label>Est. Records</label><input name="affected_records_est" type="number" value="0" min="0" /></div>
+      </div>
+      <div class="as-field"><label>Summary *</label><input name="summary" required placeholder="Brief incident summary (no PII)" /></div>
+      <button type="submit" class="as-btn as-btn-danger as-btn-sm">Log Security Incident</button>
+    </form>
+    {% for b in breaches %}
+    <div style="font-size:0.82rem;padding:6px 8px;border-left:3px solid #dc2626;background:var(--as-bg);margin-bottom:6px;">
+      <strong>{{ b.incident_uid }}</strong> [{{ b.severity|upper }}] — {{ b.summary }}
+    </div>
+    {% else %}<p class="as-page-sub">No breach incidents recorded.</p>{% endfor %}
+  </section>
+</div>
+
+<section class="as-card" style="margin-top:16px;">
+  <h2 style="margin-top:0;">Sensitive Identity / Contact Access Audit Trail</h2>
+  <table class="as-table">
+    <thead><tr><th>Time (UTC)</th><th>Actor</th><th>Target</th><th>Field Accessed</th><th>IP</th></tr></thead>
+    <tbody>
+      {% for sl in sensitive_logs %}
+      <tr><td>{{ sl.created_at_utc }}</td><td>{{ sl.actor_name }} ({{ sl.actor_role }})</td><td>{{ sl.target_role }} #{{ sl.target_id }}</td><td><code>{{ sl.field_accessed }}</code></td><td>{{ sl.ip_address }}</td></tr>
+      {% else %}<tr><td colspan="5">No sensitive access events recorded yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

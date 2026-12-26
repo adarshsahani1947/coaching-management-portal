@@ -1,0 +1,32 @@
+{% extends "layout/base.html" %}
+{% block title %}Notices — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div><h1>Faculty Notices</h1><p class="as-page-sub">Post announcements to students based on permissions configured by Institute Administration.</p></div>
+</div>
+{% if can_post_notices %}
+<form method="POST" class="as-card" style="margin-bottom:20px;">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <h2>Post Announcement</h2>
+  <div class="as-form-grid">
+    <div class="as-field"><label>Title *</label><input name="title" required /></div>
+    <div class="as-field"><label>Audience</label><select name="target_audience"><option value="student">Students</option><option value="all">All</option></select></div>
+  </div>
+  <div class="as-field"><label>Message *</label><textarea name="message" rows="3" required></textarea></div>
+  <input type="hidden" name="publish_web" value="1" />
+  <button type="submit" class="as-btn as-btn-primary">Post Notice</button>
+</form>
+{% else %}
+<div class="as-alert as-alert-warning">Notice publishing is restricted for your account by Administrator permissions. You can still view active campus notices below.</div>
+{% endif %}
+<div class="as-card">
+  <h2>Active Campus Notices</h2>
+  {% for n in notices %}
+  <div style="border-bottom:1px solid var(--as-border);padding:10px 0;">
+    <strong>{{ n.title }}</strong> <span class="as-badge as-badge-info">{{ n.target_audience }}</span>
+    <p style="margin:4px 0;">{{ n.message }}</p>
+    <small style="color:var(--as-muted);">{{ n.created_at }} by {{ n.created_by_name }}</small>
+  </div>
+  {% else %}<p style="color:var(--as-muted);">No notices yet.</p>{% endfor %}
+</div>
+{% endblock %}

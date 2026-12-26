@@ -1,0 +1,1551 @@
+"""
+Coaching Management Portal — Public, Authentication, Account Recovery, Password Reset,
+Single-Session Takeover, QR Verification & Play Store Legal Routes
+(`core/routes/public_auth.py`)
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import re
+import secrets as py_secrets
+import time
+import uuid
+from typing import Any, Dict, Optional
+
+from flask import (
+    Blueprint,
+    Response,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+    url_for,
+)
+from werkzeug.utils import secure_filename
+
+from app.config.settings import (
+    PHOTOS_DIR,
+    PRIVATE_DOCS_DIR,
+    UPLOAD_DIR,
+    get_default_academic_session,
+    get_institute_config,
+    load_secrets,
+    now_in_timezone,
+)
+from app.database.schema import get_all_settings, get_db_connection
+from app.core.audit.service import record_audit_event
+from app.core.authentication.mfa import is_mfa_enabled, verify_mfa_challenge
+from app.core.geo_helper import normalize_address, validate_address_fields
+from app.services.notifications.service import issue_otp, verify_otp
+from app.core.security import (
+    ROLE_TABLE_MAP,
+    check_bruteforce_lock,
+    clear_bruteforce_failures,
+    clear_web_db_token,
+    clear_web_role_session,
+    get_active_web_session,
+    get_csrf_token,
+    has_any_other_web_role,
+    hash_password,
+    is_rate_limited,
+    is_safe_redirect,
+    issue_web_session_token,
+    record_bruteforce_failure,
+    require_module,
+    rotate_csrf_token,
+    touch_web_session_activity,
+    verify_password,
+)
+from app.services.domain import (
+    ALLOWED_DOC_EXTS,
+    ALLOWED_PHOTO_EXTS,
+    DEFAULT_PAGE_SIZE,
+    MAX_DOC_BYTES,
+    MAX_PHOTO_BYTES,
+    check_admission_number_available,
+    check_roll_number_available,
+    generate_next_admission_number,
+    generate_next_roll_number,
+    log_app,
+    mask_phone_value,
+    mask_sensitive,
+    normalize_mobile_10,
+    resolve_or_create_subject,
+    save_validated_upload,
+    search_students_cached,
+    validate_aadhaar_12,
+    validate_phone,
+)
+
+public_bp = Blueprint("public", __name__)
+
+
+@public_bp.route("/health")
+def health_check() -> Any:
+    """Lightweight uptime & database connectivity healthcheck."""
+    from app.version import APP_VERSION
+    try:
+        conn = get_db_connection()
+        try:
+            conn.execute("SELECT 1").fetchone()
+        finally:
+            conn.close()
+        return jsonify({"ok": True, "status": "healthy", "version": APP_VERSION}), 200
+    except Exception:
+        return jsonify({"ok": False, "status": "unhealthy"}), 503
+
+
+def _complete_role_web_login(conn: Any, role: str, user_row: Dict[str, Any]) -> Any:
+    """
+    Finalize web session creation after password + optional takeover check.
+    Supports simultaneous multi-role login (Admin, Teacher, Student, Coder) in
+    separate tabs of the same browser without clearing other active roles.
+    """
+    if not has_any_other_web_role(except_role=role):
+        rotate_csrf_token()
+    else:
+        get_csrf_token()
+    uid = int(user_row["id"])
+    now_ts = time.time()
+    if role == "admin":
+        tok = issue_web_session_token("admins", uid)
+        session["admin_logged_in"] = True
+        session["admin_id"] = uid
+        session["admin_username"] = user_row["username"]
+        session["admin_name"] = user_row.get("full_name") or user_row["username"]
+        session["admin_session_token"] = tok
+        session["admin_last_activity"] = now_ts
+        log_app(f"Admin web login: {user_row['username']}")
+        flash(f"Welcome back, {session['admin_name']}!", "success")
+        return redirect(url_for("admin.admin_dashboard"))
+
+    if role == "teacher":
+        t_status = str(user_row.get("status") or "Active").strip()
+        tok = issue_web_session_token("teachers", uid)
+        session["teacher_id"] = uid
+        session["teacher_username"] = user_row["username"]
+        session["teacher_name"] = user_row.get("full_name") or user_row["username"]
+        session["teacher_session_token"] = tok
+        session["teacher_last_activity"] = now_ts
+        session["teacher_pending"] = t_status == "Pending"
+        now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute(
+            "INSERT INTO teacher_activity_log (teacher_id, action_type, detail, created_at) VALUES (?, 'LOGIN', ?, ?)",
+            (uid, f"Signed in via Web Portal ({t_status})", now_str),
+        )
+        conn.commit()
+        if t_status == "Pending":
+            flash("Your faculty registration is awaiting Admin approval.", "warning")
+            return redirect(url_for("teacher.teacher_profile"))
+        flash(f"Welcome, {session['teacher_name']}!", "success")
+        return redirect(url_for("teacher.teacher_dashboard"))
+
+    # Student
+    s_status = str(user_row.get("status") or "Active").strip()
+    tok = issue_web_session_token("students", uid)
+    session["student_id"] = uid
+    session["student_username"] = user_row["username"]
+    session["student_name"] = user_row.get("name") or user_row["username"]
+    session["student_session_token"] = tok
+    session["student_last_activity"] = now_ts
+    session["student_pending"] = s_status == "Pending"
+    session.pop("pending_reg_id", None)
+    flash(f"Welcome, {session['student_name']}!", "success")
+    next_url = (session.pop("post_login_next", None) or request.form.get("next") or request.args.get("next") or "").strip()
+    if next_url and is_safe_redirect(next_url):
+        return redirect(next_url)
+    return redirect(url_for("student.student_dashboard"))
+
+
+def _check_single_session_takeover(role: str, user_row: Dict[str, Any], confirm_flag: bool) -> Optional[Any]:
+    """
+    Show Session Takeover confirmation ONLY if this exact account is currently
+    logged in AND still active (within inactivity timeout) on ANOTHER browser/device.
+    Abandoned/expired DB tokens (> timeout_sec old) never trigger false prompts.
+    """
+    existing_tok = str(user_row.get("active_session_token") or "").strip()
+    if not existing_tok or confirm_flag:
+        return None
+    tok_key = f"{role}_session_token"
+    own_tok = str(session.get(tok_key) or "").strip()
+    if own_tok and hmac.compare_digest(existing_tok, own_tok):
+        return None
+    timeout_sec = int(get_institute_config().get("INACTIVITY_TIMEOUT_SEC", 600))
+    last_seen = float(user_row.get("active_session_last_seen") or 0)
+    # If another browser's session has already expired (> timeout_sec), do NOT prompt takeover
+    if last_seen > 0 and (time.time() - last_seen) > timeout_sec:
+        return None
+    tk_tok = py_secrets.token_urlsafe(24)
+    disp = user_row.get("full_name") or user_row.get("name") or user_row["username"]
+    session["pending_takeover"] = {
+        "role": role,
+        "user_id": int(user_row["id"]),
+        "username": user_row["username"],
+        "display_name": disp,
+        "token": tk_tok,
+        "exp": time.time() + 180,
+        "message": f"This {role.title()} account ({disp}) is currently active on another browser/device. Confirm to sign in here and close the other session, or cancel.",
+    }
+    return redirect(url_for("public.portal_home", role=role))
+
+
+def _process_login(expected_role: str = "any") -> Any:
+    from app.core.security import is_rate_limited_with_remaining
+    limited, rl_rem = is_rate_limited_with_remaining("web_login", max_attempts=25, window_sec=120)
+    if limited:
+        session["login_lockout_until"] = time.time() + rl_rem
+        flash("Too many login attempts. Please wait for the countdown timer.", "danger")
+        return redirect(url_for("public.portal_home"))
+
+    role = (request.form.get("role") or expected_role or "student").strip().lower()
+    if expected_role in ("admin", "teacher", "student"):
+        role = expected_role
+    identifier = (request.form.get("username") or request.form.get("identifier") or "").strip()
+    password = (request.form.get("password") or "").strip()
+    confirm_takeover = (request.form.get("confirm_takeover") or "").strip() == "1"
+
+    if not identifier or not password:
+        flash("Please enter both username/ID and password.", "danger")
+        return redirect(url_for("public.portal_home", role=role))
+
+    bf_scope = f"web_login_{role}"
+    locked, rem = check_bruteforce_lock(bf_scope, identifier)
+    if locked:
+        session["login_lockout_until"] = time.time() + rem
+        flash("Too many failed attempts. Please wait for the countdown timer before trying again.", "danger")
+        return redirect(url_for("public.portal_home", role=role))
+
+    norm_phone, _ = normalize_mobile_10(identifier, required=False)
+    phone_cand = norm_phone or identifier
+
+    conn = get_db_connection()
+    try:
+        if role == "admin":
+            adm = conn.execute(
+                "SELECT * FROM admins WHERE LOWER(TRIM(username)) = LOWER(?) OR LOWER(TRIM(COALESCE(email,''))) = LOWER(?) OR phone = ? OR phone = ?",
+                (identifier, identifier, identifier, phone_cand),
+            ).fetchone()
+            if not adm or not verify_password(adm["password_hash"], password):
+                record_bruteforce_failure(bf_scope, identifier)
+                flash("Invalid Administrator credentials.", "danger")
+                return redirect(url_for("public.portal_home", role="admin"))
+            clear_bruteforce_failures(bf_scope, identifier)
+            if is_mfa_enabled("admin", int(adm["id"]), conn=conn):
+                session["pending_admin_mfa"] = {
+                    "admin_id": int(adm["id"]),
+                    "username": adm["username"],
+                    "exp": time.time() + 300,
+                    "confirm_takeover": confirm_takeover,
+                }
+                return redirect(url_for("public.admin_mfa_verify"))
+            adm_d = dict(adm)
+            prompt = _check_single_session_takeover("admin", adm_d, confirm_takeover)
+            if prompt:
+                return prompt
+            return _complete_role_web_login(conn, "admin", adm_d)
+
+        if role == "teacher":
+            tchr = conn.execute(
+                "SELECT * FROM teachers WHERE LOWER(TRIM(username)) = LOWER(?) OR LOWER(TRIM(COALESCE(email,''))) = LOWER(?) OR phone = ? OR phone = ?",
+                (identifier, identifier, identifier, phone_cand),
+            ).fetchone()
+            if not tchr or not verify_password(tchr["password_hash"], password):
+                record_bruteforce_failure(bf_scope, identifier)
+                flash("Invalid Faculty credentials.", "danger")
+                return redirect(url_for("public.portal_home", role="teacher"))
+            t_status = str(tchr["status"] or "Active").strip()
+            if t_status not in ("Active", "Pending"):
+                flash(f"Your faculty account is '{t_status}'. Please contact Administration.", "danger")
+                return redirect(url_for("public.portal_home", role="teacher"))
+            clear_bruteforce_failures(bf_scope, identifier)
+            t_d = dict(tchr)
+            prompt = _check_single_session_takeover("teacher", t_d, confirm_takeover)
+            if prompt:
+                return prompt
+            return _complete_role_web_login(conn, "teacher", t_d)
+
+        stu = conn.execute(
+            """
+            SELECT * FROM students
+            WHERE LOWER(TRIM(username)) = LOWER(?)
+               OR LOWER(TRIM(COALESCE(email,''))) = LOWER(?)
+               OR phone = ? OR phone = ?
+               OR (TRIM(COALESCE(admission_number,'')) != '' AND TRIM(admission_number) = ?)
+            """,
+            (identifier, identifier, identifier, phone_cand, identifier),
+        ).fetchone()
+        if not stu:
+            pend = conn.execute(
+                "SELECT * FROM pending_registrations WHERE LOWER(TRIM(username)) = LOWER(?) AND status = 'Pending' ORDER BY id DESC LIMIT 1",
+                (identifier,),
+            ).fetchone()
+            if pend and verify_password(pend["password_hash"], password):
+                clear_bruteforce_failures(bf_scope, identifier)
+                clear_web_role_session("admin")
+                clear_web_role_session("teacher")
+                clear_web_role_session("student")
+                session["pending_reg_id"] = int(pend["id"])
+                session["student_pending"] = True
+                session["student_name"] = pend["name"]
+                session["student_last_activity"] = time.time()
+                flash("Your admission application is pending approval.", "warning")
+                return redirect(url_for("student.student_dashboard"))
+            record_bruteforce_failure(bf_scope, identifier)
+            flash("Invalid Student credentials.", "danger")
+            return redirect(url_for("public.portal_home", role="student"))
+
+        s_status = str(stu["status"] or "Active").strip()
+        if s_status not in ("Active", "Pending"):
+            flash(f"Your student account is '{s_status}'. Please contact Administration.", "danger")
+            return redirect(url_for("public.portal_home", role="student"))
+        if not verify_password(stu["password_hash"], password):
+            record_bruteforce_failure(bf_scope, identifier)
+            flash("Invalid Student credentials.", "danger")
+            return redirect(url_for("public.portal_home", role="student"))
+
+        clear_bruteforce_failures(bf_scope, identifier)
+        s_d = dict(stu)
+        prompt = _check_single_session_takeover("student", s_d, confirm_takeover)
+        if prompt:
+            return prompt
+        return _complete_role_web_login(conn, "student", s_d)
+    finally:
+        conn.close()
+
+
+@public_bp.route("/", methods=["GET", "POST"])
+@public_bp.route("/login", methods=["GET", "POST"])
+def portal_home() -> Any:
+    if request.method == "POST":
+        return _process_login("any")
+    pending_takeover = session.get("pending_takeover")
+    if isinstance(pending_takeover, dict) and float(pending_takeover.get("exp") or 0) < time.time():
+        session.pop("pending_takeover", None)
+        pending_takeover = None
+    role = (
+        (pending_takeover["role"] if isinstance(pending_takeover, dict) and pending_takeover.get("role") else None)
+        or (request.args.get("role") or "student").strip().lower()
+    )
+    if role not in ("student", "teacher", "admin"):
+        role = "student"
+    next_url = (request.args.get("next") or "").strip()
+    if next_url and is_safe_redirect(next_url):
+        session["post_login_next"] = next_url
+    else:
+        next_url = ""
+    lock_until = float(session.pop("login_lockout_until", 0) or 0)
+    lock_rem = max(0, min(120, int(lock_until - time.time()))) if lock_until > time.time() else 0
+    return render_template(
+        "public/portal_home.html",
+        selected_role=role,
+        pending_takeover=pending_takeover,
+        next_url=next_url,
+        lockout_remaining_sec=lock_rem,
+    )
+
+
+@public_bp.route("/auth/session-takeover", methods=["POST"])
+def confirm_session_takeover() -> Any:
+    pending = session.pop("pending_takeover", None)
+    action = (request.form.get("takeover_action") or "confirm").strip().lower()
+    sent_tok = (request.form.get("takeover_token") or "").strip()
+
+    if action == "cancel":
+        flash("Sign-in cancelled. The other device remains logged in.", "info")
+        return redirect(url_for("public.portal_home"))
+
+    if (
+        not isinstance(pending, dict)
+        or float(pending.get("exp") or 0) < time.time()
+        or not pending.get("token")
+        or not hmac.compare_digest(sent_tok, str(pending["token"]))
+    ):
+        flash("Session confirmation expired. Please sign in again.", "warning")
+        return redirect(url_for("public.portal_home"))
+
+    role = str(pending["role"])
+    tbl = ROLE_TABLE_MAP.get(role)
+    if not tbl:
+        return redirect(url_for("public.portal_home"))
+    conn = get_db_connection()
+    try:
+        row = conn.execute(f"SELECT * FROM {tbl} WHERE id = ?", (int(pending["user_id"]),)).fetchone()
+        if not row:
+            flash("Account not found.", "danger")
+            return redirect(url_for("public.portal_home"))
+        return _complete_role_web_login(conn, role, dict(row))
+    finally:
+        conn.close()
+
+
+@public_bp.route("/auth/mfa-verify", methods=["GET", "POST"])
+def admin_mfa_verify() -> Any:
+    pending = session.get("pending_admin_mfa")
+    expired_or_missing = not isinstance(pending, dict) or float(pending.get("exp") or 0) < time.time()
+    if request.method == "GET":
+        if expired_or_missing:
+            session.pop("pending_admin_mfa", None)
+            flash("MFA verification session expired. Please sign in again.", "warning")
+            return redirect(url_for("public.portal_home", role="admin"))
+        return render_template("public/mfa_verify.html", username=str(pending.get("username") or ""), error="")
+
+    if is_rate_limited("admin_mfa_verify", max_attempts=10, window_sec=300):
+        flash("Too many MFA verification attempts. Please wait a few minutes.", "danger")
+        return render_template(
+            "public/mfa_verify.html",
+            username=str(pending.get("username") or "") if isinstance(pending, dict) else "",
+            error="Too many MFA verification attempts. Please wait a few minutes.",
+        ), 429
+
+    if expired_or_missing:
+        session.pop("pending_admin_mfa", None)
+        flash("MFA verification session expired. Please sign in again.", "warning")
+        return render_template(
+            "public/mfa_verify.html",
+            username="",
+            error="MFA verification session expired. Please sign in again.",
+        ), 400
+
+    admin_id = int(pending["admin_id"])
+    username = str(pending.get("username") or "")
+    confirm_takeover = bool(pending.get("confirm_takeover"))
+    code = (request.form.get("code") or request.form.get("totp_code") or "").strip()
+
+    locked, rem = check_bruteforce_lock("admin_mfa_verify", username)
+    if locked:
+        msg_l = f"Too many failed MFA attempts. Account locked for {max(1, (rem + 59) // 60)} minute(s)."
+        flash(msg_l, "danger")
+        return render_template("public/mfa_verify.html", username=username, error=msg_l), 429
+
+    if not code or not verify_mfa_challenge("admin", admin_id, code):
+        record_bruteforce_failure("admin_mfa_verify", username)
+        flash("Invalid authenticator or recovery code. Please try again.", "danger")
+        return render_template(
+            "public/mfa_verify.html",
+            username=username,
+            error="Invalid authenticator or recovery code. Please try again.",
+        ), 401
+
+    clear_bruteforce_failures("admin_mfa_verify", username)
+    session.pop("pending_admin_mfa", None)
+    conn = get_db_connection()
+    try:
+        adm = conn.execute("SELECT * FROM admins WHERE id = ?", (admin_id,)).fetchone()
+        if not adm:
+            flash("Administrator account not found.", "danger")
+            return redirect(url_for("public.portal_home", role="admin"))
+        adm_d = dict(adm)
+        record_audit_event(
+            "admin_mfa_login_verified",
+            actor_role="admin",
+            actor_id=admin_id,
+            actor_name=adm_d.get("username") or username,
+            target_type="admin",
+            target_id=admin_id,
+            summary="Administrator login passed TOTP/recovery MFA verification.",
+            conn=conn,
+        )
+        conn.commit()
+        prompt = _check_single_session_takeover("admin", adm_d, confirm_takeover)
+        if prompt:
+            return prompt
+        return _complete_role_web_login(conn, "admin", adm_d)
+    finally:
+        conn.close()
+
+
+@public_bp.route("/logout")
+def logout() -> Any:
+    target_role = (request.args.get("role") or "").strip().lower()
+    reason = (request.args.get("reason") or "").strip().lower()
+    if target_role in ("admin", "teacher", "student", "developer"):
+        role, uid, _, _, tbl = get_active_web_session(preferred_role=target_role)
+        if role == target_role and uid and tbl:
+            clear_web_db_token(tbl, uid)
+        clear_web_role_session(target_role)
+        msg = (
+            "Signed out automatically after 10 minutes of browser inactivity."
+            if reason == "timeout"
+            else f"Signed out of {target_role.title()} portal safely."
+        )
+        flash(msg, "warning" if reason == "timeout" else "info")
+        if target_role == "developer":
+            return redirect(url_for("developer.developer_login"))
+        return redirect(url_for("public.portal_home", role=target_role))
+
+    # No specific role requested -> sign out all active web roles cleanly
+    for r in ("admin", "teacher", "student", "developer"):
+        rr, uid, _, _, tbl = get_active_web_session(preferred_role=r)
+        if rr == r and uid and tbl:
+            clear_web_db_token(tbl, uid)
+        clear_web_role_session(r)
+    session.pop("pending_takeover", None)
+    flash("You have been signed out safely.", "info")
+    return redirect(url_for("public.portal_home"))
+
+
+# ------------------------------------------------------------------------------
+# Multi-Way Account Recovery & Password Reset (Zero Test-OTP Leakage)
+# ------------------------------------------------------------------------------
+def _configured_master_key() -> str:
+    mk = (load_secrets().get("MASTER_KEY") or "").strip()
+    return "" if (not mk or mk.startswith("CHANGE_THIS")) else mk
+
+
+def _find_account_for_recovery(conn: Any, role: str, query: str) -> Optional[Dict[str, Any]]:
+    q = (query or "").strip()
+    if not q or role not in ("student", "teacher", "admin"):
+        return None
+    tbl = ROLE_TABLE_MAP[role]
+    phone10, _ = normalize_mobile_10(q, required=False)
+    p_cand = phone10 or q
+    if role == "student":
+        row = conn.execute(
+            """
+            SELECT id, username, name AS display_name, email, phone, dob, admission_number
+            FROM students
+            WHERE LOWER(TRIM(COALESCE(email,''))) = LOWER(?)
+               OR phone = ? OR phone = ?
+               OR LOWER(TRIM(username)) = LOWER(?)
+               OR (TRIM(COALESCE(admission_number,'')) != '' AND TRIM(admission_number) = ?)
+            LIMIT 1
+            """,
+            (q, q, p_cand, q, q),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            f"""
+            SELECT id, username, full_name AS display_name, email, phone, dob
+            FROM {tbl}
+            WHERE LOWER(TRIM(COALESCE(email,''))) = LOWER(?)
+               OR phone = ? OR phone = ?
+               OR LOWER(TRIM(username)) = LOWER(?)
+            LIMIT 1
+            """,
+            (q, q, p_cand, q),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def _find_account_by_personal_details(conn: Any, role: str, full_name: str, dob: str, mobile_raw: str) -> Optional[Dict[str, Any]]:
+    if role not in ("student", "teacher", "admin"):
+        return None
+    clean_name = (full_name or "").strip().lower()
+    clean_dob = (dob or "").strip()[:10]
+    phone10, p_err = normalize_mobile_10(mobile_raw, required=True)
+    if not clean_name or not clean_dob or p_err or not phone10:
+        return None
+    tbl = ROLE_TABLE_MAP[role]
+    name_col = "name" if role == "student" else "full_name"
+    extra_cols = ", admission_number" if role == "student" else ""
+    row = conn.execute(
+        f"""
+        SELECT id, username, {name_col} AS display_name, email, phone, dob{extra_cols}
+        FROM {tbl}
+        WHERE LOWER(TRIM(COALESCE({name_col},''))) = ?
+          AND TRIM(COALESCE(dob,'')) = ?
+          AND (phone = ? OR substr(replace(replace(phone,'+',''),' ',''), -10) = ?)
+        LIMIT 1
+        """,
+        (clean_name, clean_dob, phone10, phone10),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+@public_bp.route("/auth/recover-id/search", methods=["POST"])
+def recover_id_search() -> Any:
+    if is_rate_limited("recover_id", max_attempts=20, window_sec=300):
+        return jsonify({"ok": False, "error": "Too many recovery requests. Please try again in a few minutes."}), 429
+
+    body = request.get_json(silent=True) or request.form
+    role = (body.get("role") or "student").strip().lower()
+    if role not in ("student", "teacher", "admin"):
+        return jsonify({"ok": False, "error": "Select a valid role (student, teacher, or admin)."}), 400
+    method = (body.get("method") or "auto").strip().lower()
+    query = (body.get("query") or body.get("identifier") or "").strip()
+    preferred_channel = (body.get("channel") or "").strip().lower()
+
+    conn = get_db_connection()
+    try:
+        # Way 1: Direct Name + Date of Birth + 10-Digit Mobile match
+        if method == "details":
+            full_name = (body.get("full_name") or body.get("name") or "").strip()
+            dob = (body.get("dob") or "").strip()
+            mobile = (body.get("phone") or body.get("mobile") or "").strip()
+            phone10, p_err = normalize_mobile_10(mobile, required=True)
+            if not full_name or not dob or p_err:
+                return jsonify({"ok": False, "error": p_err or "Full Name, Date of Birth, and 10-digit Mobile are all required."}), 400
+            acc = _find_account_by_personal_details(conn, role, full_name, dob, phone10)
+            if not acc:
+                return jsonify({"ok": False, "error": "No matching account found for the Name, DOB, and Mobile entered."}), 404
+            return jsonify({
+                "ok": True,
+                "direct_verified": True,
+                "role": role,
+                "username": acc["username"],
+                "display_name": acc["display_name"],
+                "admission_number": acc.get("admission_number") or "",
+                "message": "Identity verified via personal details.",
+            })
+
+        # Way 2: Unrestricted MASTER_KEY recovery disabled for ordinary auth security policy
+        if method == "master_key":
+            log_app(f"Blocked ordinary MASTER_KEY ID recovery attempt for role={role}")
+            return jsonify({
+                "ok": False,
+                "error": "Direct MASTER_KEY recovery is disabled in production security mode. Use verified Email/SMS OTP recovery or the audited MFA-protected emergency workflow.",
+            }), 403
+
+        # Way 3/4/5: Email / Mobile / Admission Number OTP verification
+        if not query:
+            return jsonify({"ok": False, "error": "Enter your registered email, 10-digit mobile number, or admission number."}), 400
+        acc = _find_account_for_recovery(conn, role, query)
+    finally:
+        conn.close()
+
+    if not acc:
+        return jsonify({
+            "ok": True,
+            "direct_verified": False,
+            "display_name": "Registered Account",
+            "masked_target": "registered contact",
+            "delivery_message": "If a matching account exists, a 6-digit verification OTP has been dispatched.",
+        })
+
+    if preferred_channel == "sms" and acc.get("phone"):
+        target = acc["phone"]
+        otp_chan = "sms"
+    elif preferred_channel == "email" and acc.get("email"):
+        target = acc["email"]
+        otp_chan = "email"
+    elif method == "mobile" and acc.get("phone"):
+        target = acc["phone"]
+        otp_chan = "sms"
+    elif method == "email" and acc.get("email"):
+        target = acc["email"]
+        otp_chan = "email"
+    else:
+        target = acc.get("email") or acc.get("phone") or acc["username"]
+        otp_chan = None
+
+    otp_res = issue_otp("recover_id", target, channel=otp_chan)
+    session["recover_id_ctx"] = {
+        "role": role,
+        "user_id": int(acc["id"]),
+        "username": acc["username"],
+        "display_name": acc["display_name"],
+        "admission_number": acc.get("admission_number") or "",
+        "email": acc.get("email") or "",
+        "phone": acc.get("phone") or "",
+        "target": target,
+        "exp": time.time() + 600,
+    }
+    return jsonify({
+        "ok": True,
+        "direct_verified": False,
+        "display_name": acc["display_name"],
+        "masked_target": mask_sensitive(target, 4),
+        "has_email": bool(acc.get("email")),
+        "has_phone": bool(acc.get("phone")),
+        "delivery_message": otp_res["message"],
+    })
+
+
+@public_bp.route("/auth/recover-id/resend", methods=["POST"])
+def recover_id_resend() -> Any:
+    if is_rate_limited("recover_id_resend", max_attempts=10, window_sec=300):
+        return jsonify({"ok": False, "error": "Please wait before requesting another OTP."}), 429
+    body = request.get_json(silent=True) or request.form
+    ctx = session.get("recover_id_ctx")
+    if not isinstance(ctx, dict) or float(ctx.get("exp") or 0) < time.time():
+        return jsonify({"ok": False, "error": "Recovery session expired. Please search again."}), 400
+    ch = (body.get("channel") or "").strip().lower()
+    target = ctx["target"]
+    otp_chan = None
+    if ch == "sms" and ctx.get("phone"):
+        target = ctx["phone"]
+        otp_chan = "sms"
+    elif ch == "email" and ctx.get("email"):
+        target = ctx["email"]
+        otp_chan = "email"
+    ctx["target"] = target
+    ctx["exp"] = time.time() + 600
+    session["recover_id_ctx"] = ctx
+    otp_res = issue_otp("recover_id", target, channel=otp_chan)
+    return jsonify({"ok": True, "masked_target": mask_sensitive(target, 4), "delivery_message": otp_res["message"]})
+
+
+@public_bp.route("/auth/recover-id/verify", methods=["POST"])
+def recover_id_verify() -> Any:
+    body = request.get_json(silent=True) or request.form
+    otp_code = (body.get("otp") or "").strip()
+    if not otp_code:
+        return jsonify({"ok": False, "error": "Verification OTP is required and cannot be left blank."}), 400
+    ctx = session.get("recover_id_ctx")
+    if not isinstance(ctx, dict) or float(ctx.get("exp") or 0) < time.time():
+        return jsonify({"ok": False, "error": "Recovery session expired. Please search again."}), 400
+    ok, msg = verify_otp("recover_id", ctx["target"], otp_code)
+    if not ok:
+        return jsonify({"ok": False, "error": msg}), 400
+    session.pop("recover_id_ctx", None)
+    return jsonify({
+        "ok": True,
+        "role": ctx["role"],
+        "username": ctx["username"],
+        "display_name": ctx["display_name"],
+        "admission_number": ctx.get("admission_number") or "",
+    })
+
+
+@public_bp.route("/auth/reset-password/search", methods=["POST"])
+def reset_password_search() -> Any:
+    if is_rate_limited("reset_pw", max_attempts=20, window_sec=300):
+        return jsonify({"ok": False, "error": "Too many password reset requests. Please try again later."}), 429
+
+    body = request.get_json(silent=True) or request.form
+    role = (body.get("role") or "student").strip().lower()
+    if role not in ("student", "teacher", "admin"):
+        return jsonify({"ok": False, "error": "Invalid role."}), 400
+    method = (body.get("method") or "otp").strip().lower()
+    identifier = (body.get("identifier") or body.get("username") or "").strip()
+    channel = (body.get("channel") or "").strip().lower()
+
+    if not identifier:
+        return jsonify({"ok": False, "error": "Enter your username, email, 10-digit mobile, or admission number."}), 400
+
+    conn = get_db_connection()
+    try:
+        acc = _find_account_for_recovery(conn, role, identifier)
+    finally:
+        conn.close()
+    if not acc:
+        return jsonify({"ok": False, "error": f"No {role} account found for '{identifier}'."}), 404
+
+    if method == "master_key":
+        log_app(f"Blocked ordinary MASTER_KEY password reset attempt for role={role}")
+        return jsonify({
+            "ok": False,
+            "error": "Direct MASTER_KEY password reset is disabled in production security mode. Use verified Email/SMS OTP recovery or the audited MFA-protected emergency workflow.",
+        }), 403
+
+    if channel == "sms" and acc.get("phone"):
+        target = acc["phone"]
+        otp_chan = "sms"
+    elif channel == "email" and acc.get("email"):
+        target = acc["email"]
+        otp_chan = "email"
+    else:
+        target = acc.get("email") or acc.get("phone") or acc["username"]
+        otp_chan = None
+
+    otp_res = issue_otp("reset_password", target, channel=otp_chan)
+    session["reset_pw_ctx"] = {
+        "role": role,
+        "user_id": int(acc["id"]),
+        "username": acc["username"],
+        "display_name": acc["display_name"],
+        "email": acc.get("email") or "",
+        "phone": acc.get("phone") or "",
+        "target": target,
+        "verified": False,
+        "exp": time.time() + 600,
+    }
+    return jsonify({
+        "ok": True,
+        "direct_verified": False,
+        "display_name": acc["display_name"],
+        "masked_target": mask_sensitive(target, 4),
+        "has_email": bool(acc.get("email")),
+        "has_phone": bool(acc.get("phone")),
+        "delivery_message": otp_res["message"],
+    })
+
+
+@public_bp.route("/auth/reset-password/resend", methods=["POST"])
+def reset_password_resend() -> Any:
+    if is_rate_limited("reset_pw_resend", max_attempts=10, window_sec=300):
+        return jsonify({"ok": False, "error": "Please wait before requesting another OTP."}), 429
+    body = request.get_json(silent=True) or request.form
+    ctx = session.get("reset_pw_ctx")
+    if not isinstance(ctx, dict) or float(ctx.get("exp") or 0) < time.time():
+        return jsonify({"ok": False, "error": "Password reset session expired. Start again."}), 400
+    ch = (body.get("channel") or "").strip().lower()
+    target = ctx["target"]
+    otp_chan = None
+    if ch == "sms" and ctx.get("phone"):
+        target = ctx["phone"]
+        otp_chan = "sms"
+    elif ch == "email" and ctx.get("email"):
+        target = ctx["email"]
+        otp_chan = "email"
+    ctx["target"] = target
+    ctx["exp"] = time.time() + 600
+    session["reset_pw_ctx"] = ctx
+    otp_res = issue_otp("reset_password", target, channel=otp_chan)
+    return jsonify({"ok": True, "masked_target": mask_sensitive(target, 4), "delivery_message": otp_res["message"]})
+
+
+@public_bp.route("/auth/reset-password/verify-otp", methods=["POST"])
+def reset_password_verify_otp() -> Any:
+    body = request.get_json(silent=True) or request.form
+    otp_code = (body.get("otp") or "").strip()
+    if not otp_code:
+        return jsonify({"ok": False, "error": "Verification OTP is required and cannot be left blank."}), 400
+    ctx = session.get("reset_pw_ctx")
+    if not isinstance(ctx, dict) or float(ctx.get("exp") or 0) < time.time():
+        return jsonify({"ok": False, "error": "Password reset session expired. Start again."}), 400
+    ok, msg = verify_otp("reset_password", ctx["target"], otp_code)
+    if not ok:
+        return jsonify({"ok": False, "error": msg}), 400
+    ctx["verified"] = True
+    session["reset_pw_ctx"] = ctx
+    return jsonify({"ok": True, "message": "OTP verified. Enter your new password."})
+
+
+@public_bp.route("/auth/reset-password/confirm", methods=["POST"])
+def reset_password_confirm() -> Any:
+    body = request.get_json(silent=True) or request.form
+    new_pw = (body.get("new_password") or "").strip()
+    confirm_pw = (body.get("confirm_password") or new_pw).strip()
+    ctx = session.get("reset_pw_ctx")
+    if not isinstance(ctx, dict) or not ctx.get("verified") or float(ctx.get("exp") or 0) < time.time():
+        return jsonify({"ok": False, "error": "Please complete OTP verification first."}), 400
+    if len(new_pw) < 6:
+        return jsonify({"ok": False, "error": "New password must be at least 6 characters."}), 400
+    if new_pw != confirm_pw:
+        return jsonify({"ok": False, "error": "Passwords do not match."}), 400
+
+    role = str(ctx["role"])
+    uid = int(ctx["user_id"])
+    tbl = ROLE_TABLE_MAP.get(role)
+    if not tbl:
+        return jsonify({"ok": False, "error": "Invalid role."}), 400
+    now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            f"UPDATE {tbl} SET password_hash = ?, active_session_token = '', updated_at = ? WHERE id = ?",
+            (hash_password(new_pw), now_str, uid),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    from app.core.sessions import revoke_all_user_web_sessions
+    revoke_all_user_web_sessions(role, uid)
+    session.pop("reset_pw_ctx", None)
+    log_app(f"Password reset completed via OTP for {role}:{ctx['username']}")
+    return jsonify({"ok": True, "message": f"Password updated for @{ctx['username']}! You can sign in now."})
+
+
+# ------------------------------------------------------------------------------
+# Registration OTP Endpoints & Next Admission/Roll Number Preview API
+# ------------------------------------------------------------------------------
+@public_bp.route("/auth/reg-otp/send", methods=["POST"])
+@require_module("module_admissions")
+def send_reg_otp() -> Any:
+    if is_rate_limited("reg_otp_send", max_attempts=15, window_sec=300):
+        return jsonify({"ok": False, "error": "Too many OTP requests. Please wait a few minutes."}), 429
+    body = request.get_json(silent=True) or request.form
+    raw_target = (body.get("target") or body.get("email") or body.get("phone") or "").strip()
+    if not raw_target:
+        return jsonify({"ok": False, "error": "Provide email or 10-digit mobile number to receive OTP."}), 400
+    target = raw_target
+    if "@" not in raw_target:
+        phone10, p_err = normalize_mobile_10(raw_target, required=True)
+        if p_err:
+            return jsonify({"ok": False, "error": p_err}), 400
+        target = phone10
+    res = issue_otp("self_registration", target)
+    session["reg_otp_target"] = target.lower()
+    session["reg_otp_verified"] = False
+    return jsonify({"ok": True, "message": res["message"], "channel": res["channel"]})
+
+
+@public_bp.route("/auth/reg-otp/verify", methods=["POST"])
+@require_module("module_admissions")
+def verify_reg_otp() -> Any:
+    body = request.get_json(silent=True) or request.form
+    otp = (body.get("otp") or "").strip()
+    if not otp:
+        return jsonify({"ok": False, "error": "Verification OTP is required and cannot be left blank."}), 400
+    raw_target = (body.get("target") or session.get("reg_otp_target") or "").strip()
+    target = raw_target
+    if raw_target and "@" not in raw_target:
+        phone10, _ = normalize_mobile_10(raw_target, required=False)
+        if phone10:
+            target = phone10
+    ok, msg = verify_otp("self_registration", target, otp)
+    if not ok:
+        return jsonify({"ok": False, "error": msg}), 400
+    session["reg_otp_verified"] = True
+    return jsonify({"ok": True, "message": "Contact verified successfully!"})
+
+
+@public_bp.route("/api/search/students")
+def api_cached_student_search() -> Any:
+    """
+    Reusable 5-minute cached typo-tolerant Student Picker API (15 students/page).
+    Used across Admin & Teacher portals (Fees, Admissions, Dossier Picker, etc.)
+    so even 50,000+ students never require manual dropdown scrolling or repeated full scans.
+    """
+    is_admin = bool(session.get("admin_logged_in") and session.get("admin_id"))
+    is_teacher = bool(session.get("teacher_id") and not session.get("teacher_pending"))
+    if not (is_admin or is_teacher):
+        return jsonify({"ok": False, "error": "Authentication required."}), 401
+    if is_teacher and not is_admin:
+        _tc = get_db_connection()
+        try:
+            _tr = _tc.execute("SELECT status FROM teachers WHERE id = ?", (int(session["teacher_id"]),)).fetchone()
+        finally:
+            _tc.close()
+        if not _tr or str(_tr["status"] or "") != "Active":
+            return jsonify({"ok": False, "error": "Active faculty account required."}), 403
+
+    q = (request.args.get("q") or "").strip()
+    cls = (request.args.get("school_class") or "").strip()
+    batch = (request.args.get("batch") or "").strip()
+    status = (request.args.get("status") or "Active").strip()
+    gender = (request.args.get("gender") or "").strip()
+    page = request.args.get("page", 1, type=int) or 1
+    per_page = min(25, max(1, request.args.get("per_page", DEFAULT_PAGE_SIZE, type=int) or DEFAULT_PAGE_SIZE))
+    search_id = (request.args.get("search_id") or "").strip()
+
+    conn = get_db_connection()
+    try:
+        pager = search_students_cached(
+            conn,
+            query=q,
+            school_class=cls,
+            batch=batch,
+            status=status,
+            gender=gender,
+            page=page,
+            per_page=per_page,
+            search_id=search_id,
+        )
+    finally:
+        conn.close()
+
+    items = [
+        {
+            "id": int(r["id"]),
+            "name": r.get("name") or "",
+            "username": r.get("username") or "",
+            "father_name": r.get("father_name") or "",
+            "school_class": r.get("school_class") or "",
+            "batch": r.get("batch") or "",
+            "roll_number": r.get("roll_number") or "",
+            "admission_number": r.get("admission_number") or "",
+            "phone": mask_phone_value(r.get("phone") or "", r.get("gender") or ""),
+            "gender": r.get("gender") or "",
+            "monthly_fee": float(r.get("monthly_fee") or 0.0),
+            "bus_monthly_fee": float(r.get("bus_monthly_fee") or 0.0),
+            "status": r.get("status") or "Active",
+        }
+        for r in pager["items"]
+    ]
+    return jsonify({
+        "ok": True,
+        "items": items,
+        "page": pager["page"],
+        "per_page": pager["per_page"],
+        "total": pager["total"],
+        "total_pages": pager["total_pages"],
+        "has_prev": pager["has_prev"],
+        "has_next": pager["has_next"],
+        "page_numbers": pager["page_numbers"],
+        "start_index": pager["start_index"],
+        "end_index": pager["end_index"],
+        "search_id": pager["search_id"],
+        "from_cache": pager["from_cache"],
+        "cache_ttl_sec": pager["cache_ttl_sec"],
+    })
+
+
+@public_bp.route("/api/student/next-numbers")
+def api_student_next_numbers() -> Any:
+    """Authorized staff preview of next 5-digit Admission Number & Roll Number."""
+    if not (session.get("admin_logged_in") or (session.get("teacher_id") and not session.get("teacher_pending"))):
+        return jsonify({"ok": False, "error": "Authentication required."}), 401
+    if is_rate_limited("student_next_nums", max_attempts=60, window_sec=300):
+        return jsonify({"ok": False, "error": "Too many requests."}), 429
+    school_class = (request.args.get("school_class") or "").strip()
+    batch = (request.args.get("batch") or "").strip()
+    acad_sess = (request.args.get("academic_session") or get_default_academic_session()).strip()
+    from app.services.admission_numbers import peek_next_admission_number
+    conn = get_db_connection()
+    try:
+        adm_no = peek_next_admission_number(conn, tenant_id=1)
+        roll_no = generate_next_roll_number(conn, school_class, batch) if school_class else ""
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "admission_number": adm_no, "roll_number": roll_no, "academic_session": acad_sess})
+
+
+@public_bp.route("/api/student/check-availability")
+def api_student_check_availability() -> Any:
+    """Authorized staff availability check for 5-digit Admission Number & Roll Number (no PII leaked)."""
+    if not (session.get("admin_logged_in") or (session.get("teacher_id") and not session.get("teacher_pending"))):
+        return jsonify({"ok": False, "error": "Authentication required."}), 401
+    if is_rate_limited("student_check_avail", max_attempts=60, window_sec=300):
+        return jsonify({"ok": False, "error": "Too many requests."}), 429
+    adm = (request.args.get("admission_number") or "").strip()
+    roll = (request.args.get("roll_number") or "").strip()
+    school_class = (request.args.get("school_class") or "").strip()
+    batch = (request.args.get("batch") or "").strip()
+    exclude_id = request.args.get("exclude_id", type=int) or None
+    res: Dict[str, Any] = {"ok": True}
+    conn = get_db_connection()
+    try:
+        if adm:
+            ok_a, msg_a = check_admission_number_available(conn, adm, exclude_student_id=exclude_id)
+            res["admission_available"] = ok_a
+            res["admission_message"] = msg_a
+        if roll and school_class:
+            ok_r, msg_r = check_roll_number_available(conn, school_class, batch, roll, exclude_student_id=exclude_id)
+            res["roll_available"] = ok_r
+            res["roll_message"] = msg_r
+    finally:
+        conn.close()
+    return jsonify(res)
+
+
+# ------------------------------------------------------------------------------
+# Student & Teacher Self-Registration (Module-Guarded: `module_admissions`)
+# ------------------------------------------------------------------------------
+@public_bp.route("/register/student", methods=["GET", "POST"])
+@require_module("module_admissions")
+def student_register_step1() -> Any:
+    settings = get_all_settings()
+    if not settings.get("student_registration_open", True):
+        flash("Online student registration is currently closed.", "warning")
+        return redirect(url_for("public.portal_home"))
+
+    if request.method == "POST":
+        name = (request.form.get("name") or "").strip().upper()
+        father_name = (request.form.get("father_name") or "").strip().upper()
+        mother_name = (request.form.get("mother_name") or "").strip().upper()
+        username = (request.form.get("username") or "").strip()
+        password = (request.form.get("password") or "").strip()
+        email = (request.form.get("email") or "").strip().lower()
+        phone, p_err = validate_phone(request.form.get("phone"), required=True)
+        raw_dob = (request.form.get("dob") or "").strip()
+        from app.core.validators.identity import normalize_and_validate_dob
+        dob, is_minor, dob_err = normalize_and_validate_dob(raw_dob, required=False)
+        if dob_err:
+            flash(dob_err, "danger")
+            return render_template("student/register_step1.html", form_data=request.form)
+        gender = (request.form.get("gender") or "").strip()
+        school_class = (request.form.get("school_class") or "").strip()
+        batch = (request.form.get("batch") or "").strip()
+        stream = (request.form.get("stream") or "").strip()
+
+        if not name or not username or len(password) < 6 or p_err:
+            flash(p_err or "Name, username, and password (min 6 characters) are required.", "danger")
+            return render_template("student/register_step1.html", form_data=request.form)
+
+        if settings.get("require_reg_otp") and not session.get("reg_otp_verified"):
+            flash("OTP verification is required before continuing registration. Please verify your 6-digit OTP.", "danger")
+            return render_template("student/register_step1.html", form_data=request.form)
+
+        conn = get_db_connection()
+        try:
+            dup = conn.execute("SELECT 1 FROM students WHERE LOWER(username)=LOWER(?)", (username,)).fetchone()
+            dup2 = conn.execute("SELECT 1 FROM pending_registrations WHERE LOWER(username)=LOWER(?) AND status='Pending'", (username,)).fetchone()
+            if dup or dup2:
+                flash(f"Username '{username}' is already taken.", "danger")
+                return render_template("student/register_step1.html", form_data=request.form)
+        finally:
+            conn.close()
+
+        session["reg_step1"] = {
+            "name": name,
+            "father_name": father_name,
+            "mother_name": mother_name,
+            "username": username,
+            "password_hash": hash_password(password),
+            "email": email,
+            "phone": phone,
+            "dob": dob,
+            "gender": gender,
+            "school_class": school_class,
+            "batch": batch,
+            "stream": stream,
+        }
+        return redirect(url_for("public.student_register_step2"))
+
+    return render_template("student/register_step1.html", form_data=session.get("reg_step1") or {})
+
+
+@public_bp.route("/register/student/address", methods=["GET", "POST"])
+@require_module("module_admissions")
+def student_register_step2() -> Any:
+    step1 = session.get("reg_step1")
+    if not step1:
+        return redirect(url_for("public.student_register_step1"))
+
+    cfg = get_institute_config()
+    if request.method == "POST":
+        from app.core.crypto import encrypt_sensitive
+        from app.core.validators.identity import mask_identity_number, validate_optional_identity
+        addr = normalize_address(request.form, default_country=cfg.get("DEFAULT_COUNTRY", "India"))
+        addr_err = validate_address_fields(addr, require_village=True, require_pin=True)
+        id_type, nat_id_plain, nid_err = validate_optional_identity(request.form.get("national_id"), request.form.get("id_type") or "none")
+        nat_id = encrypt_sensitive(nat_id_plain, purpose="pii") if nat_id_plain else ""
+        nat_id_masked = mask_identity_number(nat_id_plain) if nat_id_plain else ""
+        photo_name, p_err = save_validated_upload(request.files.get("photo"), step1["username"], ALLOWED_PHOTO_EXTS, MAX_PHOTO_BYTES, "Photo", PHOTOS_DIR)
+        doc_name, d_err = save_validated_upload(request.files.get("id_doc"), f"{step1['username']}_doc", ALLOWED_DOC_EXTS, MAX_DOC_BYTES, "ID Document", PRIVATE_DOCS_DIR)
+        if addr_err or nid_err or p_err or d_err:
+            flash(" ".join(e for e in (addr_err, nid_err, p_err, d_err) if e), "danger")
+            return render_template("student/register_step2.html", step1=step1, form_data=request.form)
+
+        now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+        acad_sess = get_default_academic_session()
+        from app.database.schema import db_transaction
+        from app.services.admission_numbers import (
+            AdmissionNumberExhaustedError,
+            allocate_admission_number,
+        )
+        try:
+            with db_transaction(immediate=True) as tx:
+                adm_no = allocate_admission_number(tx, tenant_id=1, state="reserved")
+                roll_no = generate_next_roll_number(tx, step1["school_class"], step1["batch"])
+                cur = tx.execute(
+                    """
+                    INSERT INTO pending_registrations (
+                        name, father_name, mother_name, email, phone, username, password_hash,
+                        dob, gender, roll_number, admission_number, academic_session, batch,
+                        school_class, stream, admission_date,
+                        address_line, post_office, police_station, city_block, subdivision, district, state, country, postal_code,
+                        national_id, id_type, national_id_masked, photo, id_doc, status, submitted_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?)
+                    """,
+                    (
+                        step1["name"], step1["father_name"], step1["mother_name"], step1["email"], step1["phone"],
+                        step1["username"], step1["password_hash"], step1["dob"], step1["gender"],
+                        roll_no, adm_no, acad_sess, step1["batch"], step1["school_class"], step1["stream"],
+                        now_str[:10],
+                        addr["address_line"], addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
+                        addr["district"], addr["state"], addr["country"], addr["postal_code"],
+                        nat_id, id_type, nat_id_masked, photo_name, doc_name, now_str,
+                    ),
+                )
+                tx.execute(
+                    "UPDATE admission_number_ledger SET pending_registration_id = ? WHERE tenant_id = 1 AND admission_number = ?",
+                    (int(cur.lastrowid), adm_no),
+                )
+        except AdmissionNumberExhaustedError as exc:
+            flash(str(exc), "danger")
+            return render_template("student/register_step2.html", step1=step1, form_data=request.form)
+        session.pop("reg_step1", None)
+        session.pop("reg_otp_verified", None)
+        session.pop("reg_otp_target", None)
+        return render_template("student/register_complete.html", student_name=step1["name"], username=step1["username"], admission_number=adm_no)
+
+    return render_template("student/register_step2.html", step1=step1, form_data={})
+
+
+@public_bp.route("/register/teacher", methods=["GET", "POST"])
+@require_module("module_admissions")
+def teacher_self_register() -> Any:
+    settings = get_all_settings()
+    if not settings.get("teacher_registration_open", True):
+        flash("Online faculty registration is currently closed.", "warning")
+        return redirect(url_for("public.portal_home"))
+
+    cfg = get_institute_config()
+    if request.method == "POST":
+        full_name = (request.form.get("full_name") or "").strip().upper()
+        username = (request.form.get("username") or "").strip()
+        password = (request.form.get("password") or "").strip()
+        email = (request.form.get("email") or "").strip().lower()
+        phone, p_err = validate_phone(request.form.get("phone"), required=True)
+        nat_id, nid_err = validate_aadhaar_12(request.form.get("national_id"), required=False)
+        from app.core.crypto import encrypt_sensitive as _enc_pii
+        nat_id_enc = _enc_pii(nat_id) if nat_id else ""
+        raw_sub = (request.form.get("subject") or "").strip()
+        if raw_sub == "__NEW__":
+            raw_sub = (request.form.get("subject_new") or "").strip()
+        subject = raw_sub or "General"
+        qualification = (request.form.get("qualification") or "").strip()
+        addr = normalize_address(request.form, default_country=cfg.get("DEFAULT_COUNTRY", "India"))
+        addr_err = validate_address_fields(
+            addr,
+            require_village=("address_line" in request.form),
+            require_pin=("postal_code" in request.form and bool((request.form.get("postal_code") or "").strip())),
+        )
+
+        if not full_name or not username or len(password) < 6 or p_err or nid_err or addr_err:
+            flash(p_err or nid_err or addr_err or "Full name, username, and password (min 6 chars) are required.", "danger")
+            return render_template("teacher/self_register.html", form_data=request.form)
+
+        if settings.get("require_reg_otp") and not session.get("reg_otp_verified"):
+            flash("OTP verification is required before submitting faculty registration.", "danger")
+            return render_template("teacher/self_register.html", form_data=request.form)
+
+        conn = get_db_connection()
+        try:
+            if conn.execute("SELECT 1 FROM teachers WHERE LOWER(username)=LOWER(?)", (username,)).fetchone():
+                flash(f"Username '{username}' already exists.", "danger")
+                return render_template("teacher/self_register.html", form_data=request.form)
+            subject, _ = resolve_or_create_subject(conn, subject, actor="Faculty Self-Registration")
+            subject = subject or "General"
+            now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+            conn.execute(
+                """
+                INSERT INTO teachers (
+                    username, password_hash, full_name, phone, email, national_id, subject, qualification,
+                    address_line, post_office, police_station, city_block, subdivision, district, state, country, postal_code,
+                    status, joining_date, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?)
+                """,
+                (
+                    username, hash_password(password), full_name, phone, email, nat_id_enc, subject, qualification,
+                    addr["address_line"], addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
+                    addr["district"], addr["state"], addr["country"], addr["postal_code"],
+                    now_str[:10], now_str, now_str,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        session.pop("reg_otp_verified", None)
+        session.pop("reg_otp_target", None)
+        flash("Faculty registration submitted! Please wait for Admin approval.", "success")
+        return redirect(url_for("public.portal_home", role="teacher"))
+
+    return render_template("teacher/self_register.html", form_data={})
+
+
+# ------------------------------------------------------------------------------
+# Public Privacy-Safe QR Verification Pages (Receipts & Admit Cards)
+# ------------------------------------------------------------------------------
+@public_bp.route("/verify/receipt/<token>")
+def verify_receipt(token: str) -> Any:
+    tok = (token or "").strip()
+    conn = get_db_connection()
+    try:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT f.id, f.receipt_no, f.month_year, f.covered_months, f.combined_total,
+                       f.amount, f.tuition_fee, f.bus_fee, f.status, f.payment_date, f.payment_mode, f.updated_by,
+                       s.name AS student_name, s.school_class, s.batch, s.admission_number
+                FROM fees f
+                JOIN students s ON s.id = f.student_id
+                WHERE f.verify_token = ?
+                ORDER BY f.id ASC
+                """,
+                (tok,),
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
+    rec = None
+    if rows:
+        rec = dict(rows[0])
+        if len(rows) > 1:
+            rec["month_year"] = rec.get("covered_months") or ", ".join(r["month_year"] for r in rows if r.get("month_year"))
+            rec["amount"] = round(sum(float(r.get("amount") or 0.0) for r in rows), 2)
+            rec["tuition_fee"] = round(sum(float(r.get("tuition_fee") or 0.0) for r in rows), 2)
+            rec["bus_fee"] = round(sum(float(r.get("bus_fee") or 0.0) for r in rows), 2)
+    return render_template("public/verify_receipt.html", receipt=rec, token=tok)
+
+
+@public_bp.route("/verify/admit/<token>")
+def verify_admit(token: str) -> Any:
+    tok = (token or "").strip()
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            """
+            SELECT ac.exam_roll_number, ac.seat_no, ac.room_no, ac.issued_at,
+                   e.id AS exam_id, e.name AS exam_name, e.academic_session, e.admit_cards_released,
+                   s.name AS student_name, s.school_class, s.batch, s.admission_number
+            FROM exam_admit_cards ac
+            JOIN exams e ON e.id = ac.exam_id
+            JOIN students s ON s.id = ac.student_id
+            WHERE ac.verify_token = ? OR ac.exam_roll_number = ?
+            """,
+            (tok, tok),
+        ).fetchone()
+        subjects = []
+        if row:
+            subjects = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT subject_name, exam_date, start_time, end_time, room_no FROM exam_subjects WHERE exam_id = ? ORDER BY exam_date ASC, start_time ASC, id ASC",
+                    (row["exam_id"],),
+                ).fetchall()
+            ]
+    finally:
+        conn.close()
+    return render_template("public/verify_admit.html", admit=dict(row) if row else None, subjects=subjects, token=tok)
+
+
+# ------------------------------------------------------------------------------
+# Google Play Store Mandatory Compliance Pages
+# ------------------------------------------------------------------------------
+@public_bp.route("/privacy-policy")
+def privacy_policy() -> Any:
+    return render_template("public/privacy_policy.html")
+
+
+@public_bp.route("/terms")
+def terms_of_service() -> Any:
+    return render_template("public/terms.html")
+
+
+@public_bp.route("/account-deletion", methods=["GET", "POST"])
+def account_deletion() -> Any:
+    submitted = False
+    if request.method == "POST":
+        user_role = (request.form.get("user_role") or "student").strip().lower()
+        if user_role not in ("student", "teacher", "admin"):
+            user_role = "student"
+        identifier = (request.form.get("identifier") or "").strip()
+        email = (request.form.get("email") or "").strip().lower()
+        reason = (request.form.get("reason") or "").strip()[:400]
+        if not identifier:
+            flash("Please provide your username, Student ID, or registered email.", "danger")
+        else:
+            now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+            conn = get_db_connection()
+            try:
+                conn.execute(
+                    "INSERT INTO account_deletion_requests (user_role, identifier, email, reason, status, requested_at) VALUES (?, ?, ?, ?, 'Pending', ?)",
+                    (user_role, identifier, email, reason, now_str),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            submitted = True
+            flash("Your account deletion request has been logged and will be processed by the Institute Data Protection Officer.", "success")
+    return render_template("public/account_deletion.html", submitted=submitted)
+
+
+# ------------------------------------------------------------------------------
+# Browser Session Clock, Heartbeat, Drafts, Media & PWA Shell
+# ------------------------------------------------------------------------------
+@public_bp.route("/api/session/clock")
+def session_clock() -> Any:
+    now = now_in_timezone()
+    cfg = get_institute_config()
+    timeout_sec = int(cfg.get("INACTIVITY_TIMEOUT_SEC", 600))
+    role, _, _, act_key, _ = get_active_web_session()
+    rem = timeout_sec
+    if role and act_key:
+        try:
+            rem = max(0, int(timeout_sec - (time.time() - float(session.get(act_key) or time.time()))))
+        except (TypeError, ValueError):
+            rem = timeout_sec
+    return jsonify({
+        "ok": True,
+        "logged_in": bool(role),
+        "role": role or "",
+        "date_str": now.strftime("%d %b %Y"),
+        "time_str": now.strftime("%I:%M:%S %p"),
+        "remaining_seconds": rem,
+        "timeout_seconds": timeout_sec,
+    })
+
+
+@public_bp.route("/api/session/heartbeat", methods=["POST"])
+def session_heartbeat() -> Any:
+    """
+    2-minute interval session heartbeat.
+    - Refreshes session activity ONLY when client reports active user interaction
+      (click/keydown) AND the session has not already exceeded the 10-minute idle limit.
+    - When client reports active=false, returns true remaining seconds without extending.
+    """
+    cfg = get_institute_config()
+    timeout_sec = int(cfg.get("INACTIVITY_TIMEOUT_SEC", 600))
+    body = request.get_json(silent=True) or {}
+    req_role = str(body.get("role") or request.args.get("role") or "").strip().lower() or None
+    role, uid, _, act_key, tbl = get_active_web_session(preferred_role=req_role)
+    if not role or not uid or not act_key:
+        return jsonify({"ok": False, "session_expired": True}), 401
+    now_ts = time.time()
+    try:
+        last_f = float(session.get(act_key) or 0)
+    except (TypeError, ValueError):
+        last_f = 0.0
+    if last_f <= 0 or (now_ts - last_f) > timeout_sec:
+        if tbl:
+            clear_web_db_token(tbl, uid)
+        clear_web_role_session(role)
+        return jsonify({"ok": False, "session_expired": True}), 401
+    is_active = body.get("active", True) is not False
+    if is_active:
+        session[act_key] = now_ts
+        if tbl:
+            touch_web_session_activity(tbl, uid, now_ts)
+        sid_val = str(session.get(f"{role}_sid") or "")
+        if sid_val and uid:
+            from app.core.sessions import validate_and_touch_server_session
+            validate_and_touch_server_session(sid_val, role, int(uid), idle_timeout_sec=timeout_sec, slide=True, now_ts=now_ts)
+        return jsonify({"ok": True, "role": role, "remaining_seconds": timeout_sec, "extended": True})
+    rem = max(0, int(timeout_sec - (now_ts - last_f)))
+    return jsonify({"ok": True, "role": role, "remaining_seconds": rem, "extended": False})
+
+
+@public_bp.route("/api/draft/save", methods=["POST"])
+def draft_save() -> Any:
+    role, uid, _, _, _ = get_active_web_session()
+    owner_role = role or "guest"
+    owner_id = int(uid or 0)
+    body = request.get_json(silent=True) or {}
+    key = re.sub(r"[^a-zA-Z0-9_.:-]", "", str(body.get("page_key") or "default"))[:64] or "default"
+    if not owner_id:
+        tok = session.setdefault("guest_draft_tok", uuid.uuid4().hex[:12])
+        key = f"{tok}:{key}"[:64]
+    data_str = json.dumps(body.get("payload") or {})[:65536]
+    now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            """
+            INSERT INTO user_drafts (role, user_id, page_key, payload_json, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(role, user_id, page_key) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at
+            """,
+            (owner_role, owner_id, key, data_str, now_str),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify({"ok": True})
+
+
+@public_bp.route("/api/draft/load")
+def draft_load() -> Any:
+    role, uid, _, _, _ = get_active_web_session()
+    owner_role = role or "guest"
+    owner_id = int(uid or 0)
+    key = re.sub(r"[^a-zA-Z0-9_.:-]", "", str(request.args.get("page_key") or "default"))[:64] or "default"
+    if not owner_id:
+        tok = session.get("guest_draft_tok", "")
+        if not tok:
+            return jsonify({"ok": True, "payload": None})
+        key = f"{tok}:{key}"[:64]
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT payload_json FROM user_drafts WHERE role = ? AND user_id = ? AND page_key = ?",
+            (owner_role, owner_id, key),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return jsonify({"ok": True, "payload": None})
+    try:
+        return jsonify({"ok": True, "payload": json.loads(row["payload_json"])})
+    except Exception:
+        return jsonify({"ok": True, "payload": None})
+
+
+@public_bp.route("/media/<path:filename>")
+def serve_private_media(filename: str) -> Any:
+    role, uid, _, _, _ = get_active_web_session()
+    if not role:
+        return "Authentication required", 401
+    safe = secure_filename(os.path.basename(filename or ""))
+    if not safe:
+        return "Invalid filename", 400
+    for folder in (PHOTOS_DIR, PRIVATE_DOCS_DIR, UPLOAD_DIR):
+        real_folder = os.path.realpath(folder)
+        cand = os.path.realpath(os.path.join(real_folder, safe))
+        if not cand.startswith(real_folder + os.sep):
+            return "Invalid filename", 400
+        if os.path.isfile(cand):
+            if role == "admin":
+                return send_from_directory(folder, safe)
+            if role == "developer":
+                if folder == PRIVATE_DOCS_DIR:
+                    return "Forbidden", 403
+                return send_from_directory(folder, safe)
+            if role == "teacher":
+                if session.get("teacher_pending"):
+                    return "Forbidden", 403
+                conn = get_db_connection()
+                try:
+                    tid = int(session.get("teacher_id") or 0)
+                    trow = conn.execute("SELECT status, can_approve_admissions FROM teachers WHERE id=?", (tid,)).fetchone()
+                    if not trow or str(trow["status"] or "") != "Active":
+                        return "Forbidden", 403
+                    if folder != PRIVATE_DOCS_DIR:
+                        return send_from_directory(folder, safe)
+                    if int(trow["can_approve_admissions"] or 0) == 1:
+                        return send_from_directory(folder, safe)
+                    assigned = conn.execute(
+                        "SELECT DISTINCT school_class FROM class_teacher_assignments WHERE teacher_id=?",
+                        (tid,),
+                    ).fetchall()
+                    allowed_cls = {str(r["school_class"]) for r in assigned}
+                    stu = conn.execute("SELECT school_class FROM students WHERE id_doc = ?", (safe,)).fetchone()
+                    if stu and str(stu["school_class"]) in allowed_cls:
+                        return send_from_directory(folder, safe)
+                finally:
+                    conn.close()
+                return "Forbidden", 403
+            conn = get_db_connection()
+            try:
+                settings_map = get_all_settings(conn)
+                sig_base = secure_filename(os.path.basename(str(settings_map.get("principal_signature_path") or "")))
+                if sig_base and safe == sig_base:
+                    return send_from_directory(folder, safe)
+                if session.get("student_id"):
+                    own = conn.execute("SELECT 1 FROM students WHERE id = ? AND (photo = ? OR id_doc = ?)", (int(session["student_id"]), safe, safe)).fetchone()
+                elif session.get("pending_reg_id"):
+                    own = conn.execute("SELECT 1 FROM pending_registrations WHERE id = ? AND (photo = ? OR id_doc = ?)", (int(session["pending_reg_id"]), safe, safe)).fetchone()
+                else:
+                    own = None
+            finally:
+                conn.close()
+            if own:
+                return send_from_directory(folder, safe)
+            return "Forbidden", 403
+    return "Not found", 404
+
+
+@public_bp.route("/manifest.json")
+def pwa_manifest() -> Any:
+    cfg = get_institute_config()
+    manifest = {
+        "name": cfg.get("INSTITUTE_FULL_NAME", "My Institute"),
+        "short_name": (cfg.get("INSTITUTE_NAME") or "My Institute")[:24],
+        "description": cfg.get("INSTITUTE_TAGLINE", "Coaching Management Portal"),
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#f0f9ff",
+        "theme_color": cfg.get("THEME_PRIMARY", "#0284c7"),
+        "icons": [
+            {"src": url_for("static", filename=cfg.get("FAVICON_PATH", "image/favicon.png")), "sizes": "192x192", "type": "image/png"},
+            {"src": url_for("static", filename=cfg.get("LOGO_PATH", "image/logo.jpg")), "sizes": "512x512", "type": "image/jpeg"},
+        ],
+    }
+    return Response(json.dumps(manifest), mimetype="application/manifest+json")
+
+
+@public_bp.route("/sw.js")
+def pwa_service_worker() -> Any:
+    js = (
+        "const CACHE='cmp-v1.0.0';"
+        "const PRECACHE=['/static/css/core/tokens.css','/static/css/core/base.css','/static/css/core/layout.css','/static/css/components/ui.css','/static/js/core/app.js'];"
+        "self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(PRECACHE)).catch(()=>{}));self.skipWaiting();});"
+        "self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))));self.clients.claim();});"
+        "self.addEventListener('fetch',e=>{"
+        "if(e.request.method!=='GET')return;"
+        "const u=new URL(e.request.url);"
+        "if(u.pathname.startsWith('/static/')||u.pathname==='/exam/scan'){"
+        "e.respondWith(fetch(e.request).then(r=>{if(r&&r.ok){const cl=r.clone();caches.open(CACHE).then(c=>c.put(e.request,cl)).catch(()=>{});}return r;}).catch(()=>caches.match(e.request)));"
+        "}});"
+    )
+    return Response(js, mimetype="application/javascript", headers={"Service-Worker-Allowed": "/"})

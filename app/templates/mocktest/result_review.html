@@ -1,0 +1,203 @@
+{% extends "layout/base.html" %}
+{% from "components/ui.html" import kpi_card %}
+{% block title %}Result &amp; Solutions — {{ result.test_title }}{% endblock %}
+{% block extra_head %}
+<style nonce="{{ csp_nonce }}">
+  .rc-jump-grid { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px; padding:10px; background:var(--bg-surface-alt); border-radius:var(--radius-md); border:1px solid var(--border-subtle); }
+  .rc-jump-btn { min-width:30px; height:28px; border-radius:6px; font-size:0.76rem; font-weight:800; display:inline-flex; align-items:center; justify-content:center; border:1px solid var(--border-strong); color:var(--text-primary); background:var(--bg-surface); }
+  .rc-jump-btn.is-correct { background:var(--mint-soft); color:#047857; border-color:var(--mint); }
+  .rc-jump-btn.is-incorrect { background:var(--danger-soft); color:var(--danger); border-color:var(--danger); }
+  .rc-q-card { border:1px solid var(--border-subtle); border-radius:var(--radius-md); padding:16px; margin-bottom:12px; background:var(--bg-surface); }
+  .rc-q-card.is-correct { border-left:4px solid var(--mint-dark); }
+  .rc-q-card.is-incorrect { border-left:4px solid var(--danger); }
+  .rc-q-card.is-unattempted { border-left:4px solid var(--text-muted); }
+  .rc-opt { display:flex; align-items:flex-start; gap:10px; padding:9px 12px; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); margin-top:7px; background:var(--bg-surface-alt); font-size:0.89rem; }
+  .rc-opt.opt-correct { background:var(--mint-soft); border-color:var(--mint); font-weight:700; }
+  .rc-opt.opt-wrong { background:var(--danger-soft); border-color:var(--danger); font-weight:700; }
+  .rc-q-card.reattempt-masked .rc-opt { background:var(--bg-surface-alt) !important; border-color:var(--border-strong) !important; font-weight:400 !important; cursor:pointer; }
+  .rc-q-card.reattempt-masked .rc-sol-badge, .rc-q-card.reattempt-masked .rc-exp-box { display:none !important; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="cmp-page-head">
+  <div>
+    <h1>{{ result.test_title }}</h1>
+    <p class="cmp-page-sub">
+      Attempt #{{ result.attempt_number }} &bull; Submitted (UTC): {{ result.submitted_at_utc }}
+      {% if result.is_practice_incorrect %} &bull; <span class="cmp-badge cmp-badge-pink">Incorrect Drill</span>{% endif %}
+    </p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ url_for('mocktest.guest_exam_tests') if actor.get('is_guest') else url_for('mocktest.student_dashboard') }}">← Go to Tests</a>
+    <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('mocktest.pre_exam_instructions', test_id=result.test_id) }}">🔄 Reattempt</a>
+    {% if not result.result_hidden and (result.summary.incorrect_count + result.summary.unattempted_count) > 0 %}
+      <a class="cmp-btn cmp-btn-mint cmp-btn-sm" href="{{ url_for('mocktest.take_test_view', test_id=result.test_id, practice_incorrect_from=result.attempt_uid) }}">🎯 Practice Missed Qs</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if result.result_hidden %}
+  <div class="as-alert as-alert-info">{{ result.message }}</div>
+{% else %}
+  {% set s = result.summary %}
+  {% set ps = result.peer_stats or {} %}
+  <div class="cmp-kpi-grid">
+    {{ kpi_card('Total Score', (s.total_score|string) ~ ' / ' ~ (s.max_marks|int|string), s.percentage|string ~ '% Overall', '🏆', 'lavender') }}
+    {{ kpi_card('Rank & Percentile', '#' ~ (ps.rank or 1), (ps.percentile or 100)|string ~ 'th Percentile', '🥇', 'yellow') }}
+    {{ kpi_card('Accuracy', (s.accuracy_pct|string) ~ '%', s.correct_count ~ ' ✓  |  ' ~ s.incorrect_count ~ ' ✗  |  ' ~ s.unattempted_count ~ ' Skip', '🎯', 'mint') }}
+    {{ kpi_card('Time Taken', ((s.time_taken_sec // 60)|string) ~ 'm ' ~ ((s.time_taken_sec % 60)|string) ~ 's', 'Avg ' ~ s.avg_time_per_question_sec ~ 's / Q', '⏱️', 'pink') }}
+  </div>
+
+  <!-- Analytics Grid: Score Distribution + Top Rankers -->
+  <div class="cmp-grid-2" style="margin-bottom:18px;">
+    <div class="cmp-card" style="margin-bottom:0;">
+      <div class="cmp-card-title"><h2>Score Distribution</h2><span class="cmp-badge cmp-badge-primary">{{ 'PASSED' if s.passed else 'PRACTICE MORE' }}</span></div>
+      <div id="cbtScoreDistChart" class="cmp-chart-box"
+           data-buckets='{{ (ps.distribution or [])|tojson }}'
+           data-avg="{{ ps.average_score if ps.average_score is defined else '' }}"
+           data-median="{{ ps.median_score if ps.median_score is defined else '' }}"></div>
+    </div>
+
+    <div class="cmp-card" style="margin-bottom:0;">
+      <div class="cmp-card-title"><h2>Top Rankers</h2><span class="cmp-badge">{{ (ps.top_rankers or [])|length }} Shown</span></div>
+      {% if ps.top_rankers %}
+      <div class="cmp-table-wrap">
+        <table class="cmp-table">
+          <thead><tr><th>Rank</th><th>Candidate</th><th>Score</th><th>Accuracy</th></tr></thead>
+          <tbody>
+            {% for r in ps.top_rankers %}
+            <tr {% if r.is_me %}style="background:var(--primary-soft);font-weight:700;"{% endif %}>
+              <td>#{{ r.rank }}</td>
+              <td>{{ r.name }}{% if r.is_me %} <span class="cmp-badge cmp-badge-primary">You</span>{% endif %}</td>
+              <td class="tabular-nums">{{ r.score }} / {{ r.max_marks|int }}</td>
+              <td class="tabular-nums">{{ r.accuracy_pct }}%</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+        <div class="cmp-empty" style="padding:20px;">No peer rankers available yet.</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Section Breakdown -->
+  <div class="cmp-card">
+    <div class="cmp-card-title"><h2>Sectional &amp; Subject Breakdown</h2></div>
+    <div class="cmp-table-wrap">
+      <table class="cmp-table">
+        <thead><tr><th>Section / Subject</th><th>Score</th><th>Correct</th><th>Incorrect</th><th>Skipped</th><th>Time</th></tr></thead>
+        <tbody>
+          {% for name, bd in result.subject_breakdown.items() %}
+          <tr>
+            <td><strong>{{ name }}</strong></td>
+            <td class="tabular-nums"><strong>{{ bd.score }}</strong> / {{ bd.max_marks }}</td>
+            <td style="color:var(--mint-dark);font-weight:700;">{{ bd.correct }}</td>
+            <td style="color:var(--danger);font-weight:700;">{{ bd.incorrect }}</td>
+            <td>{{ bd.unattempted }}</td>
+            <td class="tabular-nums">{{ (bd.time_sec or 0) // 60 }}m {{ (bd.time_sec or 0) % 60 }}s</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Solution Review -->
+  <div class="cmp-card">
+    <div class="cmp-card-title" style="flex-wrap:wrap;">
+      <h2>Detailed Solutions &amp; Review</h2>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.8rem;font-weight:700;padding:5px 11px;border-radius:var(--radius-pill);background:var(--bg-surface-alt);cursor:pointer;">
+          <input type="checkbox" id="reattemptModeSwitch" /> Re-attempt Questions
+        </label>
+        <div class="cmp-tabs" style="margin:0;">
+          <button type="button" class="cmp-tab rc-tab is-active" data-rc-filter="all">All ({{ result.questions_review|length }})</button>
+          <button type="button" class="cmp-tab rc-tab" data-rc-filter="correct">Correct ({{ s.correct_count }})</button>
+          <button type="button" class="cmp-tab rc-tab" data-rc-filter="incorrect">Incorrect ({{ s.incorrect_count }})</button>
+          <button type="button" class="cmp-tab rc-tab" data-rc-filter="unattempted">Skipped ({{ s.unattempted_count }})</button>
+        </div>
+        <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" id="rcLangToggle" data-default-lang="{{ result.selected_lang or 'en' }}">EN | हिं</button>
+      </div>
+    </div>
+
+    <div class="rc-jump-grid" aria-label="Jump to question">
+      {% for q in result.questions_review %}
+        {% set qcat = 'correct' if q.is_correct == true else ('incorrect' if q.is_correct == false else 'unattempted') %}
+        <a class="rc-jump-btn is-{{ qcat }}" href="#review-q-{{ q.number }}" data-rc-cat="{{ qcat }}">{{ q.number }}</a>
+      {% endfor %}
+    </div>
+
+    <div id="rcQuestionsList">
+      {% for q in result.questions_review %}
+      {% set qcat = 'correct' if q.is_correct == true else ('incorrect' if q.is_correct == false else 'unattempted') %}
+      {% set speed = 'Superfast' if (q.is_correct == true and q.time_spent_sec <= 20) else ('On Time' if (q.is_correct == true and q.time_spent_sec <= 60) else ('Slow' if q.is_correct == true else ('Incorrect' if q.is_correct == false else 'Skipped'))) %}
+      <div class="rc-q-card is-{{ qcat }}" id="review-q-{{ q.number }}" data-rc-cat="{{ qcat }}">
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+          <div>
+            <strong>Q{{ q.number }}.</strong>
+            <span class="cmp-badge">{{ q.subject }}</span>
+            <span class="cmp-badge {{ 'cmp-badge-success' if q.is_correct == true else ('cmp-badge-danger' if q.is_correct == false else '') }}">{{ speed }} &bull; {{ q.time_spent_sec }}s</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="rc-sol-badge cmp-badge {{ 'cmp-badge-success' if qcat == 'correct' else ('cmp-badge-danger' if qcat == 'incorrect' else '') }}">{{ '%+.2g'|format(q.marks_awarded) }} M</span>
+            <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm rc-reveal-btn" style="display:none;">👁 View Solution</button>
+          </div>
+        </div>
+
+        {% if q.passage_text %}
+        {% set pp = q.passage_text.split('|||') %}
+        <div class="rc-bilingual" style="margin-bottom:10px;padding:10px 13px;background:var(--bg-surface-alt);border-left:3px solid var(--primary);border-radius:var(--radius-xs);font-size:0.86rem;line-height:1.6;">
+          <div style="font-size:0.72rem;font-weight:800;color:var(--primary);text-transform:uppercase;margin-bottom:4px;">Passage / Directions</div>
+          <span class="rc-text-en cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}">{{ pp[0]|trim }}</span>
+          {% if pp|length > 1 %}<span class="rc-text-hi cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}" style="display:none;">{{ pp[1]|trim }}</span>{% endif %}
+        </div>
+        {% endif %}
+
+        <div class="rc-bilingual" style="margin-bottom:8px;font-size:0.96rem;">
+          <span class="rc-text-en cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}">{{ q.question_text_en or q.question_text_hi }}</span>
+          {% if q.question_text_hi %}<span class="rc-text-hi cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}" style="display:none;">{{ q.question_text_hi }}</span>{% endif %}
+        </div>
+        {% if q.image_url and (q.image_url.startswith('/') or q.image_url.startswith('http://') or q.image_url.startswith('https://') or q.image_url.startswith('data:image/')) %}
+          <img src="{{ q.image_url }}" alt="Question diagram" class="cbt-qimg" />
+        {% endif %}
+        {% if q.table_en_json or q.table_hi_json %}
+          <div class="rc-qtable-wrap" data-table-en='{{ q.table_en_json or "" }}' data-table-hi='{{ q.table_hi_json or "" }}'></div>
+        {% endif %}
+
+        {% for opt in q.options %}
+          {% set is_sel = opt.option_key in q.selected_options %}
+          {% set is_corr = result.explanations_visible and (opt.option_key in q.correct_options) %}
+          <div class="rc-opt {{ 'opt-correct' if is_corr else ('opt-wrong' if (is_sel and not is_corr) else '') }}">
+            <strong>({{ opt.option_key }})</strong>
+            <div class="rc-bilingual" style="flex:1;">
+              <span class="rc-text-en cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}">{{ opt.option_text_en or opt.option_text_hi }}</span>
+              {% if opt.option_text_hi %}<span class="rc-text-hi cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}" style="display:none;">{{ opt.option_text_hi }}</span>{% endif %}
+              {% if opt.image_url and (opt.image_url.startswith('/') or opt.image_url.startswith('http://') or opt.image_url.startswith('https://') or opt.image_url.startswith('data:image/')) %}
+                <img src="{{ opt.image_url }}" alt="Option {{ opt.option_key }}" style="display:block;max-height:100px;margin-top:6px;border-radius:6px;background:var(--bg-surface);padding:2px;" />
+              {% endif %}
+            </div>
+            {% if is_corr %}<span class="rc-sol-badge cmp-badge cmp-badge-success">✓ Correct</span>{% elif is_sel %}<span class="rc-sol-badge cmp-badge cmp-badge-danger">Your attempt</span>{% endif %}
+          </div>
+        {% endfor %}
+
+        {% if result.explanations_visible and (q.explanation_en or q.explanation_hi or q.solution_image_url) %}
+        {% set exp_blob = ((q.explanation_en or '') ~ ' ' ~ (q.explanation_hi or ''))|lower %}
+        {% set is_ai_sol = ('[ai generated]' in exp_blob) or ('[ai जनरेटेड]' in exp_blob) %}
+        <div class="rc-exp-box rc-bilingual" style="margin-top:10px;padding:10px 14px;background:var(--bg-surface-alt);border-left:3px solid var(--primary);border-radius:var(--radius-xs);font-size:0.86rem;">
+          <strong>💡 Solution:</strong>{% if is_ai_sol %} <span class="cmp-badge cmp-badge-info" style="font-size:0.7rem;vertical-align:middle;">🤖 AI Generated</span>{% endif %}
+          <span class="rc-text-en cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}">{{ q.explanation_en or q.explanation_hi }}</span>
+          {% if q.explanation_hi %}<span class="rc-text-hi cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}" style="display:none;">{{ q.explanation_hi }}</span>{% endif %}
+          {% if q.solution_image_url and (q.solution_image_url.startswith('/') or q.solution_image_url.startswith('http://') or q.solution_image_url.startswith('https://') or q.solution_image_url.startswith('data:image/')) %}
+            <img src="{{ q.solution_image_url }}" alt="Solution diagram" class="cbt-qimg" />
+          {% endif %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+{% endif %}
+{% endblock %}
+{% block extra_js %}<script src="{{ static_v('js/components/math_render.js') }}"></script><script src="{{ static_v('js/pages/cbt_review.js') }}"></script>{% endblock %}

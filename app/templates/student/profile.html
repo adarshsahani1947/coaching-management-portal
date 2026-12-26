@@ -1,0 +1,117 @@
+{% extends "layout/base.html" %}
+{% block title %}Student Profile — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>👤 My Profile, Edit Requests &amp; Security</h1>
+    <p class="as-page-sub">Mobile stored as canonical 10-digit number; Aadhaar displayed in 4-4-4 groups (XXXX XXXX XXXX).</p>
+  </div>
+  {% if not is_pending %}
+  <a class="as-btn as-btn-secondary" href="{{ url_for('student.student_id_card') }}">🪪 Print ID Card</a>
+  {% endif %}
+</div>
+
+<form method="POST" class="as-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="update_contact" />
+  <h2>Contact &amp; Postal Address (Instant Update)</h2>
+  <div class="as-form-grid">
+    <div class="as-field">
+      <label>Mobile Number (Accepts +91 / 0 / 10 digits)</label>
+      <input name="phone" data-mobile-input value="{{ student.phone|format_mobile10 if student.phone else '' }}" />
+    </div>
+    <div class="as-field">
+      <label>Email</label>
+      <input name="email" type="email" value="{{ student.email or '' }}" />
+    </div>
+    <div class="as-field">
+      <label>Current Aadhaar / 12-Digit ID (Read-Only Here)</label>
+      <input value="{{ student.national_id|format_aadhaar if student.national_id else 'Not provided' }}" disabled />
+    </div>
+  </div>
+  {% set addr_obj = student %}
+  {% include "layout/_address_fields.html" %}
+  <button type="submit" class="as-btn as-btn-primary" style="margin-top:12px;">💾 Save Contact &amp; Address</button>
+</form>
+
+{% if not is_pending %}
+<div class="as-card">
+  <h2>📝 Request Core Identity / Class Update (Requires Approval)</h2>
+  <p class="as-page-sub" style="margin-bottom:12px;">To correct your Name, Father/Mother Name, DOB, Aadhaar (12 digits), {{ cfg.CLASS_LABEL }}, or {{ cfg.GROUP_LABEL }}, submit a request with optional supporting proof.</p>
+  <form method="POST" action="{{ url_for('student.student_request_edit') }}" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <div class="as-form-grid">
+      <div class="as-field"><label>Corrected Full Name</label><input name="name" placeholder="{{ student.name }}" /></div>
+      <div class="as-field"><label>Father's Name</label><input name="father_name" placeholder="{{ student.father_name or '' }}" /></div>
+      <div class="as-field"><label>Mother's Name</label><input name="mother_name" placeholder="{{ student.mother_name or '' }}" /></div>
+      <div class="as-field"><label>Date of Birth</label><input name="dob" type="date" /></div>
+      <div class="as-field">
+        <label>Aadhaar / 12-Digit ID (Numbers only, XXXX XXXX XXXX)</label>
+        <input name="national_id" data-aadhaar-input placeholder="XXXX XXXX XXXX" />
+      </div>
+      <div class="as-field">
+        <label>{{ cfg.CLASS_LABEL }}</label>
+        <select name="school_class"><option value="">No change</option>{% for c in class_options %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select>
+      </div>
+      <div class="as-field">
+        <label>{{ cfg.GROUP_LABEL }}</label>
+        <select name="batch"><option value="">No change</option>{% for b in batch_options %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</select>
+      </div>
+      <div class="as-field">
+        <label>Supporting Proof Document (PDF/JPG/PNG, max 1.5 MB)</label>
+        <input name="proof_doc" type="file" accept=".pdf,.jpg,.jpeg,.png" />
+      </div>
+    </div>
+    <button type="submit" class="as-btn as-btn-secondary" style="margin-top:8px;">📨 Submit Edit Request</button>
+  </form>
+
+  {% if edit_requests %}
+  <h3 style="margin-top:16px;">My Edit Request History</h3>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Requested Fields</th><th>Status</th><th>Submitted</th></tr></thead>
+      <tbody>
+        {% for er in edit_requests %}
+        <tr>
+          <td>
+            {% if er.name %}Name: {{ er.name }}; {% endif %}
+            {% if er.father_name %}Father: {{ er.father_name }}; {% endif %}
+            {% if er.national_id %}Aadhaar: {{ er.national_id|format_aadhaar }}; {% endif %}
+            {% if er.school_class %}{{ cfg.CLASS_LABEL }}: {{ er.school_class }}; {% endif %}
+            {% if er.batch %}{{ cfg.GROUP_LABEL }}: {{ er.batch }}; {% endif %}
+            {% if er.dob %}DOB: {{ er.dob }}{% endif %}
+          </td>
+          <td><span class="as-badge as-badge-{{ 'success' if er.status == 'Approved' else ('danger' if er.status == 'Rejected' else 'warning') }}">{{ er.status }}</span></td>
+          <td>{{ er.requested_at }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+<form method="POST" class="as-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="change_password" />
+  <h2>Change Password</h2>
+  <div class="as-form-grid">
+    <div class="as-field">
+      <label>Current Password *</label>
+      <div class="as-pw-wrap">
+        <input id="asStuCurPw" name="current_password" type="password" required />
+        <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asStuCurPw', this)">👁️</button>
+      </div>
+    </div>
+    <div class="as-field">
+      <label>New Password (min 6 chars) *</label>
+      <div class="as-pw-wrap">
+        <input id="asStuNewPw" name="new_password" type="password" required />
+        <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asStuNewPw', this)">👁️</button>
+      </div>
+    </div>
+  </div>
+  <button type="submit" class="as-btn as-btn-secondary" style="margin-top:8px;">🔑 Update Password</button>
+</form>
+{% endblock %}

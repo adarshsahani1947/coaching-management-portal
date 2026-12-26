@@ -1,0 +1,61 @@
+/* ==========================================================================
+   Coaching Management Portal — Responsive & Print Isolation (`responsive.css`)
+   Ensures smooth rendering on Android phones, tablets, laptops, desktops,
+   and keeps print output (admit cards, receipts, report cards) untouched.
+   ========================================================================== */
+
+@media (max-width: 900px) {
+  .as-bento-span-2 {
+    grid-column: span 1;
+  }
+  .as-bento-grid {
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .as-bento-grid {
+    grid-template-columns: 1fr;
+  }
+  .as-page-title {
+    font-size: 1.2rem;
+  }
+  button,
+  .as-btn,
+  select,
+  input[type="text"],
+  input[type="number"],
+  input[type="date"],
+  input[type="password"] {
+    min-height: 42px;
+  }
+  .as-table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .as-session-warning {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    max-width: none;
+  }
+}
+
+@media print {
+  .as-topbar,
+  .as-sidebar,
+  .as-session-warning,
+  .as-no-print,
+  .as-ai-widget {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .as-card,
+  .as-bento-card {
+    box-shadow: none !important;
+    border-color: #999999 !important;
+  }
+}

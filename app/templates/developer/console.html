@@ -1,0 +1,208 @@
+{% extends "layout/base.html" %}
+{% from "components/ui.html" import kpi_card %}
+{% block title %}Developer Console — {{ cfg.SUITE_NAME }}{% endblock %}
+{% block content %}
+<div class="cmp-page-head">
+  <div>
+    <h1>Developer Diagnostics Console <span class="cmp-badge cmp-badge-primary">v{{ app_version }}</span></h1>
+    <p class="cmp-page-sub">Python {{ sys_info.python }} &bull; Flask {{ sys_info.flask }} &bull; DB {{ sys_info.db_size }} &bull; {{ sys_info.server_time }}</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <form method="POST" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="open_principal_bridge" />
+      <button type="submit" class="cmp-btn cmp-btn-secondary">🏛️ Principal Bridge</button>
+    </form>
+    <a class="cmp-btn cmp-btn-outline" href="{{ url_for('developer.developer_logs') }}">📜 View Logs</a>
+    <a class="cmp-btn cmp-btn-mint" href="/health" target="_blank">❤️ /health</a>
+  </div>
+</div>
+
+<div class="cmp-kpi-grid">
+  <div class="cmp-kpi-card">
+    <div class="cmp-kpi-top"><span class="cmp-kpi-label">Search Cache</span><span class="cmp-kpi-icon is-lavender">⚡</span></div>
+    <div class="cmp-kpi-value tabular-nums">{{ cache_stats.entries }}</div>
+    <div class="cmp-kpi-sub">Hits: {{ cache_stats.hits }} &bull; Misses: {{ cache_stats.misses }}</div>
+    <form method="POST" style="margin-top:8px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="flush_search_cache" />
+      <button type="submit" class="cmp-btn cmp-btn-secondary cmp-btn-sm">Flush Cache</button>
+    </form>
+  </div>
+
+  <div class="cmp-kpi-card">
+    <div class="cmp-kpi-top"><span class="cmp-kpi-label">SQLite Health</span><span class="cmp-kpi-icon is-mint">🗄</span></div>
+    <div class="cmp-kpi-value">{{ sys_info.db_size }}</div>
+    <div class="cmp-kpi-sub">{{ table_counts|length }} tables{% if integrity_report %} &bull; {{ integrity_report }}{% endif %}</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+      <form method="POST" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="db_integrity_check" />
+        <button type="submit" class="cmp-btn cmp-btn-secondary cmp-btn-sm">Integrity</button>
+      </form>
+      <form method="POST" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="db_vacuum" />
+        <button type="submit" class="cmp-btn cmp-btn-outline cmp-btn-sm">Vacuum</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="cmp-kpi-card">
+    <div class="cmp-kpi-top"><span class="cmp-kpi-label">Security Locks</span><span class="cmp-kpi-icon is-pink">🛡</span></div>
+    <div class="cmp-kpi-value tabular-nums">{{ rate_locks|length }}</div>
+    <div class="cmp-kpi-sub">Active rate/bruteforce locks</div>
+    <form method="POST" style="margin-top:8px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="purge_expired_security" />
+      <button type="submit" class="cmp-btn cmp-btn-secondary cmp-btn-sm">Purge Expired</button>
+    </form>
+  </div>
+
+  <div class="cmp-kpi-card">
+    <div class="cmp-kpi-top"><span class="cmp-kpi-label">App Status</span><span class="cmp-kpi-icon is-yellow">⚙</span></div>
+    <div class="cmp-kpi-value">{{ 'MAINT' if settings.get('maintenance_mode') else 'LIVE' }}</div>
+    <div class="cmp-kpi-sub">Restricted diagnostic mode</div>
+  </div>
+</div>
+
+<div class="cmp-grid-2" style="margin-bottom:18px;">
+  <div class="cmp-card" style="margin-bottom:0;">
+    <div class="cmp-card-title"><h2>Automated Security Self-Audit</h2></div>
+    <div class="cmp-table-wrap">
+      <table class="cmp-table">
+        <thead><tr><th>Check</th><th>Status</th><th>Details</th></tr></thead>
+        <tbody>
+          {% for chk in security_audit %}
+          <tr>
+            <td><strong>{{ chk.item }}</strong></td>
+            <td><span class="cmp-badge cmp-badge-{{ 'success' if chk.status == 'PASS' else ('warning' if chk.status == 'WARN' else 'info') }}">{{ chk.status }}</span></td>
+            <td style="font-size:0.81rem;">{{ chk.detail }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="cmp-card" style="margin-bottom:0;">
+    <div class="cmp-card-title"><h2>Masked Runtime Configuration</h2></div>
+    <div class="cmp-table-wrap">
+      <table class="cmp-table">
+        <thead><tr><th>Key</th><th>Effective Value</th></tr></thead>
+        <tbody>
+          {% for k, v in masked_config.items() %}
+          <tr><td><code>{{ k }}</code></td><td>{{ v }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="cmp-grid-2" style="margin-bottom:18px;">
+  <div class="cmp-card" style="margin-bottom:0;">
+    <div class="cmp-card-title"><h2>Maintenance Mode Banner</h2></div>
+    <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="toggle_maintenance" />
+      <label class="as-switch-card">
+        <span><strong>Enable Global Maintenance Banner</strong></span>
+        <input type="checkbox" name="maintenance_mode" value="1" {{ 'checked' if settings.get('maintenance_mode') else '' }} />
+      </label>
+      <div class="cmp-field">
+        <label>Banner Message</label>
+        <input name="maintenance_message" class="cmp-input" value="{{ settings.get('maintenance_message') or 'Scheduled maintenance in progress.' }}" maxlength="240" />
+      </div>
+      <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-sm">Save Maintenance State</button>
+    </form>
+  </div>
+
+  <div class="cmp-card" style="margin-bottom:0;">
+    <div class="cmp-card-title"><h2>OTP Policy</h2></div>
+    <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="update_otp_channel" />
+      <div class="cmp-field">
+        <label>Active Channel</label>
+        <select name="otp_channel_mode" class="cmp-select">
+          {% for m in ('email', 'sms', 'both') %}<option value="{{ m }}" {{ 'selected' if settings.get('otp_channel_mode') == m else '' }}>{{ m|upper }}</option>{% endfor %}
+        </select>
+      </div>
+      <label class="as-switch-card">
+        <span>Require 6-digit OTP on public registration</span>
+        <input type="checkbox" name="require_reg_otp" value="1" {{ 'checked' if settings.get('require_reg_otp') else '' }} />
+      </label>
+      <button type="submit" class="cmp-btn cmp-btn-secondary cmp-btn-sm">Save OTP Policy</button>
+    </form>
+  </div>
+</div>
+
+<!-- Read-Only SQL Explorer (Sensitive PII tables strictly blocked!) -->
+<div class="cmp-card">
+  <div class="cmp-card-title"><h2>Safe Read-Only SQL Explorer</h2><span class="cmp-badge cmp-badge-warning">PII &amp; Secrets Blocked</span></div>
+  <form method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="run_sql" />
+    <textarea id="asSqlBox" name="sql_query" rows="3" class="cmp-textarea" style="font-family:monospace;font-size:0.84rem;"
+              placeholder="SELECT key, value FROM settings LIMIT 20">{{ sql_query }}</textarea>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+      <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-sm">Run Read-Only Query</button>
+      <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" onclick="document.getElementById('asSqlBox').value='PRAGMA integrity_check'">PRAGMA integrity_check</button>
+      <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" onclick="document.getElementById('asSqlBox').value='SELECT key, value, updated_by FROM settings ORDER BY key'">Settings</button>
+    </div>
+  </form>
+  {% if sql_result %}
+    {% if not sql_result.ok %}
+      <div class="as-alert as-alert-danger" style="margin-top:12px;">{{ sql_result.error }}</div>
+    {% else %}
+      <div style="margin-top:10px;font-size:0.8rem;color:var(--primary);font-weight:700;">{{ sql_result.row_count }} row(s) returned (max 50).</div>
+      <div class="cmp-table-wrap" style="margin-top:6px;">
+        <table class="cmp-table">
+          <thead><tr>{% for c in sql_result.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+          <tbody>{% for row in sql_result.rows %}<tr>{% for val in row %}<td>{{ val }}</td>{% endfor %}</tr>{% else %}<tr><td colspan="{{ sql_result.columns|length or 1 }}">Empty result set.</td></tr>{% endfor %}</tbody>
+        </table>
+      </div>
+    {% endif %}
+  {% endif %}
+</div>
+
+<!-- Table Counts & Non-PII Browser -->
+<div class="cmp-card" id="asTableBrowserCard">
+  <div class="cmp-card-title"><h2>Database Tables</h2></div>
+  <div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:12px;">
+    {% for tbl, cnt in table_counts.items() %}
+    <a class="cmp-btn {{ 'cmp-btn-primary' if browse_data and browse_data.table == tbl else 'cmp-btn-outline' }} cmp-btn-sm"
+       href="{{ url_for('developer.developer_console', browse_table=tbl) }}#asTableBrowserCard">
+      <code>{{ tbl }}</code> <span class="cmp-badge">{{ cnt }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% if browse_blocked %}
+    <div class="as-alert as-alert-warning">Access to sensitive/PII table <code>{{ browse_blocked }}</code> is restricted in Developer Table Browser.</div>
+  {% elif browse_data %}
+    <div class="cmp-table-wrap">
+      <table class="cmp-table">
+        <thead><tr>{% for c in browse_data.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+        <tbody>
+          {% for row in browse_data.rows %}
+          <tr>{% for val in row %}<td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ val }}</td>{% endfor %}</tr>
+          {% else %}
+          <tr><td colspan="{{ browse_data.columns|length or 1 }}">Empty table.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% with pager=browse_data.pager, page_param='browse_page' %}{% include "layout/_pagination.html" %}{% endwith %}
+  {% endif %}
+</div>
+
+<div class="cmp-card">
+  <div class="cmp-card-title">
+    <h2>Recent Error Log Preview</h2>
+    <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('developer.developer_logs', tab='error') }}">Full Log Viewer →</a>
+  </div>
+  <pre style="margin:0;background:#0f1222;color:#dbe4ff;padding:14px;border-radius:var(--radius-md);font-size:0.76rem;max-height:220px;overflow:auto;">{% for ln in recent_errors %}{{ ln }}
+{% else %}No errors recorded in error.log.{% endfor %}</pre>
+</div>
+{% endblock %}

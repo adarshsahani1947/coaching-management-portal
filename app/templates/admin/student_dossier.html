@@ -1,0 +1,62 @@
+{% extends "layout/base.html" %}
+{% block title %}Student Dossier — {{ student.name }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>{{ student.name }}</h1>
+    <p class="as-page-sub">Admission #{{ student.admission_number }} &bull; {{ cfg.CLASS_LABEL }} {{ student.school_class }} ({{ student.batch }}) &bull; Roll {{ student.roll_number }}{% if student.gender %} &bull; {{ student.gender }}{% endif %}</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;" class="as-no-print">
+    <a class="as-btn as-btn-secondary" href="{{ url_for('admin.admin_student_id_card', student_id=student.id) }}" target="_blank">🪪 Print ID Card</a>
+    <a class="as-btn as-btn-primary" href="{{ url_for('admin.admin_student_form', student_id=student.id) }}">✏️ Edit</a>
+    <button type="button" class="as-btn as-btn-outline" onclick="window.print()">🖨️ Print</button>
+    <form method="POST" action="{{ url_for('admin.admin_student_delete', student_id=student.id) }}" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <button type="submit" class="as-btn as-btn-danger" data-confirm="Delete this student permanently?">🗑️ Delete</button>
+    </form>
+  </div>
+</div>
+
+{% if (student.gender or '')|lower in ('female', 'f', 'girl') %}
+<div class="as-alert as-alert-info as-no-print" style="margin-bottom:14px;">
+  🛡️ <strong>Female Candidate Privacy Protection:</strong> Mobile, Email, and Aadhaar are masked here. To view unmasked contact details in an audited log, search this student on the <a href="{{ url_for('admin.admin_dashboard', q=student.name) }}"><strong>Admin Dashboard</strong></a> and click <strong>👁️ View</strong>.
+</div>
+{% endif %}
+
+<div class="as-grid as-grid-2">
+  <div class="as-card">
+    <h2>Profile &amp; Postal Address</h2>
+    <table class="as-table">
+      <tr><th>Username</th><td>@{{ student.username }}</td></tr>
+      <tr><th>Gender / DOB</th><td>{{ student.gender or '-' }} &bull; {{ student.dob or '-' }}</td></tr>
+      <tr><th>Father / Mother</th><td>{{ student.father_name or '-' }} / {{ student.mother_name or '-' }}</td></tr>
+      <tr><th>Mobile (10-Digit) / Email</th><td>{{ student.phone|priv_phone(student) if student.phone else '-' }} / {{ student.email|priv_email(student) if student.email else '-' }}</td></tr>
+      <tr><th>Aadhaar / 12-Digit ID</th><td><code>{{ student.national_id|priv_aadhaar(student) if student.national_id else '-' }}</code></td></tr>
+      <tr><th>Village / Locality</th><td>{{ student.address_line or '-' }}</td></tr>
+      <tr><th>Post Office</th><td>{{ student.post_office or '-' }}</td></tr>
+      <tr><th>Police Station</th><td>{{ student.police_station or '-' }}</td></tr>
+      <tr><th>City / Block &amp; Subdivision</th><td>{{ student.city_block or '-' }}{% if student.subdivision %} &bull; {{ student.subdivision }}{% endif %}</td></tr>
+      <tr><th>District / State / Country</th><td>{{ student.district or '-' }}, {{ student.state or '-' }}, {{ student.country or '-' }}</td></tr>
+      <tr><th>{{ postal_code_label }}</th><td>{{ student.postal_code or '-' }}</td></tr>
+    </table>
+  </div>
+  <div class="as-card">
+    <h2>Attendance &amp; Recent Fees</h2>
+    <p><strong>Attendance:</strong> {{ att_summary.present }} Present, {{ att_summary.absent }} Absent, {{ att_summary.leave }} Leave ({{ att_summary.total }} total)</p>
+    <table class="as-table">
+      <thead><tr><th>Period</th><th>Amount</th><th>Receipt</th></tr></thead>
+      <tbody>
+        {% for f in fees %}
+        <tr>
+          <td>{{ f.month_year }}</td>
+          <td>{{ currency_symbol }}{{ "%.2f"|format(f.amount) }}</td>
+          <td><a href="{{ url_for('admin.admin_fee_receipt', fee_id=f.id) }}" target="_blank">{{ f.receipt_no }}</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="3" style="color:var(--as-muted);">No fee payments yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

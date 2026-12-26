@@ -1,0 +1,46 @@
+{# Reusable Canonical Subject Picker (fetches stored subjects + inline "Add New Subject")
+   Expected context variables (via {% with ... %}):
+     sp_name       : form field name (e.g. 'subject', 'assign_subject', 'subject_name')
+     sp_id         : optional container DOM id
+     sp_value      : optional initial selected value
+     sp_required   : bool (default False)
+     sp_empty_label: placeholder text for empty option (e.g. '-- Select Stored Subject --')
+     sp_can_add_api: bool (default True on Admin pages -> shows instant Save button calling /admin/api/subjects)
+#}
+{% set _sp_name = sp_name or 'subject' %}
+{% set _sp_val = sp_value or '' %}
+{% set _sp_req = sp_required|default(false) %}
+{% set _sp_empty = sp_empty_label if sp_empty_label is defined else '-- Select Stored Subject --' %}
+{% set _sp_api = url_for('admin.admin_api_subjects') if sp_can_add_api|default(true) else '' %}
+<div
+  class="as-subject-picker"
+  {% if sp_id %}id="{{ sp_id }}"{% endif %}
+  data-subject-picker="1"
+  data-init-value="{{ _sp_val }}"
+  data-required="{{ '1' if _sp_req else '0' }}"
+  {% if _sp_api %}data-api-url="{{ _sp_api }}"{% endif %}
+>
+  <select name="{{ _sp_name }}_sel" class="as-sub-sel" data-empty-label="{{ _sp_empty }}" {% if _sp_req %}required{% endif %}>
+    {% if _sp_empty %}
+    <option value="">{{ _sp_empty }}</option>
+    {% endif %}
+    {% for s in subject_options %}
+    <option value="{{ s }}" {{ 'selected' if (_sp_val and s.lower() == _sp_val.lower()) else '' }}>{{ s }}</option>
+    {% endfor %}
+    <option value="__NEW__">➕ Add New Subject...</option>
+  </select>
+  <input type="hidden" name="{{ _sp_name }}" class="as-sub-real" value="{{ _sp_val }}" />
+  <div class="as-sub-new-wrap" style="display:none;gap:6px;margin-top:6px;align-items:center;">
+    <input
+      type="text"
+      name="{{ _sp_name }}_new"
+      class="as-sub-new-inp"
+      placeholder="Type new subject (e.g. Economics)"
+      style="flex:1;min-width:130px;"
+    />
+    {% if _sp_api %}
+    <button type="button" class="as-btn as-btn-secondary as-btn-sm as-sub-add-btn" title="Save to stored subjects catalog">✅ Save</button>
+    {% endif %}
+  </div>
+  <div class="as-sub-status" style="display:none;font-size:0.74rem;font-weight:700;margin-top:3px;"></div>
+</div>

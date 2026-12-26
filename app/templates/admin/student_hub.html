@@ -1,0 +1,278 @@
+{% extends "layout/base.html" %}
+{% block title %}Student Hub — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>👥 Student Hub</h1>
+    <p class="as-page-sub">Manage active students (15/page cached directory), enroll new students, print unpaginated rosters, and print dense A4 batch ID cards.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <a class="as-btn as-btn-primary" href="{{ url_for('admin.admin_student_form') }}">➕ Enroll Student</a>
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_students_export_csv') }}">⬇️ Export CSV</a>
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_promotion') }}">🚀 Promotion</a>
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_dashboard') }}">&larr; Dashboard</a>
+  </div>
+</div>
+
+<!-- Clickable Status Modules -->
+<div class="as-grid as-grid-4" style="margin-bottom:18px;">
+  <a href="{{ url_for('admin.admin_students', status='Active') }}" class="as-hub-card">
+    <div class="as-hub-card-head">
+      <div class="as-hub-card-title">✅ Active Students</div>
+      <span class="as-hub-count-pill">{{ counts.active }}</span>
+    </div>
+    <p style="font-size:0.82rem;color:var(--as-muted);margin:6px 0 0;">Open paginated directory (15/page backend &amp; frontend with typo-search).</p>
+    <div class="as-hub-actions"><span class="as-badge as-badge-sky">Open Paginated List &rarr;</span></div>
+  </a>
+
+  <a href="{{ url_for('admin.admin_students', status='Inactive') }}" class="as-hub-card">
+    <div class="as-hub-card-head">
+      <div class="as-hub-card-title">⏸️ Inactive / Alumni</div>
+      <span class="as-hub-count-pill">{{ counts.inactive }}</span>
+    </div>
+    <p style="font-size:0.82rem;color:var(--as-muted);margin:6px 0 0;">View inactive, transferred, or archived student records.</p>
+    <div class="as-hub-actions"><span class="as-badge as-badge-sky">View Archived &rarr;</span></div>
+  </a>
+
+  <a href="{{ url_for('admin.admin_students', status='All') }}" class="as-hub-card">
+    <div class="as-hub-card-head">
+      <div class="as-hub-card-title">📚 All Students</div>
+      <span class="as-hub-count-pill">{{ counts.total }}</span>
+    </div>
+    <p style="font-size:0.82rem;color:var(--as-muted);margin:6px 0 0;">Combined directory across all statuses &amp; classes.</p>
+    <div class="as-hub-actions"><span class="as-badge as-badge-sky">Browse All &rarr;</span></div>
+  </a>
+
+  <a href="{{ url_for('admin.admin_admissions') }}" class="as-hub-card">
+    <div class="as-hub-card-head">
+      <div class="as-hub-card-title">📥 Pending Applications</div>
+      <span class="as-hub-count-pill">{{ counts.pending }}</span>
+    </div>
+    <p style="font-size:0.82rem;color:var(--as-muted);margin:6px 0 0;">Preview full student applications before approving into active roster.</p>
+    <div class="as-hub-actions"><span class="as-badge as-badge-sky">Review Queue &rarr;</span></div>
+  </a>
+</div>
+
+<div class="as-grid as-grid-2">
+  <!-- Module A: Printable Student Page List (Unpaginated — Prints ALL matching!) -->
+  <div class="as-card">
+    <h2>🖨️ Print Student Page List (Full Unpaginated Roster)</h2>
+    <p style="font-size:0.84rem;color:var(--as-muted);margin-top:0;">Prints <strong>ALL matching students without pagination</strong>. Female contact details are automatically masked and usernames are never printed.</p>
+    <form method="GET" action="{{ url_for('admin.admin_students_print_list') }}" target="_blank" onsubmit="if(document.getElementById('asRosterScope').value==='selected' && !document.getElementById('asRosterIds').value.trim()){alert('Please select at least one student to print.');return false;}">
+      <div class="as-form-grid">
+        <div class="as-field">
+          <label>Select Print Scope</label>
+          <select name="scope" id="asRosterScope" onchange="asToggleRosterScope()">
+            <option value="all">Whole Institute (All Active)</option>
+            <option value="class">Particular {{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</option>
+            <option value="selected">Specific Selected List (Pick Students)</option>
+          </select>
+        </div>
+        <div class="as-field" id="asRosterClassWrap" style="display:none;">
+          <label>{{ cfg.CLASS_LABEL }}</label>
+          <select name="school_class">
+            <option value="">All Classes</option>
+            {% for c in class_options %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="as-field">
+          <label>{{ cfg.GROUP_LABEL }} (Optional)</label>
+          <select name="batch">
+            <option value="">All Batches</option>
+            {% for b in batch_options %}<option value="{{ b }}">{{ b }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="as-field">
+          <label>Status</label>
+          <select name="status">
+            <option value="Active">Active Only</option>
+            <option value="All">All Statuses</option>
+            <option value="Inactive">Inactive Only</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="asRosterSelectedWrap" style="display:none;margin:10px 0;">
+        <div class="as-field">
+          <label>Search &amp; Add Students to Print List</label>
+          <input id="asRosterPickSearch" type="text" placeholder="Type student name, roll, or adm no..." autocomplete="off" />
+          <div id="asRosterPickResults" class="as-suggest-list" style="display:none;"></div>
+        </div>
+        <div id="asRosterChips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;"></div>
+        <input type="hidden" name="ids" id="asRosterIds" value="" />
+      </div>
+
+      <button type="submit" class="as-btn as-btn-primary">🖨️ Open Printable Full List</button>
+    </form>
+  </div>
+
+  <!-- Module B: Dense A4 Batch ID Cards Print (Max per A4 Page — 8/Page) -->
+  <div class="as-card">
+    <h2>🪪 Batch Student ID Cards (Dense A4 — Up to 8/Page)</h2>
+    <p style="font-size:0.84rem;color:var(--as-muted);margin-top:0;">Print ID cards for the <strong>Whole Institute</strong>, a <strong>Particular Class</strong>, or a <strong>Single Student</strong>. Packed cleanly at 8 cards per A4 page to save paper. Zero usernames printed.</p>
+    <form method="GET" action="{{ url_for('admin.admin_id_cards_batch_print') }}" target="_blank" onsubmit="if(document.getElementById('asIdScope').value==='single' && !document.getElementById('asIdSingleHidden').value.trim()){alert('Please search and select a student first.');return false;}">
+      <div class="as-form-grid">
+        <div class="as-field">
+          <label>Select ID Card Scope</label>
+          <select name="scope" id="asIdScope" onchange="asToggleIdScope()">
+            <option value="class">Particular {{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</option>
+            <option value="all">Whole Institute (All Active)</option>
+            <option value="single">Single Student</option>
+          </select>
+        </div>
+        <div class="as-field" id="asIdClassWrap">
+          <label>{{ cfg.CLASS_LABEL }}</label>
+          <select name="school_class">
+            <option value="">All Classes</option>
+            {% for c in class_options %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="as-field" id="asIdBatchWrap">
+          <label>{{ cfg.GROUP_LABEL }} (Optional)</label>
+          <select name="batch">
+            <option value="">All Batches</option>
+            {% for b in batch_options %}<option value="{{ b }}">{{ b }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div id="asIdSingleWrap" style="display:none;margin:10px 0;">
+        <div class="as-field">
+          <label>Search Student (5-Min Cached)</label>
+          <input id="asIdSingleSearch" type="text" placeholder="Type student name or admission no..." autocomplete="off" />
+          <input type="hidden" name="student_id" id="asIdSingleHidden" value="" />
+          <div id="asIdSinglePicked" style="margin-top:6px;font-size:0.82rem;color:#0369a1;font-weight:700;"></div>
+          <div id="asIdSingleResults" class="as-suggest-list" style="display:none;"></div>
+        </div>
+      </div>
+
+      <button type="submit" class="as-btn as-btn-secondary">🪪 Generate A4 ID Cards Sheet</button>
+    </form>
+  </div>
+</div>
+
+<!-- Class-Wise Active Strength Quick Actions -->
+<div class="as-card">
+  <h2>🏫 Active Strength by {{ cfg.CLASS_LABEL }}</h2>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>{{ cfg.CLASS_LABEL }}</th><th>Active Students</th><th>Quick Actions</th></tr></thead>
+      <tbody>
+        {% for c in class_counts %}
+        <tr>
+          <td><strong>{{ c.school_class }}</strong></td>
+          <td><span class="as-badge as-badge-sky">{{ c.cnt }}</span></td>
+          <td style="white-space:nowrap;">
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_students', school_class=c.school_class, status='Active') }}">📋 View (15/pg)</a>
+            <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_students_print_list', scope='class', school_class=c.school_class) }}" target="_blank">🖨️ Print All</a>
+            <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_id_cards_batch_print', scope='class', school_class=c.school_class) }}" target="_blank">🪪 Print ID Cards</a>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="3" style="color:var(--as-muted);">No active students enrolled yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+function asToggleRosterScope() {
+  var v = document.getElementById("asRosterScope").value;
+  document.getElementById("asRosterClassWrap").style.display = (v === "class") ? "flex" : "none";
+  document.getElementById("asRosterSelectedWrap").style.display = (v === "selected") ? "block" : "none";
+}
+function asToggleIdScope() {
+  var v = document.getElementById("asIdScope").value;
+  document.getElementById("asIdClassWrap").style.display = (v === "class") ? "flex" : "none";
+  document.getElementById("asIdBatchWrap").style.display = (v === "single") ? "none" : "flex";
+  document.getElementById("asIdSingleWrap").style.display = (v === "single") ? "block" : "none";
+}
+
+(function(){
+  var esc = function(v){ return window.ASUI ? ASUI.escapeHtml(v) : String(v || ""); };
+  var selectedMap = {};
+  var inp = document.getElementById("asRosterPickSearch");
+  var box = document.getElementById("asRosterPickResults");
+  var chips = document.getElementById("asRosterChips");
+  var hid = document.getElementById("asRosterIds");
+  var t1 = null;
+
+  function renderChips() {
+    var ids = Object.keys(selectedMap);
+    hid.value = ids.join(",");
+    chips.innerHTML = ids.map(function(id){
+      return '<span class="as-badge as-badge-sky" style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px;">' +
+        esc(selectedMap[id]) +
+        ' <button type="button" style="border:none;background:none;color:#0c4a6e;font-weight:900;cursor:pointer;" onclick="window._asRmRoster(' + id + ')">✕</button></span>';
+    }).join("");
+  }
+  window._asRmRoster = function(id){ delete selectedMap[String(id)]; renderChips(); };
+
+  if (inp && box) {
+    inp.addEventListener("input", function(){
+      clearTimeout(t1);
+      var q = inp.value.trim();
+      if (!q) { box.style.display = "none"; return; }
+      t1 = setTimeout(function(){
+        fetch("/api/search/students?q=" + encodeURIComponent(q) + "&per_page=15")
+          .then(function(r){ return r.json(); })
+          .then(function(d){
+            if (!d.ok || !d.items || !d.items.length) { box.innerHTML = '<div class="as-suggest-item">No matches.</div>'; box.style.display = "block"; return; }
+            box.innerHTML = d.items.map(function(s){
+              return '<div class="as-suggest-item" style="cursor:pointer;" data-rid="' + s.id + '" data-rname="' + esc(s.name + ' (' + s.school_class + ')') + '">' +
+                '<div><strong>' + esc(s.name) + '</strong> <small>(' + esc(s.school_class) + ' &bull; Adm #' + esc(s.admission_number || '-') + ')</small></div>' +
+                '<span class="as-badge as-badge-sky">+ Add</span></div>';
+            }).join("");
+            box.style.display = "block";
+            box.querySelectorAll("[data-rid]").forEach(function(el){
+              el.addEventListener("click", function(){
+                selectedMap[el.dataset.rid] = el.dataset.rname;
+                renderChips();
+                inp.value = "";
+                box.style.display = "none";
+              });
+            });
+          }).catch(function(){});
+      }, 200);
+    });
+  }
+
+  var sinp = document.getElementById("asIdSingleSearch");
+  var sbox = document.getElementById("asIdSingleResults");
+  var shid = document.getElementById("asIdSingleHidden");
+  var spick = document.getElementById("asIdSinglePicked");
+  var t2 = null;
+  if (sinp && sbox) {
+    sinp.addEventListener("input", function(){
+      clearTimeout(t2);
+      var q = sinp.value.trim();
+      if (!q) { sbox.style.display = "none"; return; }
+      t2 = setTimeout(function(){
+        fetch("/api/search/students?q=" + encodeURIComponent(q) + "&per_page=15")
+          .then(function(r){ return r.json(); })
+          .then(function(d){
+            if (!d.ok || !d.items || !d.items.length) { sbox.innerHTML = '<div class="as-suggest-item">No matches.</div>'; sbox.style.display = "block"; return; }
+            sbox.innerHTML = d.items.map(function(s){
+              return '<div class="as-suggest-item" style="cursor:pointer;" data-sid="' + s.id + '" data-sname="' + esc(s.name + ' (' + s.school_class + ' • Adm #' + (s.admission_number || '-') + ')') + '">' +
+                '<div><strong>' + esc(s.name) + '</strong> <small>(' + esc(s.school_class) + ' &bull; Roll ' + esc(s.roll_number || '-') + ')</small></div>' +
+                '<span class="as-badge as-badge-sky">Select</span></div>';
+            }).join("");
+            sbox.style.display = "block";
+            sbox.querySelectorAll("[data-sid]").forEach(function(el){
+              el.addEventListener("click", function(){
+                shid.value = el.dataset.sid;
+                spick.textContent = "✅ Selected: " + el.dataset.sname;
+                sinp.value = el.dataset.sname;
+                sbox.style.display = "none";
+              });
+            });
+          }).catch(function(){});
+      }, 200);
+    });
+  }
+  asToggleRosterScope();
+  asToggleIdScope();
+})();
+</script>
+{% endblock %}

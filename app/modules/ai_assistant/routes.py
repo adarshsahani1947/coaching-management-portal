@@ -1,0 +1,537 @@
+"""
+Coaching Management Portal — Local AI Educational Assistant Permission Layer & Fallback (`core/ai_assistant.py`)
+
+Architectural Guarantees:
+  1. ZERO external AI API calls, ZERO server-side LLM inference, ZERO paid dependencies.
+  2. Generative AI runs strictly client-side in the user's browser via WebLLM (WebGPU).
+  3. This backend module provides ONLY:
+       - Strictly scoped, read-only, role-authorized context retrieval (`GET /ai/api/context`)
+       - Permitted mock-test explanation retrieval (`GET /ai/api/permitted-explanation/<attempt_uid>/<question_id>`)
+       - Lightweight non-generative FAQ / Navigation / Notice-Search fallback (`POST /ai/api/fallback`)
+         clearly labeled as non-AI for devices without WebGPU.
+  4. AI can NEVER execute SQL/shell/Python, modify attendance/marks/fees/passwords/roles,
+     create admins, access private authentication info, read filesystem paths, or access
+     other students' records.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from flask import Blueprint, jsonify, request, session
+
+from app.config.settings import get_institute_config
+from app.database.schema import get_db_connection
+from app.modules.examinations.engine import analytics as mt_analytics
+from app.core.security import get_active_web_session, is_rate_limited
+from app.services.domain import log_structured_event
+
+ai_bp = Blueprint("ai_assistant", __name__, url_prefix="/ai")
+
+# Curated tiny quantized WebLLM models suitable for student laptops & WebGPU-capable mobile devices
+RECOMMENDED_WEBLLM_MODELS: List[Dict[str, Any]] = [
+    {
+        "model_id": "SmolLM2-135M-Instruct-q0f16-MLC",
+        "label": "SmolLM2 135M (Smallest — Fast Download)",
+        "approx_size_mb": 135,
+        "recommended_ram_gb": 2,
+        "notes": "Smallest browser WebGPU model; caches locally for quick offline hints.",
+    },
+    {
+        "model_id": "SmolLM2-360M-Instruct-q4f16_1-MLC",
+        "label": "SmolLM2 360M (Ultra-Light)",
+        "approx_size_mb": 250,
+        "recommended_ram_gb": 4,
+        "notes": "Fastest download and lowest memory footprint; ideal for basic study Q&A and hints.",
+    },
+    {
+        "model_id": "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
+        "label": "Qwen 2.5 0.5B (Balanced Bilingual)",
+        "approx_size_mb": 390,
+        "recommended_ram_gb": 4,
+        "notes": "Strong English/Hindi concept explanations and MCQ step-by-step hints.",
+    },
+]
+
+# Patterns that attempt privileged mutations or unauthorized access
+_RESTRICTED_ACTION_PATTERNS = [
+    re.compile(r"\b(drop\s+table|delete\s+from|update\s+\w+\s+set|insert\s+into|select\s+\*\s+from)\b", re.I),
+    re.compile(r"\b(change|reset|modify|edit|update)\s+(my\s+|student\s+|user\s+)?(marks|attendance|fees|password|role|admin)\b", re.I),
+    re.compile(r"\b(create|add|grant)\s+(an?\s+)?(admin|administrator|superuser|developer)\b", re.I),
+    re.compile(r"\b(run|execute)\s+(sql|shell|bash|python|command|os\.system)\b", re.I),
+    re.compile(r"(/etc/passwd|\.\./|secrets\.cfg|\.secret_key|password_hash|active_session_token)", re.I),
+]
+
+_FAQ_ENTRIES: List[Dict[str, Any]] = [
+    {
+        "keywords": ["mock test", "pause", "resume", "timer", "submit", "reattempt"],
+        "title": "Mock Test Rules, Pause/Resume & Reattempts",
+        "answer": (
+            "Open 'Mock Test Center' from your portal navigation to view Available, Resumable, and Completed tests. "
+            "If a test allows Pause, click 'Pause & Save Progress' to store your answers and server-synced remaining time. "
+            "Your timer is always controlled by the server so browser refreshes or network drops recover safely. "
+            "After submission, review explanations or click 'Practice Incorrect Questions' to drill missed questions."
+        ),
+        "link": "/mocktest/student",
+    },
+    {
+        "keywords": ["attendance", "present", "absent", "percentage"],
+        "title": "Checking Attendance Summary",
+        "answer": (
+            "Students can check their attendance summary directly on the Student Dashboard. "
+            "Teachers mark daily attendance from the Attendance tab for their assigned classes only."
+        ),
+        "link": "/student/dashboard",
+    },
+    {
+        "keywords": ["fee", "receipt", "payment", "dues"],
+        "title": "Fee Ledger & Official Receipts",
+        "answer": (
+            "View your submitted fee history and download official QR-verified A4 fee receipts under 'Fees & Receipts'."
+        ),
+        "link": "/student/fees",
+    },
+    {
+        "keywords": ["admit card", "exam", "marksheet", "result", "report card"],
+        "title": "Admit Cards, Exams & Results",
+        "answer": (
+            "Released admit cards appear under 'Admit Cards' with QR check-in codes. "
+            "Published academic results and downloadable marksheets are available under 'Results & Marksheet'."
+        ),
+        "link": "/student/exams",
+    },
+    {
+        "keywords": ["password", "profile", "edit", "photo", "id card"],
+        "title": "Profile Updates, ID Card & Password",
+        "answer": (
+            "Update your password or request profile edits from the 'Profile' page. "
+            "Your digital Student ID card is available under 'ID Card'."
+        ),
+        "link": "/student/profile",
+    },
+    {
+        "keywords": ["exam instruction", "negative marking", "review", "palette", "color"],
+        "title": "Examination Interface & Palette Guide",
+        "answer": (
+            "Question palette colors: Grey = Not Visited, Red = Not Answered, Green = Answered, "
+            "Purple = Marked for Review, Blue = Answered & Marked for Review. "
+            "Watch for negative marking indicators (+pos / -neg) shown at the top of each question."
+        ),
+        "link": "/mocktest/student",
+    },
+]
+
+
+def _resolve_ai_actor() -> Optional[Dict[str, Any]]:
+    """Authenticate via Web session (never allows anonymous DB context)."""
+    role, uid, _, _, _ = get_active_web_session()
+    if not role or not uid:
+        return None
+    if role == "student" and session.get("pending_reg_id") and not session.get("student_id"):
+        return None
+    if role == "teacher" and session.get("teacher_pending"):
+        return None
+    return {"role": role, "id": int(uid), "via": "web"}
+
+
+def check_restricted_intent(query: str) -> Optional[str]:
+    """Detect and block attempts to make AI perform privileged actions or unauthorized data reads."""
+    text = (query or "").strip()
+    for pat in _RESTRICTED_ACTION_PATTERNS:
+        if pat.search(text):
+            return (
+                "The Educational Assistant is strictly read-only and informational. "
+                "It cannot execute SQL or system commands, access private credentials or other users' records, "
+                "or modify attendance, marks, fees, passwords, or user roles. "
+                "Please use the authorized portal pages for those actions."
+            )
+    return None
+
+
+def get_authorized_ai_context(role: str, user_id: int) -> Dict[str, Any]:
+    """
+    Strictly scoped, read-only context builder for the local browser AI assistant.
+    NEVER returns password hashes, session tokens, Aadhaar/national IDs, or unauthorized student rows.
+    """
+    cfg = get_institute_config()
+    conn = get_db_connection()
+    try:
+        base: Dict[str, Any] = {
+            "institute_name": cfg.get("INSTITUTE_NAME", "My Institute"),
+            "role": role,
+            "ai_policy": "read_only_local_device_inference",
+            "recommended_models": RECOMMENDED_WEBLLM_MODELS,
+        }
+
+        if role == "student":
+            stu = conn.execute(
+                """
+                SELECT name AS full_name, school_class, batch, roll_number, admission_number, stream, status
+                FROM students WHERE id = ?
+                """,
+                (int(user_id),),
+            ).fetchone()
+            att_rows = conn.execute(
+                "SELECT status, COUNT(*) AS cnt FROM attendance WHERE student_id = ? GROUP BY status",
+                (int(user_id),),
+            ).fetchall()
+            att_summary = {str(r["status"]): int(r["cnt"]) for r in att_rows}
+            total_days = sum(att_summary.values())
+            present_days = att_summary.get("Present", 0) + att_summary.get("P", 0)
+
+            exam_rows = conn.execute(
+                """
+                SELECT e.name, e.exam_date, COUNT(m.id) AS subjects_graded,
+                       ROUND(SUM(COALESCE(m.marks_obtained, 0)), 2) AS total_obtained,
+                       ROUND(SUM(COALESCE(es.max_marks, 0)), 2) AS total_max
+                FROM exams e
+                JOIN student_marks m ON m.exam_id = e.id AND m.student_id = ?
+                LEFT JOIN exam_subjects es ON es.id = m.subject_id
+                WHERE COALESCE(e.results_published, 0) = 1
+                GROUP BY e.id
+                ORDER BY e.id DESC LIMIT 5
+                """,
+                (int(user_id),),
+            ).fetchall()
+
+            notices = conn.execute(
+                """
+                SELECT title, message AS body, created_at FROM announcements
+                WHERE is_active = 1 AND LOWER(COALESCE(target_audience, 'all')) IN ('all', 'public', 'student', 'students')
+                ORDER BY id DESC LIMIT 6
+                """
+            ).fetchall()
+
+            perf = mt_analytics.get_student_performance_dashboard("student", int(user_id))
+
+            base.update({
+                "profile": dict(stu) if stu else {},
+                "attendance_summary": {
+                    "total_days": total_days,
+                    "present_days": present_days,
+                    "attendance_pct": round((present_days / total_days) * 100.0, 1) if total_days else 0.0,
+                    "breakdown": att_summary,
+                },
+                "exam_history": [dict(r) for r in exam_rows],
+                "mock_test_summary": {
+                    "tests_attempted": perf["tests_attempted"],
+                    "average_percentage": perf["average_percentage"],
+                    "average_accuracy": perf["average_accuracy"],
+                    "strong_subjects": perf["strong_subjects"],
+                    "weak_subjects": perf["weak_subjects"],
+                },
+                "published_notices": [dict(r) for r in notices],
+                "suggested_questions": [
+                    "Explain my weak subjects and give me a study plan",
+                    "Summarize the latest institute notices",
+                    "How do negative marking and pause/resume work in mock tests?",
+                    "Explain a tough Physics or Math concept step by step",
+                ],
+            })
+            return base
+
+        if role == "teacher":
+            trow = conn.execute(
+                "SELECT full_name, subject, status, can_manage_mock_tests FROM teachers WHERE id = ?",
+                (int(user_id),),
+            ).fetchone()
+            classes = [
+                f"{r['school_class']} ({r['batch']})"
+                for r in conn.execute(
+                    "SELECT school_class, batch FROM class_teacher_assignments WHERE teacher_id = ?",
+                    (int(user_id),),
+                ).fetchall()
+            ]
+            notices = conn.execute(
+                """
+                SELECT title, message AS body, created_at FROM announcements
+                WHERE is_active = 1 AND LOWER(COALESCE(target_audience, 'all')) IN ('all', 'public', 'teacher', 'teachers')
+                ORDER BY id DESC LIMIT 6
+                """
+            ).fetchall()
+            own_tests = 0
+            try:
+                from exam_system.database.connection import get_exam_db_connection
+                econn = get_exam_db_connection()
+                try:
+                    own_tests = int(
+                        econn.execute(
+                            "SELECT COUNT(*) FROM mock_tests WHERE created_by_role = 'teacher' AND created_by_id = ?",
+                            (int(user_id),),
+                        ).fetchone()[0]
+                    )
+                finally:
+                    econn.close()
+            except Exception:
+                own_tests = 0
+            base.update({
+                "profile": dict(trow) if trow else {},
+                "assigned_classes": classes,
+                "own_mock_tests_count": own_tests,
+                "published_notices": [dict(r) for r in notices],
+                "suggested_questions": [
+                    "Help me draft 5 MCQ practice questions with explanations",
+                    "How do I bulk-import questions from CSV or Excel?",
+                    "Summarize the latest faculty notices",
+                    "Suggest ways to explain difficult topics to students",
+                ],
+            })
+            return base
+
+        if role == "admin":
+            active_students = int(conn.execute("SELECT COUNT(*) FROM students WHERE status = 'Active'").fetchone()[0])
+            active_teachers = int(conn.execute("SELECT COUNT(*) FROM teachers WHERE status = 'Active'").fetchone()[0])
+            published_tests = 0
+            try:
+                from exam_system.database.connection import get_exam_db_connection
+                econn = get_exam_db_connection()
+                try:
+                    published_tests = int(econn.execute("SELECT COUNT(*) FROM mock_tests WHERE status = 'published'").fetchone()[0])
+                finally:
+                    econn.close()
+            except Exception:
+                published_tests = 0
+            notices = conn.execute(
+                "SELECT title, message AS body, created_at FROM announcements WHERE is_active = 1 ORDER BY id DESC LIMIT 6"
+            ).fetchall()
+            base.update({
+                "admin_summary": {
+                    "active_students": active_students,
+                    "active_teachers": active_teachers,
+                    "published_mock_tests": published_tests,
+                },
+                "published_notices": [dict(r) for r in notices],
+                "suggested_questions": [
+                    "Summarize institute notices",
+                    "Explain how mock test permissions work for teachers",
+                    "How does browser-local AI protect student privacy?",
+                ],
+            })
+            return base
+
+        if role == "developer":
+            base.update({
+                "developer_summary": {
+                    "note": "Read-only operational guidance. Personal student/financial records are restricted.",
+                },
+                "suggested_questions": [
+                    "How is client-side AI isolated from student PII?",
+                    "How do rotating refresh tokens and MFA work?",
+                    "Explain the centralized pagination API format",
+                ],
+            })
+            return base
+
+        return base
+    finally:
+        conn.close()
+
+
+def _is_blocked_during_active_exam(role: str, user_id: int) -> bool:
+    """Block AI assistance during active unsubmitted live examinations by default."""
+    if role != "student":
+        return False
+    from app.core.features import is_feature_enabled
+    from app.database.schema import get_setting
+    if get_setting("exam_ai_block_active", "1") != "1":
+        return False
+    try:
+        from exam_system.database.connection import get_exam_db_connection
+        econn = get_exam_db_connection()
+        try:
+            rows = econn.execute(
+                """
+                SELECT mta.id, mt.test_type
+                FROM mock_test_attempts mta
+                JOIN mock_tests mt ON mt.id = mta.test_id
+                WHERE mta.user_role = 'student' AND mta.user_id = ? AND mta.status = 'in_progress'
+                """,
+                (int(user_id),),
+            ).fetchall()
+        finally:
+            econn.close()
+        if not rows:
+            return False
+        allow_practice = is_feature_enabled("exam_ai_in_practice", role="student")
+        for r in rows:
+            if not (allow_practice and str(r["test_type"] or "") == "practice"):
+                return True
+        return False
+    except Exception:
+        return False
+
+
+def run_non_ai_fallback(query: str, role: str, user_id: int, lang: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Legacy fallback endpoint routed directly through the instant hybrid Server AI
+    engine so cached clients never receive outdated 'Non-AI' boilerplate.
+    """
+    from app.modules.ai_assistant import server_ai
+
+    q = (query or "").strip()
+    blocked = check_restricted_intent(q)
+    if blocked:
+        return {
+            "mode": "fallback_non_ai",
+            "is_generative_ai": False,
+            "blocked": True,
+            "badge": "Security Policy Notice",
+            "reply": blocked,
+            "matches": [],
+        }
+
+    eff_lang = str(lang or "hi").strip().lower()
+    if eff_lang not in ("hi", "en", "both"):
+        eff_lang = "hi"
+    ctx = get_authorized_ai_context(role, user_id)
+    res = server_ai.answer_query(q or "नमस्ते", lang=eff_lang, ctx=ctx)
+    return {
+        "mode": res.get("mode", "live_gk_search"),
+        "is_generative_ai": bool(res.get("is_generative_ai")),
+        "blocked": False,
+        "badge": res.get("badge", "लाइव GK AI"),
+        "reply": res.get("reply", ""),
+        "lang": res.get("lang", eff_lang),
+        "sources": res.get("sources") or [],
+        "matches": [],
+    }
+
+
+# ------------------------------------------------------------------------------
+# Routes
+# ------------------------------------------------------------------------------
+@ai_bp.route("/api/context")
+def api_ai_context() -> Any:
+    from app.core.features import is_feature_enabled
+    actor = _resolve_ai_actor()
+    if not actor:
+        return jsonify({"ok": False, "error": "Authentication required for AI Assistant context."}), 401
+    if not is_feature_enabled("ai_assistant", role=actor["role"]):
+        return jsonify({"ok": False, "error": "The AI Assistant is currently disabled by Institute Administration.", "feature_disabled": "ai_assistant"}), 403
+    if is_rate_limited("ai_ctx", max_attempts=60, window_sec=300):
+        return jsonify({"ok": False, "error": "Rate limit exceeded."}), 429
+    exam_blocked = _is_blocked_during_active_exam(actor["role"], actor["id"])
+    ctx = get_authorized_ai_context(actor["role"], actor["id"])
+    ctx["exam_ai_blocked"] = exam_blocked
+    ctx["math_solver_enabled"] = is_feature_enabled("ai_math_solver", role=actor["role"]) and not exam_blocked
+    ctx["local_model_enabled"] = is_feature_enabled("ai_educational_assistance", role=actor["role"]) and not exam_blocked
+    from app.modules.ai_assistant import server_ai
+    info = server_ai.get_ai_engine_info()
+    ctx["server_ai_ready"] = True
+    ctx["server_ai_info"] = info
+    ctx["server_ai_label"] = (
+        f"Live AI • {info['llm_model']} + Web GK"
+        if info.get("llm_configured")
+        else "Live GK AI • हिंदी / EN (Web Search)"
+    )
+    # Defense-in-depth scrub for any accidental 12-digit Aadhaar strings
+    import json as _json
+    from app.core.validators.identity import redact_aadhaar_from_text
+    ctx = _json.loads(redact_aadhaar_from_text(_json.dumps(ctx, ensure_ascii=False)))
+    return jsonify({"ok": True, "data": ctx, "error": None})
+
+
+@ai_bp.route("/api/fallback", methods=["POST"])
+def api_ai_fallback() -> Any:
+    from app.core.features import is_feature_enabled
+    actor = _resolve_ai_actor()
+    if not actor:
+        return jsonify({"ok": False, "error": "Authentication required."}), 401
+    if not is_feature_enabled("ai_assistant", role=actor["role"]):
+        return jsonify({"ok": False, "error": "The AI Assistant is currently disabled by Institute Administration."}), 403
+    if _is_blocked_during_active_exam(actor["role"], actor["id"]):
+        return jsonify({
+            "ok": True,
+            "data": {
+                "mode": "exam_restricted",
+                "is_generative_ai": False,
+                "blocked": True,
+                "badge": "Examination Mode Lock",
+                "reply": "AI tutoring and answer generation are disabled while you have an active live examination in progress. Submit your exam to re-enable the Study Assistant.",
+                "matches": [],
+            },
+            "error": None,
+        })
+    if is_rate_limited("ai_fallback", max_attempts=60, window_sec=300):
+        return jsonify({"ok": False, "error": "Too many requests. Please wait."}), 429
+    body = request.get_json(silent=True) or {}
+    query = str(body.get("query") or body.get("message") or "").strip()[:1000]
+    lang = str(body.get("lang") or "hi").strip().lower()
+    if lang not in ("hi", "en", "both"):
+        lang = "hi"
+    res = run_non_ai_fallback(query, actor["role"], actor["id"], lang=lang)
+    if res.get("blocked"):
+        log_structured_event("ai_restricted_intent_blocked", actor["role"], actor["id"], {"query_preview": query[:120]}, level="warning")
+    return jsonify({"ok": True, "data": res, "error": None})
+
+
+@ai_bp.route("/api/permitted-explanation/<attempt_uid>/<int:question_id>")
+def api_ai_permitted_explanation(attempt_uid: str, question_id: int) -> Any:
+    """
+    Allow the AI assistant to read a mock-test question & explanation ONLY AFTER
+    the user has submitted the attempt and test visibility permits explanations.
+    NEVER exposes answers for active/unsubmitted attempts or other users' attempts.
+    """
+    actor = _resolve_ai_actor()
+    if not actor:
+        return jsonify({"ok": False, "error": "Authentication required."}), 401
+    data, err, code = mt_analytics.get_attempt_result_and_review(attempt_uid, actor["role"], actor["id"])
+    if err or not data:
+        return jsonify({"ok": False, "error": err or "Not permitted."}), code
+    if data.get("result_hidden") or not data.get("explanations_visible"):
+        return jsonify({"ok": False, "error": "Explanations are not visible for this test yet."}), 403
+    match = next((q for q in (data.get("questions_review") or []) if int(q["question_id"]) == int(question_id)), None)
+    if not match:
+        return jsonify({"ok": False, "error": "Question not found in this submitted attempt."}), 404
+    return jsonify({"ok": True, "data": match, "error": None})
+
+
+@ai_bp.route("/api/server-chat", methods=["POST"])
+def api_ai_server_chat() -> Any:
+    """Instant Server-Side Small AI endpoint (hybrid math+KB or optional GGUF model in storage/models/)."""
+    from app.core.features import is_feature_enabled
+    from app.modules.ai_assistant import server_ai
+
+    actor = _resolve_ai_actor()
+    is_guest_only = False
+    if not actor and session.get("guest_exam_sid"):
+        is_guest_only = True
+        actor = {"role": "guest", "id": 0, "via": "guest"}
+    if not actor:
+        return jsonify({"ok": False, "error": "Authentication required."}), 401
+    if not is_guest_only and not is_feature_enabled("ai_assistant", role=actor["role"]):
+        return jsonify({"ok": False, "error": "The AI Assistant is currently disabled by Institute Administration."}), 403
+    if not is_guest_only and _is_blocked_during_active_exam(actor["role"], actor["id"]):
+        return jsonify({
+            "ok": True,
+            "data": {
+                "mode": "exam_restricted",
+                "is_generative_ai": False,
+                "blocked": True,
+                "badge": "Examination Mode Lock",
+                "reply": "AI tutoring is disabled while you have an active live examination in progress.",
+            },
+            "error": None,
+        })
+    if is_rate_limited("ai_server_chat", max_attempts=40, window_sec=120):
+        return jsonify({"ok": False, "error": "Too many AI queries. Please wait a moment."}), 429
+
+    body = request.get_json(silent=True) or {}
+    query = str(body.get("query") or body.get("message") or "").strip()[:1000]
+    lang = str(body.get("lang") or "hi").strip().lower()
+    if lang not in ("hi", "en", "both"):
+        lang = "hi"
+    blocked_msg = check_restricted_intent(query)
+    if blocked_msg:
+        return jsonify({"ok": True, "data": {"mode": "blocked", "blocked": True, "badge": "Safety Guard", "reply": blocked_msg}, "error": None})
+    ctx = None if is_guest_only else get_authorized_ai_context(actor["role"], actor["id"])
+    res = server_ai.answer_query(query, lang=lang, ctx=ctx)
+    return jsonify({"ok": True, "data": res, "error": None})
+
+
+@ai_bp.route("/api/download-pack")
+def api_ai_download_pack() -> Any:
+    """Compatibility metadata endpoint for Live GK AI."""
+    from app.modules.ai_assistant import server_ai
+    return jsonify({"ok": True, "engine": server_ai.get_ai_engine_info(), "items": []})

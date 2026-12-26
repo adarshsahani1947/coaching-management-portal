@@ -1,0 +1,36 @@
+{% extends "layout/base.html" %}
+{% block title %}Faculty Payouts — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head"><div><h1>💼 Faculty Salary &amp; Payouts</h1></div></div>
+<form method="POST" class="as-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <h2>Record Faculty Payout</h2>
+  <div class="as-form-grid">
+    <div class="as-field">
+      <label>Faculty *</label>
+      <select name="teacher_id" required>
+        <option value="">Select</option>
+        {% for t in teachers %}<option value="{{ t.id }}">{{ t.full_name }} ({{ t.subject }})</option>{% endfor %}
+      </select>
+    </div>
+    <div class="as-field"><label>Period *</label><input name="payment_period" placeholder="e.g. April 2026" required /></div>
+    <div class="as-field"><label>Amount ({{ currency_symbol }}) *</label><input name="amount" type="number" step="0.01" required /></div>
+    <div class="as-field"><label>Mode</label><select name="payment_mode"><option>Bank Transfer</option><option>UPI</option><option>Cash</option></select></div>
+    <div class="as-field"><label>Reference No</label><input name="reference_no" /></div>
+  </div>
+  <button type="submit" class="as-btn as-btn-primary" style="margin-top:8px;">💾 Record Payout</button>
+</form>
+<div class="as-card">
+  <h2>Recent Payouts</h2>
+  <table class="as-table">
+    <thead><tr><th>Faculty</th><th>Period</th><th>Amount</th><th>Mode</th><th>Date</th></tr></thead>
+    <tbody>
+      {% for p in payouts %}
+      <tr><td>{{ p.teacher_name }}</td><td>{{ p.payment_period }}</td><td>{{ currency_symbol }}{{ "%.2f"|format(p.amount) }}</td><td>{{ p.payment_mode }}</td><td>{{ p.payment_date }}</td></tr>
+      {% else %}
+      <tr><td colspan="5" style="color:var(--as-muted);">No payouts recorded yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

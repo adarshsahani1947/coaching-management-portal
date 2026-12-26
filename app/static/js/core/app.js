@@ -1,0 +1,805 @@
+/* ============================================================================
+   Coaching Management Portal — Unified Client Runtime (`js/core/app.js`)
+   CSRF injection, Light/Dark theme persistence, modals, confirm dialogs,
+   toasts, dropdowns, tabs, accordions, live server clock, heartbeat/idle
+   countdown, password toggles, file upload previews, and SW registration.
+   Exposes window.CMPUI and window.ASUI (backward-compatible alias).
+   ============================================================================ */
+(function () {
+  'use strict';
+
+  function getCsrfToken() {
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute('content') || '' : '';
+  }
+
+  /* ---- 1. Automatic CSRF Header Injection for Same-Origin Fetch ---- */
+  var _origFetch = window.fetch;
+  if (typeof _origFetch === 'function') {
+    window.fetch = function (input, init) {
+      init = init || {};
+      var method = (init.method || 'GET').toUpperCase();
+      if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+        var url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+        var sameOrigin = !url || url.startsWith('/') || url.startsWith(window.location.origin);
+        if (sameOrigin) {
+          var token = getCsrfToken();
+          if (token) {
+            if (init.headers instanceof Headers) {
+              if (!init.headers.has('X-CSRF-Token')) init.headers.set('X-CSRF-Token', token);
+            } else {
+              init.headers = Object.assign({}, init.headers || {}, { 'X-CSRF-Token': token });
+            }
+          }
+        }
+      }
+      return _origFetch.call(this, input, init);
+    };
+  }
+
+  /* ---- 1.5. Legacy ASUI Helpers (XSS Escaping, Copy, Formatters, Pickers) ---- */
+  function escapeHtml(raw) {
+    if (raw === null || raw === undefined) return '';
+    return String(raw)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function copyText(text, btn) {
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(function () {});
+    }
+    if (btn) {
+      var orig = btn.textContent;
+      btn.textContent = '✓ Copied!';
+      setTimeout(function () { btn.textContent = orig; }, 1600);
+    }
+  }
+
+  function formatAadhaarValue(raw) {
+    var d = String(raw || '').replace(/\D/g, '').slice(0, 12);
+    var parts = [];
+    for (var i = 0; i < d.length; i += 4) parts.push(d.slice(i, i + 4));
+    return { digits: d, formatted: parts.join(' ') };
+  }
+
+  function normalizeMobile10(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return { valid: true, digits: '', error: '' };
+    if (/[A-Za-z]/.test(s)) return { valid: false, digits: '', error: 'Letters are not allowed in mobile numbers.' };
+    var d = s.replace(/\D/g, '');
+    if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+    else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+    return { valid: d.length === 10, digits: d, error: d.length === 10 ? '' : 'Enter a valid 10-digit mobile number.' };
+  }
+
+  function setSubjectPickerValue(container, val) {
+    if (!container) return;
+    var sel = container.querySelector('select.as-sub-sel');
+    var newWrap = container.querySelector('.as-sub-new-wrap');
+    var newInp = container.querySelector('input.as-sub-new-inp');
+    var realInp = container.querySelector('input.as-sub-real');
+    var statusEl = container.querySelector('.as-sub-status');
+    if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = ''; }
+    var target = String(val || '').trim();
+    if (!sel) return;
+    if (!target) {
+      sel.value = '';
+      if (newWrap) newWrap.style.display = 'none';
+      if (newInp) { newInp.value = ''; newInp.required = false; }
+      if (realInp) realInp.value = '';
+      return;
+    }
+    var low = target.toLowerCase();
+    var matchOpt = Array.from(sel.options).find(function (o) {
+      return o.value && o.value !== '__NEW__' && o.value.toLowerCase() === low;
+    });
+    if (matchOpt) {
+      sel.value = matchOpt.value;
+      if (newWrap) newWrap.style.display = 'none';
+      if (newInp) { newInp.value = ''; newInp.required = false; }
+      if (realInp) realInp.value = matchOpt.value;
+    } else {
+      var opt = document.createElement('option');
+      opt.value = target;
+      opt.textContent = target;
+      var newOpt = sel.querySelector('option[value="__NEW__"]');
+      if (newOpt) sel.insertBefore(opt, newOpt);
+      else sel.appendChild(opt);
+      sel.value = target;
+      if (newWrap) newWrap.style.display = 'none';
+      if (newInp) { newInp.value = ''; newInp.required = false; }
+      if (realInp) realInp.value = target;
+    }
+  }
+
+  function initSubjectPickers() {
+    document.querySelectorAll('[data-subject-picker]').forEach(function (box) {
+      if (box.dataset.asSubBound === '1') return;
+      box.dataset.asSubBound = '1';
+      var sel = box.querySelector('select.as-sub-sel');
+      var newWrap = box.querySelector('.as-sub-new-wrap');
+      var newInp = box.querySelector('input.as-sub-new-inp');
+      var addBtn = box.querySelector('button.as-sub-add-btn');
+      var realInp = box.querySelector('input.as-sub-real');
+      var statusEl = box.querySelector('.as-sub-status');
+      var apiUrl = box.dataset.apiUrl || '';
+      var isReq = box.dataset.required === '1';
+
+      function syncHidden() {
+        if (!sel || !realInp) return;
+        if (sel.value === '__NEW__') {
+          if (newWrap) newWrap.style.display = 'flex';
+          if (newInp) newInp.required = isReq;
+          realInp.value = (newInp ? newInp.value : '').trim();
+        } else {
+          if (newWrap) newWrap.style.display = 'none';
+          if (newInp) newInp.required = false;
+          realInp.value = sel.value || '';
+        }
+      }
+
+      if (sel) sel.addEventListener('change', syncHidden);
+      if (newInp) newInp.addEventListener('input', syncHidden);
+      if (addBtn && apiUrl) {
+        addBtn.addEventListener('click', function () {
+          var name = (newInp ? newInp.value : '').trim();
+          if (!name) return;
+          addBtn.disabled = true;
+          fetch(apiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: name })
+          }).then(function (r) { return r.json(); }).then(function (d) {
+            addBtn.disabled = false;
+            if (!d || !d.ok) {
+              if (statusEl) { statusEl.style.display = 'block'; statusEl.style.color = '#b91c1c'; statusEl.textContent = (d && d.error) || 'Could not save subject.'; }
+              return;
+            }
+            setSubjectPickerValue(box, d.name);
+            if (statusEl) {
+              statusEl.style.display = 'block';
+              statusEl.style.color = d.existed ? '#0369a1' : '#15803d';
+              statusEl.textContent = d.message || ('Saved: ' + d.name);
+            }
+          }).catch(function () {
+            addBtn.disabled = false;
+            if (statusEl) { statusEl.style.display = 'block'; statusEl.style.color = '#b91c1c'; statusEl.textContent = 'Network error saving subject.'; }
+          });
+        });
+      }
+      var form = box.closest('form');
+      if (form) form.addEventListener('submit', syncHidden);
+      var initVal = box.dataset.initValue || '';
+      if (initVal) setSubjectPickerValue(box, initVal);
+      else syncHidden();
+    });
+  }
+
+  function initStudentPicker(opts) {
+    var inputEl = document.getElementById(opts.inputId);
+    var resultsEl = document.getElementById(opts.resultsId);
+    var hiddenIdEl = document.getElementById(opts.hiddenInputId);
+    var selectedEl = document.getElementById(opts.selectedDisplayId);
+    if (!inputEl || !resultsEl || !hiddenIdEl) return null;
+
+    var endpoint = opts.endpoint || '/api/search/students';
+    var timer = null;
+    var curQuery = '';
+    var curSearchId = '';
+
+    function renderPager(data) {
+      if (!data.total_pages || data.total_pages <= 1) return '';
+      var p = data.page, tp = data.total_pages;
+      var html = '<div class="as-pagination-wrap" style="margin-top:6px;padding:8px;"><div class="as-pagination-bar">';
+      html += '<button type="button" class="as-pg-btn ' + (p <= 1 ? 'is-disabled' : '') + '" data-pk-page="1">&laquo;</button>';
+      html += '<button type="button" class="as-pg-btn ' + (p <= 1 ? 'is-disabled' : '') + '" data-pk-page="' + Math.max(1, p - 1) + '">&lsaquo;</button>';
+      (data.page_numbers || []).forEach(function (pn) {
+        if (pn === '...') html += '<span class="as-pg-ellipsis">&hellip;</span>';
+        else html += '<button type="button" class="as-pg-btn ' + (pn === p ? 'is-active' : '') + '" data-pk-page="' + pn + '">' + pn + '</button>';
+      });
+      html += '<button type="button" class="as-pg-btn ' + (p >= tp ? 'is-disabled' : '') + '" data-pk-page="' + Math.min(tp, p + 1) + '">&rsaquo;</button>';
+      html += '<button type="button" class="as-pg-btn ' + (p >= tp ? 'is-disabled' : '') + '" data-pk-page="' + tp + '">&raquo;</button>';
+      html += '</div></div>';
+      return html;
+    }
+
+    function runSearch(page) {
+      var q = (inputEl.value || '').trim();
+      var params = new URLSearchParams();
+      params.set('q', q);
+      params.set('page', String(page || 1));
+      if (q === curQuery && curSearchId) params.set('search_id', curSearchId);
+      fetch(endpoint + '?' + params.toString(), { credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          if (!data || !data.ok) return;
+          curQuery = q;
+          curSearchId = data.search_id || '';
+          var items = data.items || [];
+          if (!items.length) {
+            resultsEl.innerHTML = '<div style="padding:10px;color:var(--text-muted);font-size:0.84rem;">No students found.</div>';
+            resultsEl.style.display = 'block';
+            return;
+          }
+          var html = items.map(function (st) {
+            var meta = [st.admission_number ? ('Adm ' + st.admission_number) : '', st.school_class || '', st.batch || '', st.roll_number ? ('Roll ' + st.roll_number) : ''].filter(Boolean).join(' • ');
+            return '<button type="button" class="as-picker-item" data-pk-id="' + escapeHtml(st.id) + '" style="display:block;width:100%;text-align:left;padding:8px 10px;border:0;border-bottom:1px solid var(--border-subtle);background:var(--bg-surface);color:var(--text-primary);cursor:pointer;">' +
+              '<strong>' + escapeHtml(st.name || '') + '</strong>' +
+              '<div style="font-size:0.76rem;color:var(--text-secondary);">' + escapeHtml(meta) + '</div></button>';
+          }).join('') + renderPager(data);
+          resultsEl.innerHTML = html;
+          resultsEl.style.display = 'block';
+          resultsEl.querySelectorAll('[data-pk-id]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+              var chosen = items.find(function (x) { return String(x.id) === String(btn.dataset.pkId); });
+              if (!chosen) return;
+              hiddenIdEl.value = String(chosen.id);
+              if (selectedEl) {
+                selectedEl.textContent = (chosen.name || '') + ' (' + (chosen.admission_number || '') + ' • ' + (chosen.school_class || '') + ')';
+                selectedEl.style.display = 'block';
+              }
+              inputEl.value = chosen.name || '';
+              resultsEl.style.display = 'none';
+              if (typeof opts.onSelect === 'function') opts.onSelect(chosen);
+            });
+          });
+          resultsEl.querySelectorAll('[data-pk-page]').forEach(function (pb) {
+            pb.addEventListener('click', function () {
+              var np = parseInt(pb.dataset.pkPage, 10) || 1;
+              runSearch(np);
+            });
+          });
+        }).catch(function () {});
+    }
+
+    inputEl.addEventListener('input', function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () { runSearch(1); }, 250);
+    });
+    inputEl.addEventListener('focus', function () {
+      if (!resultsEl.innerHTML) runSearch(1);
+      else resultsEl.style.display = 'block';
+    });
+    return { refresh: function () { runSearch(1); } };
+  }
+
+  /* ---- 1.6. Live Lockout Countdown Banners (Max 2 mins) ---- */
+  function initLockoutCountdowns() {
+    document.querySelectorAll('[data-lockout-seconds]').forEach(function (box) {
+      if (box.dataset.lockoutBound === '1') return;
+      box.dataset.lockoutBound = '1';
+      var rem = parseInt(box.getAttribute('data-lockout-seconds') || '0', 10);
+      if (rem <= 0) return;
+      var formId = box.getAttribute('data-lockout-form') || '';
+      var form = formId ? document.getElementById(formId) : null;
+      var timerEl = box.querySelector('[data-lockout-timer]');
+      var setBtnsDisabled = function (dis) {
+        if (!form) return;
+        form.querySelectorAll('button[type="submit"], button:not([type]), input[type="submit"]').forEach(function (b) {
+          b.disabled = dis;
+        });
+      };
+      var fmt = function (s) {
+        s = Math.max(0, s);
+        return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+      };
+      if (timerEl) timerEl.textContent = fmt(rem);
+      setBtnsDisabled(true);
+      var iv = setInterval(function () {
+        rem -= 1;
+        if (timerEl) timerEl.textContent = fmt(rem);
+        if (rem <= 0) {
+          clearInterval(iv);
+          setBtnsDisabled(false);
+          box.classList.remove('as-alert-danger', 'as-alert-warning');
+          box.classList.add('as-alert-success');
+          box.textContent = '✅ Wait finished — you may try again now.';
+        }
+      }, 1000);
+    });
+  }
+
+  /* ---- 1.7. Global 5-Second Duplicate-Submit Lock ---- */
+  function lockButton5s(btn) {
+    if (!btn || btn.dataset.cmpLocking === '1') return;
+    btn.dataset.cmpLocking = '1';
+    var isInput = btn.tagName === 'INPUT';
+    var origText = isInput ? btn.value : btn.innerHTML;
+    var left = 5;
+    btn.disabled = true;
+    var renderLeft = function () {
+      var label = '⏳ ' + left + 's';
+      if (isInput) btn.value = label;
+      else btn.textContent = label;
+    };
+    renderLeft();
+    var iv = setInterval(function () {
+      left -= 1;
+      if (left <= 0) {
+        clearInterval(iv);
+        if (isInput) btn.value = origText;
+        else btn.innerHTML = origText;
+        btn.disabled = false;
+        delete btn.dataset.cmpLocking;
+      } else {
+        renderLeft();
+      }
+    }, 1000);
+  }
+
+  function initSubmitLocks() {
+    document.addEventListener('submit', function (ev) {
+      var form = ev.target;
+      if (!form || form.tagName !== 'FORM') return;
+      if (ev.defaultPrevented || form.dataset.noSubmitLock === '1') return;
+      if (form.dataset.cmpSubmitLocked === '1') {
+        ev.preventDefault();
+        return;
+      }
+      form.dataset.cmpSubmitLocked = '1';
+      var submitter = ev.submitter || null;
+      // Preserve clicked submit button's name=value before disabling so Flask receives it!
+      if (submitter && submitter.name) {
+        form.querySelectorAll('input[data-cmp-submitter-mirror="1"]').forEach(function (el) { el.remove(); });
+        var mirror = document.createElement('input');
+        mirror.type = 'hidden';
+        mirror.name = submitter.name;
+        mirror.value = submitter.value || '';
+        mirror.setAttribute('data-cmp-submitter-mirror', '1');
+        form.appendChild(mirror);
+      }
+      var allBtns = Array.from(form.querySelectorAll('button[type="submit"], button:not([type]), input[type="submit"]'));
+      var savedStates = allBtns.map(function (b) {
+        return { el: b, wasDisabled: b.disabled, isInput: b.tagName === 'INPUT', orig: b.tagName === 'INPUT' ? b.value : b.innerHTML };
+      });
+      // Disable on microtask so browser completes form submission cleanly
+      setTimeout(function () {
+        var left = 5;
+        savedStates.forEach(function (st) { st.el.disabled = true; });
+        var updateLabel = function () {
+          if (!submitter) return;
+          var txt = (left > 0 ? ('⏳ Please wait ' + left + 's…') : '');
+          if (!txt) return;
+          if (submitter.tagName === 'INPUT') submitter.value = txt;
+          else submitter.textContent = txt;
+        };
+        updateLabel();
+        var iv = setInterval(function () {
+          left -= 1;
+          if (left <= 0) {
+            clearInterval(iv);
+            savedStates.forEach(function (st) {
+              st.el.disabled = st.wasDisabled;
+              if (st.isInput) st.el.value = st.orig;
+              else st.el.innerHTML = st.orig;
+            });
+            form.querySelectorAll('input[data-cmp-submitter-mirror="1"]').forEach(function (el) { el.remove(); });
+            delete form.dataset.cmpSubmitLocked;
+          } else {
+            updateLabel();
+          }
+        }, 1000);
+      }, 0);
+    });
+
+    document.addEventListener('click', function (ev) {
+      var lbtn = ev.target.closest('[data-lock-5s="1"]');
+      if (lbtn && !lbtn.disabled) {
+        setTimeout(function () { lockButton5s(lbtn); }, 0);
+      }
+    });
+  }
+
+  /* ---- 2. Toast Notifications ---- */
+  function ensureToastStack() {
+    var stack = document.getElementById('cmpToastStack');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.id = 'cmpToastStack';
+      stack.className = 'cmp-toast-stack as-no-print';
+      document.body.appendChild(stack);
+    }
+    return stack;
+  }
+
+  function toast(message, type, durationMs) {
+    if (!message) return;
+    var stack = ensureToastStack();
+    var el = document.createElement('div');
+    el.className = 'cmp-toast' + (type ? ' is-' + type : '');
+    el.setAttribute('role', 'status');
+    el.textContent = message;
+    stack.appendChild(el);
+    setTimeout(function () {
+      el.style.opacity = '0';
+      el.style.transform = 'translateY(8px)';
+      el.style.transition = 'opacity 180ms ease, transform 180ms ease';
+      setTimeout(function () { el.remove(); }, 200);
+    }, durationMs || 3400);
+  }
+
+  /* ---- 3. Modals & Confirm Dialog ---- */
+  var _activeModal = null;
+  function openModal(id) {
+    var el = typeof id === 'string' ? document.getElementById(id) : id;
+    if (!el) return;
+    el.classList.add('is-open');
+    el.setAttribute('aria-hidden', 'false');
+    _activeModal = el;
+    var focusable = el.querySelector('button, [href], input, select, textarea');
+    if (focusable) setTimeout(function () { try { focusable.focus(); } catch (e) {} }, 20);
+  }
+
+  function closeModal(id) {
+    var el = id ? (typeof id === 'string' ? document.getElementById(id) : id) : _activeModal;
+    if (!el) return;
+    el.classList.remove('is-open');
+    el.setAttribute('aria-hidden', 'true');
+    if (_activeModal === el) _activeModal = null;
+  }
+
+  function confirmDialog(opts) {
+    opts = typeof opts === 'string' ? { message: opts } : (opts || {});
+    return new Promise(function (resolve) {
+      var id = 'cmpDynamicConfirm';
+      var old = document.getElementById(id);
+      if (old) old.remove();
+      var bd = document.createElement('div');
+      bd.id = id;
+      bd.className = 'cmp-modal-backdrop is-open as-no-print';
+      var box = document.createElement('div');
+      box.className = 'cmp-modal-box';
+      box.style.maxWidth = '420px';
+      box.setAttribute('role', 'alertdialog');
+      box.setAttribute('aria-modal', 'true');
+      var h = document.createElement('h3');
+      h.style.margin = '0 0 8px';
+      h.textContent = opts.title || 'Please confirm';
+      var p = document.createElement('p');
+      p.style.cssText = 'margin:0 0 18px;color:var(--text-secondary);font-size:0.9rem;';
+      p.textContent = opts.message || 'Are you sure you want to proceed?';
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:flex-end;gap:10px;';
+      var cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'cmp-btn cmp-btn-secondary';
+      cancelBtn.textContent = opts.cancelLabel || 'Cancel';
+      var okBtn = document.createElement('button');
+      okBtn.type = 'button';
+      okBtn.className = 'cmp-btn ' + (opts.danger ? 'cmp-btn-danger' : 'cmp-btn-primary');
+      okBtn.textContent = opts.confirmLabel || 'Confirm';
+      function done(val) {
+        bd.remove();
+        resolve(val);
+      }
+      cancelBtn.addEventListener('click', function () { done(false); });
+      okBtn.addEventListener('click', function () { done(true); });
+      bd.addEventListener('click', function (ev) { if (ev.target === bd) done(false); });
+      row.appendChild(cancelBtn);
+      row.appendChild(okBtn);
+      box.appendChild(h);
+      box.appendChild(p);
+      box.appendChild(row);
+      bd.appendChild(box);
+      document.body.appendChild(bd);
+      okBtn.focus();
+    });
+  }
+
+  /* ---- 4. Light / Dark Theme Manager ---- */
+  var THEME_KEY = 'cmp_theme_mode';
+  function getStoredTheme() {
+    try { return localStorage.getItem(THEME_KEY) || ''; } catch (e) { return ''; }
+  }
+  function applyTheme(mode, persistServer) {
+    var html = document.documentElement;
+    var resolved = mode;
+    if (mode === 'auto' || !mode) {
+      resolved = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+    }
+    html.setAttribute('data-theme', resolved);
+    html.setAttribute('data-as-theme', resolved);
+    var toggleBtn = document.getElementById('cmpThemeToggleBtn');
+    if (toggleBtn) {
+      toggleBtn.textContent = resolved === 'dark' ? '☀️' : '🌙';
+      toggleBtn.setAttribute('title', resolved === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode');
+      toggleBtn.setAttribute('aria-pressed', resolved === 'dark' ? 'true' : 'false');
+    }
+    try { localStorage.setItem(THEME_KEY, resolved); } catch (e) {}
+    if (persistServer && document.body && document.body.dataset.isLoggedIn === '1') {
+      fetch('/api/appearance/preference', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme_mode: resolved })
+      }).catch(function () {});
+    }
+  }
+
+  function toggleTheme() {
+    var cur = document.documentElement.getAttribute('data-theme') || 'light';
+    applyTheme(cur === 'dark' ? 'light' : 'dark', true);
+  }
+
+  function initTheme() {
+    var html = document.documentElement;
+    var serverMode = (html.getAttribute('data-as-theme') || '').toLowerCase();
+    var stored = getStoredTheme();
+    if (stored === 'dark' || stored === 'light') {
+      applyTheme(stored, false);
+    } else if (serverMode === 'dark' || serverMode === 'light') {
+      applyTheme(serverMode, false);
+    } else if (serverMode === 'auto' || serverMode === 'system') {
+      applyTheme('auto', false);
+    } else {
+      applyTheme('light', false);
+    }
+  }
+
+  /* ---- 5. Accessibility Helpers ---- */
+  function setTextScale(scale) {
+    document.documentElement.setAttribute('data-a11y-scale', scale === 'large' ? 'large' : 'normal');
+    try { localStorage.setItem('as_text_scale', scale); } catch (e) {}
+  }
+
+  function toggleContrast() {
+    var html = document.documentElement;
+    var next = html.getAttribute('data-a11y-contrast') === 'high' ? 'normal' : 'high';
+    html.setAttribute('data-a11y-contrast', next);
+    try { localStorage.setItem('as_contrast', next); } catch (e) {}
+  }
+
+  /* ---- 6. Password Eye Toggle ---- */
+  function togglePassword(inputId, btnEl) {
+    var inp = document.getElementById(inputId);
+    if (!inp) return;
+    var show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    if (btnEl) btnEl.textContent = show ? '🙈' : '👁️';
+  }
+
+  /* ---- 7. Live Server Clock & Session Heartbeat ---- */
+  function initClockAndSession() {
+    var body = document.body;
+    if (!body) return;
+    var timeEl = document.getElementById('asLiveClockTime');
+    if (timeEl) {
+      var parts = (timeEl.textContent || '').trim().split(':');
+      if (parts.length >= 2) {
+        var secsNow = (parseInt(parts[0], 10) || 0) * 3600 + (parseInt(parts[1], 10) || 0) * 60 + (parseInt(parts[2], 10) || 0);
+        setInterval(function () {
+          secsNow = (secsNow + 1) % 86400;
+          var hh = String(Math.floor(secsNow / 3600)).padStart(2, '0');
+          var mm = String(Math.floor((secsNow % 3600) / 60)).padStart(2, '0');
+          var ss = String(secsNow % 60).padStart(2, '0');
+          timeEl.textContent = hh + ':' + mm + ':' + ss;
+        }, 1000);
+      }
+    }
+
+    if (body.dataset.isLoggedIn !== '1') return;
+    var remaining = parseInt(body.dataset.remainingSec || '900', 10);
+    var timeoutSec = parseInt(body.dataset.timeoutSec || '900', 10);
+    var pill = document.getElementById('asSessionPill');
+    var cdEl = document.getElementById('asSessionCountdown');
+    var hbUrl = body.dataset.heartbeatUrl || '/api/session/heartbeat';
+    var logoutUrl = body.dataset.logoutUrl || '/logout?reason=timeout';
+    var lastActivity = Date.now();
+    var lastBeat = Date.now();
+
+    function markActive() {
+      lastActivity = Date.now();
+    }
+    ['click', 'keydown', 'mousemove', 'touchstart'].forEach(function (ev) {
+      document.addEventListener(ev, markActive, { passive: true });
+    });
+
+    setInterval(function () {
+      remaining = Math.max(0, remaining - 1);
+      if (cdEl) {
+        var m = String(Math.floor(remaining / 60)).padStart(2, '0');
+        var s = String(remaining % 60).padStart(2, '0');
+        cdEl.textContent = m + ':' + s;
+      }
+      if (pill) {
+        pill.classList.toggle('is-warn', remaining <= 120);
+      }
+      if (Date.now() - lastActivity < 60000 && Date.now() - lastBeat >= 120000) {
+        lastBeat = Date.now();
+        fetch(hbUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) {
+            if (d && typeof d.remaining_sec === 'number') remaining = d.remaining_sec;
+            else if (d && d.ok) remaining = timeoutSec;
+          }).catch(function () {});
+      }
+      if (remaining === 0) {
+        window.location.href = logoutUrl;
+      }
+    }, 1000);
+  }
+
+  /* ---- 8. Global UI Delegation (Dropdowns, Tabs, Accordions, Flash close, Escape, Confirms) ---- */
+  function initDelegation() {
+    document.addEventListener('click', function (ev) {
+      // Dropdown toggle
+      var ddBtn = ev.target.closest('[data-dropdown-toggle]');
+      if (ddBtn) {
+        ev.preventDefault();
+        var wrap = ddBtn.closest('.cmp-dropdown');
+        document.querySelectorAll('.cmp-dropdown.is-open').forEach(function (el) {
+          if (el !== wrap) el.classList.remove('is-open');
+        });
+        if (wrap) wrap.classList.toggle('is-open');
+        return;
+      }
+      if (!ev.target.closest('.cmp-dropdown')) {
+        document.querySelectorAll('.cmp-dropdown.is-open').forEach(function (el) {
+          el.classList.remove('is-open');
+        });
+      }
+
+      // Accordion toggle
+      var accBtn = ev.target.closest('.cmp-accordion-btn');
+      if (accBtn) {
+        var item = accBtn.closest('.cmp-accordion-item');
+        if (item) item.classList.toggle('is-open');
+        return;
+      }
+
+      // Tabs
+      var tabBtn = ev.target.closest('[data-tab-target]');
+      if (tabBtn) {
+        var group = tabBtn.closest('[data-tab-group]') || document;
+        var targetId = tabBtn.getAttribute('data-tab-target');
+        group.querySelectorAll('[data-tab-target]').forEach(function (b) { b.classList.remove('is-active'); });
+        tabBtn.classList.add('is-active');
+        group.querySelectorAll('[data-tab-panel]').forEach(function (p) {
+          p.style.display = p.id === targetId ? '' : 'none';
+        });
+        return;
+      }
+
+      // Modal open/close triggers
+      var mo = ev.target.closest('[data-open-modal]');
+      if (mo) { ev.preventDefault(); openModal(mo.getAttribute('data-open-modal')); return; }
+      var mc = ev.target.closest('[data-close-modal]');
+      if (mc) { ev.preventDefault(); closeModal(mc.getAttribute('data-close-modal')); return; }
+      if (ev.target.classList && (ev.target.classList.contains('cmp-modal-backdrop') || ev.target.classList.contains('as-modal-backdrop'))) {
+        if (ev.target.id && ev.target.id !== 'cmpDynamicConfirm') closeModal(ev.target.id);
+      }
+
+      // Theme toggle button
+      if (ev.target.closest('#cmpThemeToggleBtn')) {
+        toggleTheme();
+        return;
+      }
+
+      // Declarative confirm buttons/links
+      var cEl = ev.target.closest('[data-confirm]');
+      if (cEl && cEl.tagName === 'BUTTON' && cEl.type === 'submit' && !cEl.dataset.confirmed) {
+        ev.preventDefault();
+        confirmDialog({ message: cEl.getAttribute('data-confirm'), danger: cEl.classList.contains('cmp-btn-danger') || cEl.classList.contains('as-btn-danger') })
+          .then(function (ok) {
+            if (ok) {
+              cEl.dataset.confirmed = '1';
+              cEl.click();
+              delete cEl.dataset.confirmed;
+            }
+          });
+      }
+    });
+
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && _activeModal) {
+        closeModal(_activeModal);
+      }
+      // Ctrl+K / Cmd+K focuses sidebar search
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
+        var s = document.getElementById('cmpSidebarSearch');
+        if (s) { ev.preventDefault(); s.focus(); }
+      }
+    });
+
+    // Inject CSRF hidden field on every POST form missing one
+    document.querySelectorAll('form').forEach(function (f) {
+      var m = (f.getAttribute('method') || 'GET').toUpperCase();
+      if (m === 'POST' && !f.querySelector('input[name="csrf_token"], input[name="_csrf_token"]')) {
+        var tok = getCsrfToken();
+        if (tok) {
+          var inp = document.createElement('input');
+          inp.type = 'hidden';
+          inp.name = 'csrf_token';
+          inp.value = tok;
+          f.appendChild(inp);
+        }
+      }
+    });
+
+    // Auto-preview file uploads with data-preview-target
+    document.querySelectorAll('input[type="file"][data-preview-target]').forEach(function (inp) {
+      inp.addEventListener('change', function () {
+        var target = document.getElementById(inp.getAttribute('data-preview-target'));
+        var file = inp.files && inp.files[0];
+        if (!target || !file || !file.type.startsWith('image/')) return;
+        var reader = new FileReader();
+        reader.onload = function (e) { target.src = e.target.result; target.style.display = 'block'; };
+        reader.readAsDataURL(file);
+      });
+    });
+
+    // Auto-format 5-digit admission number fields
+    document.querySelectorAll('input[data-adm5="1"]').forEach(function (inp) {
+      inp.addEventListener('input', function () {
+        inp.value = inp.value.replace(/\D/g, '').slice(0, 5);
+      });
+    });
+  }
+
+  function shareWhatsApp(opts) {
+    opts = opts || {};
+    var text = String(opts.text || '').trim();
+    var rawPhone = String(opts.phone || '').replace(/\D/g, '');
+    if (rawPhone.length === 11 && rawPhone.startsWith('0')) rawPhone = rawPhone.slice(1);
+    if (rawPhone.length === 10) rawPhone = '91' + rawPhone;
+    var base = rawPhone.length >= 11 ? ('https://wa.me/' + rawPhone) : 'https://wa.me/';
+    var url = base + (text ? ('?text=' + encodeURIComponent(text)) : '');
+    var win = window.open(url, '_blank', 'noopener,noreferrer');
+    if (!win) window.location.href = url;
+    return url;
+  }
+
+  /* ---- 9. Service Worker Registration ---- */
+  function registerSW() {
+    if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
+      navigator.serviceWorker.register('/sw.js').catch(function () {});
+    }
+  }
+
+  /* ---- Boot ---- */
+  initTheme();
+  document.addEventListener('DOMContentLoaded', function () {
+    initTheme();
+    try {
+      var sc = localStorage.getItem('as_text_scale');
+      if (sc === 'large') setTextScale('large');
+      var ct = localStorage.getItem('as_contrast');
+      if (ct === 'high') document.documentElement.setAttribute('data-a11y-contrast', 'high');
+    } catch (e) {}
+    initDelegation();
+    initSubjectPickers();
+    initLockoutCountdowns();
+    initSubmitLocks();
+    initClockAndSession();
+    registerSW();
+  });
+
+  var api = {
+    getCsrfToken: getCsrfToken,
+    escapeHtml: escapeHtml,
+    copyText: copyText,
+    shareWhatsApp: shareWhatsApp,
+    formatAadhaarValue: formatAadhaarValue,
+    normalizeMobile10: normalizeMobile10,
+    initStudentPicker: initStudentPicker,
+    initSubjectPickers: initSubjectPickers,
+    setSubjectPickerValue: setSubjectPickerValue,
+    initLockoutCountdowns: initLockoutCountdowns,
+    lockButton5s: lockButton5s,
+    toast: toast,
+    openModal: openModal,
+    closeModal: closeModal,
+    confirm: confirmDialog,
+    toggleTheme: toggleTheme,
+    applyTheme: applyTheme,
+    setTextScale: setTextScale,
+    toggleContrast: toggleContrast,
+    togglePassword: togglePassword
+  };
+  window.CMPUI = api;
+  window.ASUI = api;
+})();

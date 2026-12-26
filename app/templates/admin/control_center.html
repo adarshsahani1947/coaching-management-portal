@@ -1,0 +1,127 @@
+{% extends "layout/base.html" %}
+{% block title %}Admin Control Center — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🎛️ Admin Control Center &amp; Feature Flags</h1>
+    <p class="as-page-sub">Every toggle is database-backed, role-scoped, audited, and enforced at the backend API level. Security-critical protections cannot be disabled here.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <a class="as-btn as-btn-outline" href="{{ url_for('privacy.admin_privacy_console') }}">🛡️ Privacy Console</a>
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_modules') }}">Legacy Modules</a>
+  </div>
+</div>
+
+<!-- Admin TOTP MFA Card -->
+<section class="as-card" style="margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+  <div>
+    <h3 style="margin:0;">🔐 Administrator Two-Factor Authentication (TOTP MFA)</h3>
+    <div class="as-page-sub">
+      Status:
+      {% if mfa.enabled %}
+        <span class="as-badge as-badge-success">Enabled</span> ({{ mfa.recovery_remaining }} recovery codes left)
+      {% else %}
+        <span class="as-badge as-badge-warning">Not Enrolled</span> — Recommended for production administrators.
+      {% endif %}
+    </div>
+  </div>
+  <form method="POST" style="display:flex;gap:8px;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    {% if mfa.enabled %}
+    <button type="submit" name="action" value="mfa_disable" class="as-btn as-btn-outline as-btn-sm" onclick="return confirm('Disable MFA on your administrator account?')">Disable MFA</button>
+    {% else %}
+    <button type="submit" name="action" value="mfa_start" class="as-btn as-btn-primary as-btn-sm">Enable TOTP MFA</button>
+    {% endif %}
+  </form>
+</section>
+
+<!-- Feature Flags Form -->
+<form method="POST" class="as-card" style="margin-bottom:16px;">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="save_all_flags" />
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+    <h2 style="margin:0;">Database-Backed Feature Flags (26 Controls)</h2>
+    <button type="submit" class="as-btn as-btn-primary" onclick="return confirm('Save feature flag changes and apply immediately across Web and REST APIs?')">💾 Save All Feature Flags</button>
+  </div>
+  {% for cat, items in grouped_flags.items() %}
+  <h3 style="margin:18px 0 10px;border-bottom:1px solid var(--as-border-subtle);padding-bottom:4px;">{{ cat }}</h3>
+  <div class="saas-flag-grid">
+    {% for f in items %}
+    <div class="saas-flag-card">
+      <div class="saas-flag-head">
+        <div>
+          <div class="saas-flag-title">{{ f.title }}</div>
+          <div class="saas-flag-key">{{ f.key }}</div>
+        </div>
+        <label class="saas-switch" aria-label="Toggle {{ f.title }}">
+          <input type="checkbox" name="flag_{{ f.key }}" value="1" {{ 'checked' if f.enabled else '' }} />
+          <span class="saas-slider"></span>
+        </label>
+      </div>
+      <div style="font-size:0.8rem;color:var(--as-muted);">{{ f.description }}</div>
+      <div class="saas-role-chips">
+        {% for r in all_roles %}
+        <label class="saas-role-chip">
+          <input type="checkbox" name="roles_{{ f.key }}" value="{{ r }}" {{ 'checked' if r in f.allowed_roles else '' }} />
+          {{ r|title }}
+        </label>
+        {% endfor %}
+      </div>
+      <div style="font-size:0.7rem;color:var(--as-muted);">Updated by {{ f.updated_by }} {% if f.updated_at %}&bull; {{ f.updated_at[:16].replace('T',' ') }} UTC{% endif %}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</form>
+
+<!-- System Policies -->
+<form method="POST" class="as-card" style="margin-bottom:16px;">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="save_policies" />
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+    <h2 style="margin:0;">System Policies &amp; Operational Limits</h2>
+    <button type="submit" class="as-btn as-btn-secondary">💾 Save Policies</button>
+  </div>
+  <div class="as-form-grid">
+    {% for p in policies %}
+    <div class="as-field">
+      <label for="pol_{{ p.key }}">{{ p.label }} <small class="as-page-sub">[{{ p.group }}]</small></label>
+      {% if p.type == 'bool' %}
+        <select id="pol_{{ p.key }}" name="policy_{{ p.key }}">
+          <option value="1" {{ 'selected' if p.value == '1' else '' }}>Enabled</option>
+          <option value="0" {{ 'selected' if p.value != '1' else '' }}>Disabled</option>
+        </select>
+      {% elif p.type == 'choice' %}
+        <select id="pol_{{ p.key }}" name="policy_{{ p.key }}">
+          {% for ch in p.choices %}
+          <option value="{{ ch }}" {{ 'selected' if p.value == ch else '' }}>{{ ch|replace('_',' ')|title }}</option>
+          {% endfor %}
+        </select>
+      {% elif p.type in ('int', 'float') %}
+        <input id="pol_{{ p.key }}" name="policy_{{ p.key }}" type="number" step="{{ '0.01' if p.type == 'float' else '1' }}" min="{{ p.min }}" max="{{ p.max }}" value="{{ p.value }}" />
+      {% else %}
+        <input id="pol_{{ p.key }}" name="policy_{{ p.key }}" type="text" value="{{ p.value }}" />
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</form>
+
+<!-- Feature Flag Change History -->
+<section class="as-card">
+  <h2 style="margin-top:0;">Audit Change History</h2>
+  <table class="as-table">
+    <thead><tr><th>Time (UTC)</th><th>Flag</th><th>Change</th><th>Actor</th></tr></thead>
+    <tbody>
+      {% for h in history %}
+      <tr>
+        <td>{{ h.changed_at }}</td>
+        <td><code>{{ h.flag_key }}</code></td>
+        <td>{{ 'ON' if h.old_enabled == 1 else ('OFF' if h.old_enabled == 0 else 'NEW') }} &rarr; <strong>{{ 'ON' if h.new_enabled == 1 else 'OFF' }}</strong></td>
+        <td>{{ h.changed_by }} ({{ h.changed_role }})</td>
+      </tr>
+      {% else %}<tr><td colspan="4">No flag changes recorded yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

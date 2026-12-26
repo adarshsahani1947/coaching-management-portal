@@ -1,0 +1,45 @@
+{% extends "layout/base.html" %}
+{% block title %}Class Admit Cards & Seating — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div><h1>🪪 Admit Cards ({{ pager.total }})</h1><p class="as-page-sub">Numeric Exam Roll Numbers &amp; Room Seating &bull; 15/page cached search.</p></div>
+  {% if selected_exam_id %}
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    {% if modules.module_qr_scan %}
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('scanner.exam_scanner', exam_id=selected_exam_id) }}">📷 QR Scanner</a>
+    {% endif %}
+    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('teacher.teacher_seating_plan_print', exam_id=selected_exam_id) }}" target="_blank">🪑 Seating Plan</a>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_exam_offline_roster_print', exam_id=selected_exam_id) }}" target="_blank">✍️ Offline Roster</a>
+    <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('teacher.teacher_admit_cards_print', exam_id=selected_exam_id, per_page=2) }}" target="_blank">🖨️ Print (2/Pg)</a>
+  </div>
+  {% endif %}
+</div>
+<div class="as-card">
+  <form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+    <select name="exam_id" onchange="this.form.submit()" style="padding:8px 10px;border:1px solid var(--border-subtle);border-radius:8px;">
+      {% for e in exams %}<option value="{{ e.id }}" {{ 'selected' if e.id == selected_exam_id else '' }}>{{ e.name }}</option>{% endfor %}
+    </select>
+    <input name="q" value="{{ search_q }}" placeholder="🔍 Typo-search candidate, roll, or room..." style="flex:1;min-width:190px;padding:8px 10px;border:1px solid var(--border-subtle);border-radius:8px;" />
+    <button type="submit" class="as-btn as-btn-primary as-btn-sm">Search</button>
+  </form>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Student</th><th>Admission No</th><th>Numeric Exam Roll</th><th>Room / Seat</th><th>Print</th></tr></thead>
+      <tbody>
+        {% for r in admit_rows %}
+        <tr>
+          <td><strong>{{ r.name }}</strong> ({{ r.school_class }})</td>
+          <td>{{ r.admission_number }}</td>
+          <td><strong style="font-family:monospace;color:#0369a1;">{{ r.exam_roll_number or 'Pending' }}</strong></td>
+          <td>{{ r.room_no or '-' }} / {{ r.seat_no or '-' }}</td>
+          <td><a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_admit_cards_print', exam_id=selected_exam_id, student_id=r.student_id) }}" target="_blank">Print</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" style="color:var(--as-muted);">No admit cards found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "layout/_pagination.html" %}
+</div>
+{% endblock %}

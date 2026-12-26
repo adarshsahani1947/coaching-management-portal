@@ -1,0 +1,57 @@
+{% extends "layout/dashboard_shell.html" %}
+{% block title %}{{ t('ai_import') }} — {{ cfg.SUITE_NAME }}{% endblock %}
+{% block page_title %}🤖 AI-Assisted Question Paper Import{% endblock %}
+{% block page_subtitle %}Extract PDF text, copy the reusable AI prompt, validate JSON schema, and review before saving as Draft.{% endblock %}
+
+{% block dashboard_content %}
+<div class="saas-grid-2" style="gap:18px;">
+  <div class="as-card">
+    <h2 style="margin-top:0;font-size:1.05rem;">1. Upload Question Paper PDF (Text Extraction)</h2>
+    <form method="POST" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="extract_pdf" />
+      <div class="as-field"><label for="pdfFile">PDF File</label><input id="pdfFile" type="file" name="pdf_file" accept=".pdf" required /></div>
+      <button type="submit" class="as-btn as-btn-primary" style="margin-top:8px;">Extract Text</button>
+    </form>
+    {% if extracted %}
+    <div class="as-alert {{ 'as-alert-warning' if extracted.needs_ocr else 'as-alert-info' }}" style="margin-top:12px;">
+      {{ extracted.notice }}
+    </div>
+    {% if extracted.text %}
+    <textarea class="as-input" rows="8" readonly style="width:100%;box-sizing:border-box;margin-top:8px;font-size:0.8rem;">{{ extracted.text[:6000] }}</textarea>
+    {% endif %}
+    {% endif %}
+  </div>
+
+  <div class="as-card">
+    <h2 style="margin-top:0;font-size:1.05rem;">2. Reusable AI Prompt (Copy into Any AI)</h2>
+    <textarea id="aiPromptBox" class="as-input" rows="12" readonly style="width:100%;box-sizing:border-box;font-family:monospace;font-size:0.78rem;">{{ ai_prompt }}</textarea>
+    <button type="button" class="as-btn as-btn-outline as-btn-sm" style="margin-top:8px;" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('aiPromptBox').value)">📋 Copy Prompt</button>
+  </div>
+</div>
+
+<div class="as-card" style="margin-top:18px;">
+  <h2 style="margin-top:0;font-size:1.05rem;">3. Paste Structured JSON, Validate &amp; Save as Draft</h2>
+  <form method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <textarea name="json_payload" class="as-input" rows="12" required placeholder='{"exam":{"title":"...","category":"BIHAR_DAROGA","duration_minutes":120,"total_marks":200,"language":"hi"},"questions":[...]}' style="width:100%;box-sizing:border-box;font-family:monospace;font-size:0.82rem;">{{ raw_json }}</textarea>
+    <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;">
+      <button type="submit" name="action" value="validate" class="as-btn as-btn-outline">Validate JSON</button>
+      <button type="submit" name="action" value="commit" class="as-btn as-btn-primary">Save Draft to Exam DB</button>
+    </div>
+  </form>
+
+  {% if validation %}
+  <div style="margin-top:14px;">
+    {% if validation.ok %}
+    <div class="as-alert as-alert-success">JSON valid! {{ validation.questions|length }} question(s) ready for review.</div>
+    {% else %}
+    <div class="as-alert as-alert-danger"><strong>Validation Errors:</strong><ul>{% for err in validation.errors %}<li>{{ err }}</li>{% endfor %}</ul></div>
+    {% endif %}
+    {% if validation.warnings %}
+    <div class="as-alert as-alert-warning" style="margin-top:8px;"><strong>Human Verification Warnings:</strong><ul>{% for w in validation.warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

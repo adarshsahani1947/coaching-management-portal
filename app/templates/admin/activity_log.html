@@ -1,0 +1,46 @@
+{% extends "layout/base.html" %}
+{% block title %}Audit Logs — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>Audit Logs</h1>
+    <p class="as-page-sub">Inspect exam marks overrides and faculty activity history.</p>
+  </div>
+</div>
+
+<div class="as-card">
+  <h2>Exam Marks &amp; Absent Override Audit Log</h2>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Timestamp</th><th>Student</th><th>Subject</th><th>Action</th><th>Old &rarr; New</th><th>Override Reason</th><th>Actor</th></tr></thead>
+      <tbody>
+        {% for m in marks_logs %}
+        <tr>
+          <td>{{ m.changed_at }}</td><td>{{ m.student_name }}</td><td>{{ m.subject_name }}</td>
+          <td><span class="as-badge as-badge-{{ 'warning' if m.is_absent_override else 'info' }}">{{ m.action }}</span></td>
+          <td>{{ m.old_marks or '-' }} &rarr; {{ m.new_marks }}</td><td>{{ m.override_reason or '-' }}</td><td>{{ m.changed_by_name }} ({{ m.changed_by_role }})</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" style="color:var(--as-muted);">No marks audit records yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="as-card">
+  <h2>Faculty Activity Log</h2>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Timestamp</th><th>Faculty</th><th>Action</th><th>Details</th></tr></thead>
+      <tbody>
+        {% for l in teacher_logs %}
+        <tr><td>{{ l.created_at }}</td><td>{{ l.teacher_name or '-' }}</td><td>{{ l.action_type }}</td><td>{{ l.detail }}</td></tr>
+        {% else %}
+        <tr><td colspan="4" style="color:var(--as-muted);">No faculty activity logged yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

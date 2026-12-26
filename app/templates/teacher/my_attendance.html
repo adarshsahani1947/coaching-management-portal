@@ -1,0 +1,17 @@
+{% extends "layout/base.html" %}
+{% block title %}My Attendance — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head"><div><h1>🗓️ My Faculty Attendance</h1></div></div>
+<div class="as-card">
+  <table class="as-table">
+    <thead><tr><th>Date</th><th>Status</th><th>Remarks</th><th>Marked By</th></tr></thead>
+    <tbody>
+      {% for r in records %}
+      <tr><td>{{ r.att_date }}</td><td><span class="as-badge as-badge-{{ 'success' if r.status == 'Present' else 'warning' }}">{{ r.status }}</span></td><td>{{ r.remarks or '-' }}</td><td>{{ r.marked_by or '-' }}</td></tr>
+      {% else %}
+      <tr><td colspan="4" style="color:var(--as-muted);">No attendance records yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

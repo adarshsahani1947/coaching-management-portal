@@ -1,0 +1,296 @@
+{% extends "layout/base.html" %}
+{% block title %}My Exam Results — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>📊 Session-Wise Exam Results</h1>
+    <p class="as-page-sub">Select an academic session and click an exam to load your marks, download official Marksheet PDF, or request re-evaluation.</p>
+  </div>
+  <a class="as-btn as-btn-outline" href="{{ url_for('student.student_admit_cards') }}">🪪 My Admit Cards</a>
+</div>
+
+<!-- Step 1: Academic Session (Year) Selector -->
+<div class="as-card">
+  <h2 style="margin-top:0;">1. Choose Academic Session (Year)</h2>
+  {% if sessions_list %}
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+    {% for sess in sessions_list %}
+    <a class="as-btn {{ 'as-btn-primary' if sess == selected_session else 'as-btn-outline' }} as-btn-sm"
+       href="{{ url_for('student.student_exams', session=sess) }}">
+      📅 {{ sess }}
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p style="color:var(--as-muted);margin:0;">No published exams are available for your class yet.</p>
+  {% endif %}
+
+  <!-- Step 2: Published Exam Cards (Marks are NOT sent until you click View Marks) -->
+  {% if available_exams %}
+  <h3 style="margin:12px 0 10px;font-size:0.96rem;color:var(--as-text);">2. Published Exams in {{ selected_session }}</h3>
+  <div class="as-grid as-grid-3">
+    {% for ex in available_exams %}
+    <div class="as-card" style="margin:0;border:1.5px solid var(--as-primary-border);background:var(--as-primary-soft);">
+      <div style="display:flex;justify-content:space-between;align-items:start;gap:8px;">
+        <div>
+          <strong style="font-size:1rem;color:#0c4a6e;">{{ ex.name }}</strong>
+          <div style="font-size:0.8rem;color:var(--as-muted);margin-top:2px;">{{ ex.exam_type }} &bull; {{ ex.academic_session }}</div>
+          {% if ex.exam_date %}<div style="font-size:0.78rem;color:var(--as-muted);">Exam Date: {{ ex.exam_date }}</div>{% endif %}
+        </div>
+        <span class="as-badge as-badge-success">Published</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+        <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="loadExamMarks({{ ex.id }}, this)">
+          📊 View Marks &amp; Details
+        </button>
+        <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('student.student_exam_marksheet_pdf', exam_id=ex.id) }}" target="_blank">
+          📄 Marksheet PDF
+        </a>
+        {% set _ewa_msg = '📊 Exam Result — ' ~ cfg.INSTITUTE_NAME ~ '\nExam: ' ~ ex.name ~ ' (' ~ ex.academic_session ~ ')\nMarksheet: ' ~ url_for('student.student_exam_marksheet_pdf', exam_id=ex.id, _external=True) %}
+        <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" data-wa-text="{{ _ewa_msg }}" onclick="CMPUI.shareWhatsApp({text:this.dataset.waText})">💬 WhatsApp</button>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+<!-- Step 3: Lazy-Loaded Marks Sheet Panel -->
+<div id="asMarksPanel" class="as-card" style="display:none;border:2px solid var(--as-primary);">
+  <div id="asMarksLoading" style="display:none;padding:18px;text-align:center;color:var(--as-primary-dark);font-weight:700;">
+    ⏳ Fetching official marks from server...
+  </div>
+  <div id="asMarksError" class="as-alert as-alert-danger" style="display:none;"></div>
+  <div id="asMarksContent" style="display:none;">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;border-bottom:2px solid var(--as-primary-border);padding-bottom:12px;margin-bottom:14px;">
+      <div>
+        <h2 id="asMarksExamTitle" style="margin:0;color:#0c4a6e;"></h2>
+        <div id="asMarksStudentMeta" style="font-size:0.84rem;color:var(--as-muted);margin-top:3px;"></div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <span id="asMarksStatusBadge" class="as-badge"></span>
+        <span id="asMarksWindowBadge" class="as-badge" style="display:none;"></span>
+        <a id="asMarksPdfBtn" class="as-btn as-btn-primary as-btn-sm" href="#" target="_blank">📄 Download Marksheet PDF</a>
+        <button type="button" id="asMarksReqTopBtn" class="as-btn as-btn-secondary as-btn-sm" onclick="openChangeRequestModal()">📝 Request Marks Change</button>
+      </div>
+    </div>
+
+    <div class="as-grid as-grid-4" style="margin-bottom:14px;" id="asMarksSummaryCards"></div>
+
+    <div class="as-table-wrap">
+      <table class="as-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Subject</th>
+            <th>Max Marks</th>
+            <th>Pass Marks</th>
+            <th>Obtained</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="asMarksTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Marks Change Request History -->
+<div class="as-card">
+  <h2>📨 My Marks Change / Re-Evaluation Requests ({{ change_requests|length }})</h2>
+  <p class="as-page-sub" style="margin-bottom:12px;">Every submitted request is automatically forwarded to your <strong>Class Teacher</strong>, the <strong>Subject Teacher</strong>, and the <strong>Administrator</strong>.</p>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead>
+        <tr>
+          <th>Exam</th>
+          <th>Subject</th>
+          <th>Current &rarr; Requested</th>
+          <th>Reason</th>
+          <th>Routed To</th>
+          <th>Status &amp; Remarks</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for req in change_requests %}
+        <tr>
+          <td><strong>{{ req.exam_name }}</strong></td>
+          <td>{{ req.subject_name }}</td>
+          <td>{{ req.current_marks or '-' }} &rarr; <strong>{{ req.requested_marks or 'Re-check' }}</strong></td>
+          <td>{{ req.reason }}</td>
+          <td style="font-size:0.8rem;">
+            <div>Class Teacher: <strong>{{ req.class_teacher_name or 'Assigned CT' }}</strong></div>
+            <div>Subject Teacher: <strong>{{ req.subject_teacher_name or 'Assigned ST' }}</strong></div>
+            <div>Admin: <strong>Principal / Exam Cell</strong></div>
+          </td>
+          <td>
+            <span class="as-badge as-badge-{{ 'success' if req.status == 'Approved' else ('danger' if req.status == 'Rejected' else ('info' if req.status == 'Reviewed' else 'warning')) }}">{{ req.status }}</span>
+            {% if req.teacher_remarks %}<div style="font-size:0.78rem;margin-top:4px;"><strong>Teacher:</strong> {{ req.teacher_remarks }}</div>{% endif %}
+            {% if req.admin_remarks %}<div style="font-size:0.78rem;margin-top:2px;"><strong>Admin:</strong> {{ req.admin_remarks }}</div>{% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" style="color:var(--as-muted);">No marks change requests submitted yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Request Marks Change Modal -->
+<div class="as-modal-backdrop" id="asChangeReqModal">
+  <div class="as-modal-box" style="max-width:520px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <h2 style="margin:0;">📝 Request Marks Change / Re-Check</h2>
+      <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="ASUI.closeModal('asChangeReqModal')">✕</button>
+    </div>
+    <p style="font-size:0.84rem;color:var(--as-muted);margin-top:0;">
+      This request will be forwarded simultaneously to your <strong>Class Teacher</strong>, <strong>Subject Teacher</strong>, and <strong>Administration</strong>.
+    </p>
+    <form id="asChangeReqForm" method="POST" action="">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <div class="as-field">
+        <label>Subject *</label>
+        <select id="asChangeReqSubject" name="subject_id" required></select>
+      </div>
+      <div class="as-field">
+        <label>Expected / Requested Marks (Optional)</label>
+        <input id="asChangeReqMarks" name="requested_marks" placeholder="e.g. 88 (leave blank for general re-check)" />
+      </div>
+      <div class="as-field">
+        <label>Reason / Supporting Details *</label>
+        <textarea id="asChangeReqReason" name="reason" rows="3" required placeholder="Explain totaling error, missing question marks, or absent correction..."></textarea>
+      </div>
+      <div id="asChangeReqMsg" style="margin:8px 0;"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
+        <button type="button" class="as-btn as-btn-outline" onclick="ASUI.closeModal('asChangeReqModal')">Cancel</button>
+        <button type="submit" class="as-btn as-btn-primary">📨 Forward to CT, ST &amp; Admin</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function(){
+  var currentExamId = 0;
+  var currentSubjects = [];
+  var currentWindowAllowed = true;
+  var marksUrlTpl = "{{ url_for('student.student_exam_marks_detail', exam_id=999999) }}";
+  var reqUrlTpl = "{{ url_for('student.student_request_marks_change', exam_id=999999) }}";
+
+  window.loadExamMarks = async function(examId) {
+    currentExamId = examId;
+    var panel = document.getElementById("asMarksPanel");
+    var loading = document.getElementById("asMarksLoading");
+    var errBox = document.getElementById("asMarksError");
+    var content = document.getElementById("asMarksContent");
+    panel.style.display = "block";
+    loading.style.display = "block";
+    errBox.style.display = "none";
+    content.style.display = "none";
+    panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+    try {
+      var url = marksUrlTpl.replace("999999", String(examId)) + "?format=json";
+      var res = await fetch(url, { headers: { "Accept": "application/json" } });
+      var data = await res.json();
+      loading.style.display = "none";
+      if (!data.ok) {
+        errBox.textContent = data.error || "Could not load marks.";
+        errBox.style.display = "block";
+        return;
+      }
+
+      currentSubjects = data.subjects || [];
+      document.getElementById("asMarksExamTitle").textContent = (data.exam.name || "Exam") + " (" + (data.exam.academic_session || "") + ")";
+      document.getElementById("asMarksStudentMeta").textContent =
+        (data.student.name || "") + " • " + (data.student.school_class || "") + " (" + (data.student.batch || "") + ") • Exam Roll: " + (data.student.exam_roll_number || "-");
+
+      var badge = document.getElementById("asMarksStatusBadge");
+      var sm = data.summary || {};
+      badge.className = "as-badge " + (sm.status === "Pass" ? "as-badge-success" : "as-badge-danger");
+      badge.textContent = (sm.status || "-") + " • " + (sm.percentage || 0) + "% • Grade " + (sm.grade || "-");
+
+      document.getElementById("asMarksPdfBtn").href = data.pdf_url;
+
+      var cw = data.change_window || { open: true, allowed: true, message: "" };
+      var winAllowed = (cw.open !== false) && (cw.allowed !== false);
+      currentWindowAllowed = winAllowed;
+      var wBadge = document.getElementById("asMarksWindowBadge");
+      var topBtn = document.getElementById("asMarksReqTopBtn");
+      if (wBadge) {
+        if (cw.message) {
+          wBadge.style.display = "inline-block";
+          wBadge.className = "as-badge " + (winAllowed ? "as-badge-sky" : "as-badge-danger");
+          wBadge.textContent = (winAllowed ? "⏱️ " : "🔒 ") + cw.message;
+        } else {
+          wBadge.style.display = "none";
+        }
+      }
+      if (topBtn) {
+        topBtn.disabled = !winAllowed;
+        topBtn.setAttribute("aria-disabled", winAllowed ? "false" : "true");
+        topBtn.title = cw.message || "";
+        topBtn.style.opacity = winAllowed ? "1" : "0.5";
+        topBtn.style.cursor = winAllowed ? "pointer" : "not-allowed";
+      }
+
+      document.getElementById("asMarksSummaryCards").innerHTML =
+        '<div class="as-kpi"><div class="as-kpi-label">Total Obtained</div><div class="as-kpi-value">' + ASUI.escapeHtml(sm.total_obtained) + ' / ' + ASUI.escapeHtml(sm.total_max) + '</div></div>' +
+        '<div class="as-kpi"><div class="as-kpi-label">Percentage</div><div class="as-kpi-value">' + ASUI.escapeHtml(sm.percentage) + '%</div></div>' +
+        '<div class="as-kpi"><div class="as-kpi-label">Grade</div><div class="as-kpi-value">' + ASUI.escapeHtml(sm.grade) + '</div></div>' +
+        '<div class="as-kpi"><div class="as-kpi-label">Rank</div><div class="as-kpi-value">#' + ASUI.escapeHtml(data.rank || "-") + '</div></div>';
+
+      var tbody = document.getElementById("asMarksTableBody");
+      tbody.innerHTML = currentSubjects.map(function(s, idx) {
+        var obtHtml = s.is_absent
+          ? '<span class="as-badge as-badge-danger">ABSENT</span>'
+          : '<strong>' + ASUI.escapeHtml(s.marks_obtained !== null && s.marks_obtained !== undefined ? s.marks_obtained : "-") + '</strong>';
+        var stCls = s.status === "Pass" ? "as-badge-success" : (s.status === "Fail" || s.status === "Absent" ? "as-badge-danger" : "as-badge-muted");
+        var actHtml = winAllowed
+          ? '<button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="openChangeRequestModal(' + Number(s.subject_id || 0) + ')">Request Change</button>'
+          : '<span class="as-badge as-badge-muted">Window Closed</span>';
+        return '<tr>' +
+          '<td>' + (idx + 1) + '</td>' +
+          '<td><strong>' + ASUI.escapeHtml(s.subject_name) + '</strong></td>' +
+          '<td>' + ASUI.escapeHtml(s.max_marks) + '</td>' +
+          '<td>' + ASUI.escapeHtml(s.pass_marks) + '</td>' +
+          '<td>' + obtHtml + '</td>' +
+          '<td><span class="as-badge ' + stCls + '">' + ASUI.escapeHtml(s.status) + '</span></td>' +
+          '<td>' + actHtml + '</td>' +
+        '</tr>';
+      }).join("");
+
+      content.style.display = "block";
+    } catch (_e) {
+      loading.style.display = "none";
+      errBox.textContent = "Network error while loading exam marks.";
+      errBox.style.display = "block";
+    }
+  };
+
+  window.openChangeRequestModal = function(preselectSubjectId) {
+    if (!currentExamId || !currentWindowAllowed) return;
+    var form = document.getElementById("asChangeReqForm");
+    form.action = reqUrlTpl.replace("999999", String(currentExamId));
+    var sel = document.getElementById("asChangeReqSubject");
+    sel.innerHTML = currentSubjects.map(function(s) {
+      var sid = Number(s.subject_id || 0);
+      var curTxt = s.is_absent ? "ABSENT" : (s.marks_obtained !== null && s.marks_obtained !== undefined ? s.marks_obtained : "-");
+      return '<option value="' + sid + '"' + (preselectSubjectId === sid ? ' selected' : '') + '>' +
+        ASUI.escapeHtml(s.subject_name) + ' (Current: ' + ASUI.escapeHtml(curTxt) + ' / ' + ASUI.escapeHtml(s.max_marks) + ')</option>';
+    }).join("");
+    document.getElementById("asChangeReqMsg").innerHTML = "";
+    ASUI.openModal("asChangeReqModal");
+  };
+
+  var openParam = new URLSearchParams(window.location.search).get("open_exam");
+  if (openParam && /^\d+$/.test(openParam)) {
+    window.loadExamMarks(Number(openParam));
+  }
+})();
+</script>
+{% endblock %}

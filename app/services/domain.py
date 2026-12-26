@@ -1,0 +1,3626 @@
+"""
+Coaching Management Portal — Unified Domain Services (`core/services.py`)
+Single source of truth shared by Web routes and `/api/v1/` REST endpoints:
+  - Validators, fuzzy search, pagination, upload validation
+  - Admission number, class roll number, and PURE-INTEGER Admit Card Exam Roll Number
+    (derived strictly from exam_year + admission_number, zero alphabets!)
+  - Fee collection with automatic Digital Office Copy PDF archiving
+  - Exam scheduling -> Admit Card release -> Attendance-coupled marks entry
+    (Teacher hard-locked on Absent; Admin audited override in `marks_audit_log`)
+  - Academic Year Promotion Wizard
+  - Rotating access/error/app loggers
+"""
+
+from __future__ import annotations
+
+import calendar
+import difflib
+import json
+import logging
+import os
+import random
+import re
+import secrets as py_secrets
+import threading
+import time
+import traceback
+import uuid
+from datetime import datetime, timezone
+from logging.handlers import RotatingFileHandler
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from werkzeug.utils import secure_filename
+
+from app.config.settings import (
+    LOGS_DIR,
+    PHOTOS_DIR,
+    PRIVATE_DOCS_DIR,
+    get_default_academic_session,
+    get_institute_config,
+    now_in_timezone,
+)
+from app.database.schema import get_all_settings, get_db_connection, get_db_path
+from app.services.pdf.legacy_adapter import archive_office_copy_pdf
+from app.core.security import generate_verify_token, validate_file_magic_bytes
+
+MONTH_NAMES: List[str] = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+]
+
+ALLOWED_PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+ALLOWED_DOC_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
+MAX_PHOTO_BYTES = 1024 * 1024
+MAX_DOC_BYTES = 1536 * 1024
+
+LOG_FILES: Dict[str, str] = {
+    "access": os.path.join(LOGS_DIR, "access.log"),
+    "error": os.path.join(LOGS_DIR, "error.log"),
+    "app": os.path.join(LOGS_DIR, "app.log"),
+}
+
+
+def _make_logger(name: str, filepath: str, level: int = logging.INFO) -> logging.Logger:
+    os.makedirs(os.path.dirname(filepath), exist_ok=True)
+    lgr = logging.getLogger(name)
+    lgr.setLevel(level)
+    lgr.propagate = False
+    abs_fp = os.path.abspath(filepath)
+    if not any(isinstance(h, RotatingFileHandler) and getattr(h, "baseFilename", "") == abs_fp for h in lgr.handlers):
+        h = RotatingFileHandler(filepath, maxBytes=2 * 1024 * 1024, backupCount=5, encoding="utf-8")
+        h.setFormatter(logging.Formatter("%(asctime)s | %(levelname)s | %(message)s", "%Y-%m-%d %H:%M:%S"))
+        lgr.addHandler(h)
+    return lgr
+
+
+access_logger = _make_logger("as_access_log", LOG_FILES["access"], logging.INFO)
+error_logger = _make_logger("as_error_log", LOG_FILES["error"], logging.WARNING)
+app_logger = _make_logger("as_app_log", LOG_FILES["app"], logging.INFO)
+
+
+def log_access(method: str, path: str, status_code: int, elapsed_ms: float, role: str, ip: str) -> None:
+    try:
+        access_logger.info("%s %s -> %s (%.1fms) role=%s ip=%s", method, path, status_code, elapsed_ms, role or "guest", ip or "-")
+        if status_code >= 500:
+            error_logger.error("HTTP %s on %s %s role=%s ip=%s", status_code, method, path, role or "guest", ip or "-")
+    except Exception:
+        pass
+
+
+def log_exception(err: Exception, method: str, path: str, ip: str) -> None:
+    try:
+        error_logger.error("UNHANDLED EXCEPTION %s %s (ip=%s): %r\n%s", method, path, ip or "-", err, traceback.format_exc())
+    except Exception:
+        pass
+
+
+def log_app(message: str, level: str = "info") -> None:
+    try:
+        getattr(app_logger, level.lower(), app_logger.info)(message)
+    except Exception:
+        pass
+
+def log_structured_event(
+    event_type: str,
+    actor_role: str = "guest",
+    actor_id: Any = None,
+    details: Optional[Dict[str, Any]] = None,
+    level: str = "info",
+) -> None:
+    """Append a structured JSON-line security/audit event to `storage/logs/security.jsonl`."""
+    try:
+        log_file = os.path.join(LOGS_DIR, "security.jsonl")
+        # Simple size-bounded rotation (2 MB) compatible with PythonAnywhere Free
+        if os.path.isfile(log_file) and os.path.getsize(log_file) > 2 * 1024 * 1024:
+            backup = log_file + ".1"
+            if os.path.isfile(backup):
+                os.remove(backup)
+            os.replace(log_file, backup)
+        payload = {
+            "ts_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "level": str(level or "info").lower(),
+            "event": str(event_type or "event"),
+            "actor_role": str(actor_role or "guest"),
+            "actor_id": actor_id,
+            "details": details or {},
+        }
+        with open(log_file, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
+    except Exception:
+        pass
+
+
+
+# ------------------------------------------------------------------------------
+# Basic Validators & Sanitizers
+# ------------------------------------------------------------------------------
+def digits_only(val: Any) -> str:
+    return "".join(ch for ch in str(val or "") if ch.isdigit())
+
+
+def safe_float(val: Any, default: float = 0.0) -> float:
+    try:
+        s = str(val if val is not None else "").strip()
+        return float(s) if s != "" else default
+    except (TypeError, ValueError):
+        return default
+
+
+def normalize_mobile_10(raw: Any, required: bool = False) -> Tuple[str, Optional[str]]:
+    """
+    Global mobile normalizer:
+      Accepts `+91XXXXXXXXXX`, `0XXXXXXXXXX`, `+<CC>XXXXXXXXXX`, `00<CC>XXXXXXXXXX`,
+      formatted numbers with spaces/hyphens, or plain 10-digit numbers.
+      Always validates and returns ONLY the canonical 10-digit subscriber number for DB storage.
+    """
+    cleaned = str(raw or "").strip()
+    if not cleaned:
+        return ("", "Mobile number is required.") if required else ("", None)
+    # Reject alphabetic characters
+    if re.search(r"[A-Za-z]", cleaned):
+        return "", "Mobile number cannot contain letters."
+    d = digits_only(cleaned)
+    if len(d) == 10:
+        return d, None
+    if len(d) == 11 and d.startswith("0"):
+        return d[1:], None
+    if len(d) == 12 and d.startswith("91"):
+        return d[2:], None
+    if cleaned.startswith(("+", "00")) and 11 <= len(d) <= 15:
+        return d[-10:], None
+    if 11 <= len(d) <= 15:
+        return d[-10:], None
+    return "", "Enter a valid 10-digit mobile number (optional country code like +91 or leading 0 is allowed)."
+
+
+def validate_phone(raw: Any, required: bool = False) -> Tuple[str, Optional[str]]:
+    return normalize_mobile_10(raw, required=required)
+
+
+def validate_aadhaar_12(raw: Any, required: bool = False) -> Tuple[str, Optional[str]]:
+    """
+    Backward-compatible OPTIONAL Aadhaar / Identity validator.
+    Legal compliance: Aadhaar is NEVER required for ordinary admission or registration.
+    Accepts blank cleanly, accepts 12-digit optional Aadhaar, OR alternative alphanumeric
+    ID numbers without forcing a 12-digit requirement.
+    """
+    from app.core.validators.identity import validate_optional_identity
+    cleaned = str(raw or "").strip()
+    if not cleaned:
+        return "", None
+    _, norm_val, err = validate_optional_identity(cleaned, "none", strict_aadhaar_length=False)
+    return norm_val, err
+
+
+def format_aadhaar_grouped(raw: Any) -> str:
+    """Format a 12-digit Aadhaar / National ID (decrypting if stored encrypted) into grouped format."""
+    from app.core.crypto import decrypt_sensitive, is_encrypted_value
+    val = decrypt_sensitive(str(raw or "")) if is_encrypted_value(str(raw or "")) else str(raw or "")
+    s = val.strip()
+    if not s:
+        return ""
+    d = digits_only(s)
+    if len(d) == 12 and d == re.sub(r"[\s-]+", "", s):
+        return f"{d[0:4]} {d[4:8]} {d[8:12]}"
+    # Handle masked values like ********1234 -> **** **** 1234
+    compact = re.sub(r"\s+", "", s)
+    if len(compact) == 12:
+        return f"{compact[0:4]} {compact[4:8]} {compact[8:12]}"
+    if len(d) > 4 and d == re.sub(r"[\s-]+", "", s):
+        return " ".join(d[i : i + 4] for i in range(0, len(d), 4))
+    return s
+
+
+format_aadhaar_444 = format_aadhaar_grouped
+
+
+def format_mobile_10(raw: Any) -> str:
+    """Format any phone string to canonical 10-digit mobile for display."""
+    norm, _ = normalize_mobile_10(raw, required=False)
+    return norm or str(raw or "").strip()
+
+
+def csv_safe(val: Any) -> str:
+    """Prevent CSV / Excel formula injection by quoting cells starting with formula triggers."""
+    s = str(val if val is not None else "")
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
+# ------------------------------------------------------------------------------
+# Female Candidate Privacy Masking (Strict Enforcement Across All Views)
+# ------------------------------------------------------------------------------
+def is_female_record(record: Any) -> bool:
+    """Return True if a student/person record has Female gender."""
+    if not record:
+        return False
+    g = ""
+    if isinstance(record, dict):
+        g = str(record.get("gender") or record.get("gender_snapshot") or "").strip().lower()
+    else:
+        try:
+            g = str(record["gender"] or "").strip().lower()
+        except Exception:
+            g = ""
+    return g in ("female", "f", "girl", "woman")
+
+
+def _is_female_gender_str(gender: Any) -> bool:
+    return str(gender or "").strip().lower() in ("female", "f", "girl", "woman")
+
+
+def mask_phone_value(phone: Any, gender: Any = None) -> str:
+    raw, _ = normalize_mobile_10(phone, required=False)
+    s = raw or str(phone or "").strip()
+    if not s:
+        return "" if gender is not None else "-"
+    if gender is not None and not _is_female_gender_str(gender):
+        return s
+    if len(s) <= 4:
+        return "*" * len(s)
+    return ("*" * (len(s) - 4)) + s[-4:]
+
+
+def mask_email_value(email: Any, gender: Any = None) -> str:
+    s = str(email or "").strip()
+    if not s:
+        return "" if gender is not None else "-"
+    if gender is not None and not _is_female_gender_str(gender):
+        return s
+    if "@" not in s:
+        return mask_sensitive(s, 3)
+    local, dom = s.split("@", 1)
+    if len(local) <= 1:
+        return f"*@{dom}"
+    return f"{local[0]}{'*' * min(5, max(2, len(local) - 1))}@{dom}"
+
+
+def mask_aadhaar_value(nid: Any, gender: Any = None) -> str:
+    s = digits_only(str(nid or ""))
+    if not s:
+        return "" if gender is not None else "-"
+    if gender is not None and not _is_female_gender_str(gender):
+        return format_aadhaar_grouped(s)
+    if len(s) >= 4:
+        return f"**** **** {s[-4:]}"
+    return "**** **** ****"
+
+
+def safe_student_contact(
+    record: Any,
+    field: Optional[str] = None,
+    *,
+    is_self: bool = False,
+    allow_reveal: bool = False,
+    allow_unmasked: bool = False,
+) -> Any:
+    """
+    Centralized Female Privacy Masking policy:
+      - Female candidates' phone, email, and Aadhaar/national_id are ALWAYS masked everywhere
+        for Admins, Teachers, and other Students.
+      - Unmasked ONLY for: (1) the Student herself (`is_self=True`), OR
+        (2) Admin via the dedicated audited Dashboard Search View button (`allow_reveal=True`).
+      - When `field` is None, returns a dict `{phone, email, national_id}`.
+    """
+    unmask = is_self or allow_reveal or allow_unmasked
+    if field is None:
+        return {
+            "phone": safe_student_contact(record, "phone", is_self=unmask),
+            "email": safe_student_contact(record, "email", is_self=unmask),
+            "national_id": safe_student_contact(record, "national_id", is_self=unmask),
+        }
+
+    val = ""
+    if isinstance(record, dict):
+        val = str(record.get(field) or "").strip()
+    elif record is not None:
+        try:
+            val = str(record[field] or "").strip()
+        except Exception:
+            val = ""
+    if not val:
+        return "-"
+
+    must_mask = is_female_record(record) and not unmask
+    if field in ("phone", "emergency_phone", "mobile"):
+        if must_mask:
+            return mask_phone_value(val)
+        norm, _ = normalize_mobile_10(val, required=False)
+        return norm or val
+    if field == "email":
+        return mask_email_value(val) if must_mask else val
+    if field == "national_id":
+        return mask_aadhaar_value(val) if must_mask else format_aadhaar_grouped(val)
+    return val
+
+
+def save_validated_upload(
+    file_storage: Any,
+    prefix: str,
+    allowed_exts: set,
+    max_bytes: int,
+    label: str = "File",
+    dest_dir: str = PHOTOS_DIR,
+) -> Tuple[str, Optional[str]]:
+    if not file_storage or not getattr(file_storage, "filename", ""):
+        return "", None
+    raw_name = secure_filename(file_storage.filename)
+    ext = os.path.splitext(raw_name)[1].lower()
+    if ext not in allowed_exts:
+        return "", f"{label} must be one of: {', '.join(sorted(allowed_exts))}."
+    data = file_storage.read()
+    if not data:
+        return "", f"{label} is empty."
+    if len(data) > max_bytes:
+        return "", f"{label} exceeds maximum size of {max_bytes // 1024} KB."
+    if not validate_file_magic_bytes(data, ext):
+        return "", f"{label} file content does not match a valid {ext.upper().lstrip('.')} file."
+    os.makedirs(dest_dir, exist_ok=True)
+    safe_prefix = re.sub(r"[^a-zA-Z0-9_-]", "_", prefix)[:32] or "upload"
+    fname = f"{safe_prefix}_{uuid.uuid4().hex[:8]}{ext}"
+    with open(os.path.join(dest_dir, fname), "wb") as fh:
+        fh.write(data)
+    return fname, None
+
+
+# ------------------------------------------------------------------------------
+# 5-Minute In-Memory Cached Typo-Tolerant Search & 15-Record Pagination Engine
+# ------------------------------------------------------------------------------
+SEARCH_CACHE_TTL_SEC = 300.0  # 5 minutes
+DEFAULT_PAGE_SIZE = 15
+_SEARCH_CACHE_MAX_ENTRIES = 500
+_SEARCH_CACHE_LOCK = threading.Lock()
+_SEARCH_SNAPSHOTS: Dict[str, Dict[str, Any]] = {}
+_SEARCH_KEY_INDEX: Dict[Tuple[Any, ...], str] = {}
+_STUDENT_INDEX_CACHE: Dict[str, Dict[str, Any]] = {}
+_SEARCH_CACHE_STATS: Dict[str, int] = {"hits": 0, "misses": 0, "invalidations": 0}
+
+
+def _prune_search_cache_locked(now_ts: float) -> None:
+    expired_sids = [sid for sid, entry in _SEARCH_SNAPSHOTS.items() if float(entry.get("expires_at", 0)) <= now_ts]
+    for sid in expired_sids:
+        entry = _SEARCH_SNAPSHOTS.pop(sid, None)
+        if entry and entry.get("cache_key") in _SEARCH_KEY_INDEX:
+            if _SEARCH_KEY_INDEX.get(entry["cache_key"]) == sid:
+                _SEARCH_KEY_INDEX.pop(entry["cache_key"], None)
+    if len(_SEARCH_SNAPSHOTS) > _SEARCH_CACHE_MAX_ENTRIES:
+        ordered = sorted(_SEARCH_SNAPSHOTS.items(), key=lambda kv: float(kv[1].get("last_used", 0)))
+        for sid, entry in ordered[: len(_SEARCH_SNAPSHOTS) - _SEARCH_CACHE_MAX_ENTRIES]:
+            _SEARCH_SNAPSHOTS.pop(sid, None)
+            ck = entry.get("cache_key")
+            if ck in _SEARCH_KEY_INDEX and _SEARCH_KEY_INDEX.get(ck) == sid:
+                _SEARCH_KEY_INDEX.pop(ck, None)
+    expired_idx = [k for k, v in _STUDENT_INDEX_CACHE.items() if float(v.get("expires_at", 0)) <= now_ts]
+    for k in expired_idx:
+        _STUDENT_INDEX_CACHE.pop(k, None)
+
+
+def invalidate_search_cache(db_path: Optional[str] = None) -> int:
+    """Clear 5-minute cached search snapshots & student index (called on writes or from Coder Console)."""
+    with _SEARCH_CACHE_LOCK:
+        cleared = len(_SEARCH_SNAPSHOTS) + len(_STUDENT_INDEX_CACHE)
+        if db_path:
+            target = os.path.abspath(db_path)
+            _STUDENT_INDEX_CACHE.pop(target, None)
+            drop_sids = [sid for sid, e in _SEARCH_SNAPSHOTS.items() if e.get("db_path") in (target, "")]
+            for sid in drop_sids:
+                e = _SEARCH_SNAPSHOTS.pop(sid, None)
+                if e and e.get("cache_key") in _SEARCH_KEY_INDEX:
+                    _SEARCH_KEY_INDEX.pop(e["cache_key"], None)
+        else:
+            _SEARCH_SNAPSHOTS.clear()
+            _SEARCH_KEY_INDEX.clear()
+            _STUDENT_INDEX_CACHE.clear()
+        _SEARCH_CACHE_STATS["invalidations"] += 1
+        return cleared
+
+
+def get_search_cache_stats() -> Dict[str, Any]:
+    now_ts = time.time()
+    with _SEARCH_CACHE_LOCK:
+        _prune_search_cache_locked(now_ts)
+        active_snaps = len(_SEARCH_SNAPSHOTS)
+        idx_rows = sum(len(v.get("rows", [])) for v in _STUDENT_INDEX_CACHE.values())
+        total_reqs = _SEARCH_CACHE_STATS["hits"] + _SEARCH_CACHE_STATS["misses"]
+        hit_rate = round((_SEARCH_CACHE_STATS["hits"] * 100.0 / total_reqs), 1) if total_reqs else 0.0
+        return {
+            "ttl_seconds": int(SEARCH_CACHE_TTL_SEC),
+            "ttl_sec": int(SEARCH_CACHE_TTL_SEC),
+            "active_snapshots": active_snaps,
+            "entries": active_snaps,
+            "indexed_student_rows": idx_rows,
+            "hits": _SEARCH_CACHE_STATS["hits"],
+            "misses": _SEARCH_CACHE_STATS["misses"],
+            "hit_rate_pct": hit_rate,
+            "invalidations": _SEARCH_CACHE_STATS["invalidations"],
+        }
+
+
+def build_page_numbers(page: int, total_pages: int, window: int = 2) -> List[Any]:
+    """Build compact sliding page numbers with `'...'` gaps for `<< < 1 2 3 .. > >>` navigation."""
+    tp = max(1, int(total_pages))
+    cur = max(1, min(tp, int(page)))
+    if tp <= 7:
+        return list(range(1, tp + 1))
+    pages: List[Any] = [1]
+    left = max(2, cur - window)
+    right = min(tp - 1, cur + window)
+    if left > 2:
+        pages.append("...")
+    pages.extend(range(left, right + 1))
+    if right < tp - 1:
+        pages.append("...")
+    pages.append(tp)
+    return pages
+
+
+def _typo_match_score(query_lower: str, query_tokens: List[str], field_values: Sequence[str]) -> float:
+    """Fast typo-tolerant matcher optimized for up to 50,000+ student records."""
+    best = 0.0
+    combined_parts: List[str] = []
+    q_len = len(query_lower)
+
+    for raw_v in field_values:
+        val = (raw_v or "").strip().lower()
+        if not val:
+            continue
+        combined_parts.append(val)
+        if query_lower == val:
+            return 100.0
+        if val.startswith(query_lower):
+            if 94.0 > best:
+                best = 94.0
+        elif query_lower in val:
+            if 84.0 > best:
+                best = 84.0
+        else:
+            # Check individual words in multi-word names (e.g. "shrma" vs "sharma")
+            for tok in val.split():
+                if tok.startswith(query_lower):
+                    best = max(best, 90.0)
+                    break
+                if q_len >= 3 and abs(len(tok) - q_len) <= 3:
+                    ratio = difflib.SequenceMatcher(None, query_lower, tok).ratio() * 100.0
+                    if ratio >= 66.0 and ratio > best:
+                        best = ratio
+            if best < 70.0 and q_len >= 3 and abs(len(val) - q_len) <= max(4, q_len // 2):
+                ratio = difflib.SequenceMatcher(None, query_lower, val).ratio() * 100.0
+                if ratio >= 64.0 and ratio > best:
+                    best = ratio
+
+    if len(query_tokens) > 1 and combined_parts:
+        joined = " ".join(combined_parts)
+        matched = 0
+        for qt in query_tokens:
+            if qt in joined:
+                matched += 1
+            elif len(qt) >= 3:
+                for w in joined.split():
+                    if abs(len(w) - len(qt)) <= 2 and difflib.SequenceMatcher(None, qt, w).ratio() >= 0.72:
+                        matched += 1
+                        break
+        if matched == len(query_tokens):
+            best = max(best, 88.0)
+        elif matched > 0:
+            best = max(best, 60.0 + (matched * 10.0))
+
+    return best
+
+
+def _load_student_index_cached(conn: Any, db_key: str) -> List[Dict[str, Any]]:
+    now_ts = time.time()
+    with _SEARCH_CACHE_LOCK:
+        entry = _STUDENT_INDEX_CACHE.get(db_key)
+        if entry and float(entry.get("expires_at", 0)) > now_ts:
+            return entry["rows"]
+
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT id, name, username, admission_number, roll_number, father_name,
+                   phone, email, school_class, batch, gender, status
+            FROM students
+            ORDER BY school_class ASC, CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC, id ASC
+            """
+        ).fetchall()
+    ]
+    with _SEARCH_CACHE_LOCK:
+        _STUDENT_INDEX_CACHE[db_key] = {"rows": rows, "expires_at": now_ts + SEARCH_CACHE_TTL_SEC}
+    return rows
+
+
+def search_students_cached(
+    conn: Any,
+    *,
+    query: str = "",
+    school_class: str = "",
+    batch: str = "",
+    status: str = "",
+    gender: str = "",
+    page: int = 1,
+    per_page: int = DEFAULT_PAGE_SIZE,
+    search_id: str = "",
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Production 50,000-student capable search & pagination engine:
+      - Blank query: direct SQL `COUNT(*)` + `LIMIT 15 OFFSET ?` (zero full-table scan).
+      - Typo-tolerant query: caches ranked student ID list in memory for 5 minutes (`300s`)
+        under `search_id` and `(db_key, filters, query)`. Subsequent page jumps fetch ONLY
+        the 15 student rows for the requested page!
+    """
+    per = max(1, min(100, int(per_page or DEFAULT_PAGE_SIZE)))
+    req_page = max(1, int(page or 1))
+    q_norm = (query or "").strip().lower()
+    cls_norm = (school_class or "").strip().lower()
+    bch_norm = (batch or "").strip().lower()
+    st_norm = (status or "").strip().lower()
+    gen_norm = (gender or "").strip().lower()
+    if gen_norm in ("both", "all"):
+        gen_norm = ""
+    if st_norm in ("all", ""):
+        st_norm = ""
+
+    db_key = os.path.abspath(db_path or get_db_path())
+
+    # 1. Fast direct SQL path when no search query & no cached search_id
+    if not q_norm and not search_id:
+        where: List[str] = []
+        params: List[Any] = []
+        if cls_norm:
+            where.append("LOWER(TRIM(COALESCE(school_class,''))) = ?")
+            params.append(cls_norm)
+        if bch_norm:
+            where.append("LOWER(TRIM(COALESCE(batch,''))) = ?")
+            params.append(bch_norm)
+        if st_norm:
+            where.append("LOWER(TRIM(COALESCE(status,'Active'))) = ?")
+            params.append(st_norm)
+        if gen_norm:
+            where.append("LOWER(TRIM(COALESCE(gender,''))) = ?")
+            params.append(gen_norm)
+        where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+        total = int(conn.execute(f"SELECT COUNT(*) FROM students{where_sql}", params).fetchone()[0])
+        total_pages = max(1, (total + per - 1) // per)
+        cur = max(1, min(total_pages, req_page))
+        offset = (cur - 1) * per
+        items = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT * FROM students{where_sql}
+                ORDER BY school_class ASC, CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC, id ASC
+                LIMIT ? OFFSET ?
+                """,
+                (*params, per, offset),
+            ).fetchall()
+        ]
+        return {
+            "items": items,
+            "page": cur,
+            "per_page": per,
+            "total": total,
+            "total_pages": total_pages,
+            "has_prev": cur > 1,
+            "has_next": cur < total_pages,
+            "first_page": 1,
+            "last_page": total_pages,
+            "page_numbers": build_page_numbers(cur, total_pages),
+            "start_index": (offset + 1) if total > 0 else 0,
+            "end_index": min(total, offset + len(items)),
+            "search_id": "",
+            "from_cache": False,
+            "cache_ttl_sec": 0,
+        }
+
+    # 2. Cached typo-search path (5-minute TTL)
+    cache_key = ("students", db_key, cls_norm, bch_norm, st_norm, gen_norm, q_norm)
+    now_ts = time.time()
+    matched_ids: Optional[List[int]] = None
+    active_sid = ""
+    from_cache = False
+    ttl_rem = int(SEARCH_CACHE_TTL_SEC)
+
+    with _SEARCH_CACHE_LOCK:
+        _prune_search_cache_locked(now_ts)
+        snap = None
+        if search_id and search_id in _SEARCH_SNAPSHOTS:
+            cand = _SEARCH_SNAPSHOTS[search_id]
+            if cand.get("cache_key") == cache_key and float(cand.get("expires_at", 0)) > now_ts:
+                snap = cand
+                active_sid = search_id
+        if snap is None and cache_key in _SEARCH_KEY_INDEX:
+            existing_sid = _SEARCH_KEY_INDEX[cache_key]
+            cand = _SEARCH_SNAPSHOTS.get(existing_sid)
+            if cand and float(cand.get("expires_at", 0)) > now_ts:
+                snap = cand
+                active_sid = existing_sid
+        if snap is not None:
+            snap["last_used"] = now_ts
+            snap["hits"] = int(snap.get("hits", 0)) + 1
+            _SEARCH_CACHE_STATS["hits"] += 1
+            matched_ids = snap["ids"]
+            from_cache = True
+            ttl_rem = max(1, int(float(snap["expires_at"]) - now_ts))
+
+    if matched_ids is None:
+        index_rows = _load_student_index_cached(conn, db_key)
+        q_tokens = [t for t in re.split(r"\s+", q_norm) if t]
+        scored: List[Tuple[float, str, int]] = []
+        for r in index_rows:
+            if cls_norm and str(r.get("school_class") or "").strip().lower() != cls_norm:
+                continue
+            if bch_norm and str(r.get("batch") or "").strip().lower() != bch_norm:
+                continue
+            if st_norm and str(r.get("status") or "Active").strip().lower() != st_norm:
+                continue
+            if gen_norm and str(r.get("gender") or "").strip().lower() != gen_norm:
+                continue
+            if not q_norm:
+                scored.append((100.0, str(r.get("name") or ""), int(r["id"])))
+            else:
+                sc = _typo_match_score(
+                    q_norm,
+                    q_tokens,
+                    (
+                        str(r.get("name") or ""),
+                        str(r.get("username") or ""),
+                        str(r.get("admission_number") or ""),
+                        str(r.get("roll_number") or ""),
+                        str(r.get("father_name") or ""),
+                        str(r.get("phone") or ""),
+                        str(r.get("email") or ""),
+                        str(r.get("school_class") or ""),
+                        str(r.get("batch") or ""),
+                    ),
+                )
+                if sc > 0:
+                    scored.append((sc, str(r.get("name") or "").lower(), int(r["id"])))
+        scored.sort(key=lambda x: (-x[0], x[1], x[2]))
+        matched_ids = [x[2] for x in scored]
+        active_sid = f"sr_{py_secrets.token_urlsafe(8)}"
+        with _SEARCH_CACHE_LOCK:
+            _SEARCH_CACHE_STATS["misses"] += 1
+            _SEARCH_SNAPSHOTS[active_sid] = {
+                "ids": matched_ids,
+                "cache_key": cache_key,
+                "db_path": db_key,
+                "query": q_norm,
+                "created_at": now_ts,
+                "last_used": now_ts,
+                "expires_at": now_ts + SEARCH_CACHE_TTL_SEC,
+                "hits": 0,
+            }
+            _SEARCH_KEY_INDEX[cache_key] = active_sid
+
+    total = len(matched_ids)
+    total_pages = max(1, (total + per - 1) // per)
+    cur = max(1, min(total_pages, req_page))
+    offset = (cur - 1) * per
+    page_ids = matched_ids[offset : offset + per]
+
+    items: List[Dict[str, Any]] = []
+    if page_ids:
+        ph = ",".join("?" for _ in page_ids)
+        rows_by_id = {
+            int(r["id"]): dict(r)
+            for r in conn.execute(f"SELECT * FROM students WHERE id IN ({ph})", page_ids).fetchall()
+        }
+        items = [rows_by_id[sid] for sid in page_ids if sid in rows_by_id]
+
+    return {
+        "items": items,
+        "page": cur,
+        "per_page": per,
+        "total": total,
+        "total_pages": total_pages,
+        "has_prev": cur > 1,
+        "has_next": cur < total_pages,
+        "first_page": 1,
+        "last_page": total_pages,
+        "page_numbers": build_page_numbers(cur, total_pages),
+        "start_index": (offset + 1) if total > 0 else 0,
+        "end_index": min(total, offset + len(items)),
+        "search_id": active_sid,
+        "from_cache": from_cache,
+        "cache_ttl_sec": ttl_rem,
+    }
+
+
+def search_rows_cached(
+    scope: str,
+    rows: Sequence[Any],
+    *,
+    query: str = "",
+    fields: Sequence[str] = ("name", "full_name", "username", "phone", "email"),
+    page: int = 1,
+    per_page: int = DEFAULT_PAGE_SIZE,
+    search_id: str = "",
+    id_key: str = "id",
+) -> Dict[str, Any]:
+    """Generic 5-minute cached typo-search + 15-record pagination for teachers, fees, logs, admit cards, etc."""
+    q_norm = (query or "").strip().lower()
+    per = max(1, min(100, int(per_page or DEFAULT_PAGE_SIZE)))
+    req_page = max(1, int(page or 1))
+    all_items = [dict(r) if not isinstance(r, dict) else r for r in rows]
+
+    if not q_norm:
+        pg = paginate_items(all_items, page=req_page, per_page=per)
+        pg["search_id"] = ""
+        pg["from_cache"] = False
+        pg["cache_ttl_sec"] = 0
+        return pg
+
+    db_key = os.path.abspath(get_db_path())
+    cache_key = (scope, db_key, len(all_items), q_norm)
+    now_ts = time.time()
+    by_id = {r.get(id_key, idx): r for idx, r in enumerate(all_items)}
+    matched_keys: Optional[List[Any]] = None
+    active_sid = ""
+    from_cache = False
+    ttl_rem = int(SEARCH_CACHE_TTL_SEC)
+
+    with _SEARCH_CACHE_LOCK:
+        _prune_search_cache_locked(now_ts)
+        snap = None
+        if search_id and search_id in _SEARCH_SNAPSHOTS:
+            cand = _SEARCH_SNAPSHOTS[search_id]
+            if cand.get("cache_key") == cache_key and float(cand.get("expires_at", 0)) > now_ts:
+                snap = cand
+                active_sid = search_id
+        if snap is None and cache_key in _SEARCH_KEY_INDEX:
+            esid = _SEARCH_KEY_INDEX[cache_key]
+            cand = _SEARCH_SNAPSHOTS.get(esid)
+            if cand and float(cand.get("expires_at", 0)) > now_ts:
+                snap = cand
+                active_sid = esid
+        if snap is not None:
+            snap["last_used"] = now_ts
+            snap["hits"] = int(snap.get("hits", 0)) + 1
+            _SEARCH_CACHE_STATS["hits"] += 1
+            matched_keys = snap["ids"]
+            from_cache = True
+            ttl_rem = max(1, int(float(snap["expires_at"]) - now_ts))
+
+    if matched_keys is None:
+        q_tokens = [t for t in re.split(r"\s+", q_norm) if t]
+        scored: List[Tuple[float, str, Any]] = []
+        for idx, item in enumerate(all_items):
+            sc = _typo_match_score(q_norm, q_tokens, [str(item.get(f) or "") for f in fields])
+            if sc > 0:
+                scored.append((sc, str(item.get("name") or item.get("full_name") or "").lower(), item.get(id_key, idx)))
+        scored.sort(key=lambda x: (-x[0], x[1]))
+        matched_keys = [x[2] for x in scored]
+        active_sid = f"sr_{py_secrets.token_urlsafe(8)}"
+        with _SEARCH_CACHE_LOCK:
+            _SEARCH_CACHE_STATS["misses"] += 1
+            _SEARCH_SNAPSHOTS[active_sid] = {
+                "ids": matched_keys,
+                "cache_key": cache_key,
+                "db_path": db_key,
+                "query": q_norm,
+                "created_at": now_ts,
+                "last_used": now_ts,
+                "expires_at": now_ts + SEARCH_CACHE_TTL_SEC,
+                "hits": 0,
+            }
+            _SEARCH_KEY_INDEX[cache_key] = active_sid
+
+    filtered_items = [by_id[k] for k in matched_keys if k in by_id]
+    pg = paginate_items(filtered_items, page=req_page, per_page=per)
+    pg["search_id"] = active_sid
+    pg["from_cache"] = from_cache
+    pg["cache_ttl_sec"] = ttl_rem
+    return pg
+
+
+def mask_sensitive(val: Any, show_last: int = 4) -> str:
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    if len(s) <= show_last:
+        return "*" * len(s)
+    return ("*" * (len(s) - show_last)) + s[-show_last:]
+
+
+def fuzzy_search_rows(
+    rows: Sequence[Any],
+    query: str,
+    fields: Sequence[str] = ("name", "username", "admission_number", "roll_number", "father_name", "phone", "school_class", "batch"),
+    limit: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    q = (query or "").strip().lower()
+    items = [dict(r) if not isinstance(r, dict) else r for r in rows]
+    if not q:
+        return items[:limit] if limit else items
+    q_tokens = [t for t in re.split(r"\s+", q) if t]
+    scored: List[Tuple[float, Dict[str, Any]]] = []
+    for item in items:
+        best = _typo_match_score(q, q_tokens, [str(item.get(f) or "") for f in fields])
+        if best > 0:
+            scored.append((best, item))
+    scored.sort(key=lambda x: (-x[0], str(x[1].get("name") or x[1].get("full_name") or "")))
+    out = [x[1] for x in scored]
+    return out[:limit] if limit else out
+
+
+def paginate_items(items: Sequence[Any], page: int = 1, per_page: int = DEFAULT_PAGE_SIZE) -> Dict[str, Any]:
+    total = len(items)
+    per = max(1, min(100, int(per_page or DEFAULT_PAGE_SIZE)))
+    total_pages = max(1, (total + per - 1) // per)
+    cur = max(1, min(total_pages, int(page or 1)))
+    start = (cur - 1) * per
+    sliced = list(items[start : start + per])
+    return {
+        "items": sliced,
+        "page": cur,
+        "per_page": per,
+        "total": total,
+        "total_pages": total_pages,
+        "has_prev": cur > 1,
+        "has_next": cur < total_pages,
+        "first_page": 1,
+        "last_page": total_pages,
+        "page_numbers": build_page_numbers(cur, total_pages),
+        "start_index": (start + 1) if total > 0 else 0,
+        "end_index": min(total, start + len(sliced)),
+        "search_id": "",
+        "from_cache": False,
+        "cache_ttl_sec": 0,
+    }
+
+
+# ------------------------------------------------------------------------------
+# Admission Number, Roll Number & PURE-INTEGER Admit Card Exam Roll Number
+# ------------------------------------------------------------------------------
+def get_session_year_prefix(academic_session: Optional[str] = None) -> str:
+    sess = (academic_session or "").strip() or get_default_academic_session()
+    m = re.match(r"^(\d{4})", sess)
+    if m:
+        return m.group(1)[-2:]
+    return str(now_in_timezone().year)[-2:]
+
+
+def generate_next_admission_number(conn: Any, academic_session: Optional[str] = None) -> str:
+    """Preview the next unique 5-digit TEXT admission number (00001-99999)."""
+    from app.services.admission_numbers import peek_next_admission_number
+    return peek_next_admission_number(conn, tenant_id=1)
+
+
+def check_admission_number_available(
+    conn: Any,
+    admission_number: Any,
+    exclude_student_id: Optional[int] = None,
+) -> Tuple[bool, str]:
+    """Validate 5-digit format and uniqueness without leaking existing student names."""
+    from app.services.admission_numbers import validate_admission_number
+    adm, err = validate_admission_number(admission_number, required=True)
+    if err:
+        return False, err
+    sql = "SELECT id FROM students WHERE TRIM(COALESCE(admission_number,'')) = ?"
+    params: List[Any] = [adm]
+    if exclude_student_id:
+        sql += " AND id != ?"
+        params.append(int(exclude_student_id))
+    hit = conn.execute(sql + " LIMIT 1", params).fetchone()
+    if hit:
+        return False, "This admission number is already assigned."
+    pend_hit = conn.execute(
+        "SELECT id FROM pending_registrations WHERE status='Pending' AND TRIM(COALESCE(admission_number,'')) = ? LIMIT 1",
+        (adm,),
+    ).fetchone()
+    if pend_hit:
+        return False, "This admission number is already reserved by a pending application."
+    return True, f"Admission number '{adm}' is available."
+
+
+def check_roll_number_available(
+    conn: Any,
+    school_class: str,
+    batch: str,
+    roll_number: Any,
+    exclude_student_id: Optional[int] = None,
+) -> Tuple[bool, str]:
+    """Enforce unique roll number per Class + Section/Batch across active students."""
+    cls = (school_class or "").strip()
+    bch = (batch or "").strip()
+    rn = str(roll_number or "").strip()
+    if not rn:
+        return False, "Roll number cannot be blank."
+    if not cls:
+        return True, f"Roll number '{rn}' is available."
+    sql = """
+        SELECT id, name FROM students
+        WHERE COALESCE(status, 'Active') = 'Active'
+          AND LOWER(TRIM(COALESCE(school_class, ''))) = LOWER(?)
+          AND LOWER(TRIM(COALESCE(batch, ''))) = LOWER(?)
+          AND LOWER(TRIM(COALESCE(roll_number, ''))) = LOWER(?)
+    """
+    params: List[Any] = [cls, bch, rn]
+    if exclude_student_id:
+        sql += " AND id != ?"
+        params.append(int(exclude_student_id))
+    hit = conn.execute(sql + " LIMIT 1", params).fetchone()
+    if hit:
+        sec_lbl = f"{cls} / {bch}" if bch else cls
+        return False, f"Roll number '{rn}' is already assigned to {hit['name']} in {sec_lbl}."
+    return True, f"Roll number '{rn}' is available."
+
+
+def generate_next_roll_number(conn: Any, school_class: str, batch: str = "", exclude_student_id: Optional[int] = None) -> str:
+    cls = (school_class or "").strip()
+    bch = (batch or "").strip()
+    if not cls:
+        return "1"
+    sql = """
+        SELECT roll_number FROM students
+        WHERE COALESCE(status, 'Active') = 'Active'
+          AND LOWER(TRIM(COALESCE(school_class,''))) = LOWER(?)
+          AND LOWER(TRIM(COALESCE(batch,''))) = LOWER(?)
+    """
+    params: List[Any] = [cls, bch]
+    if exclude_student_id:
+        sql += " AND id != ?"
+        params.append(int(exclude_student_id))
+    mx = 0
+    used_str = set()
+    for r in conn.execute(sql, params).fetchall():
+        rn = str(r["roll_number"] or "").strip()
+        if rn:
+            used_str.add(rn.lower())
+        if rn.isdigit():
+            mx = max(mx, int(rn))
+    nxt = mx + 1
+    while str(nxt) in used_str:
+        nxt += 1
+    return str(nxt)
+
+
+def reorder_class_rolls_alphabetically(conn: Any, school_class: str, batch: str = "") -> int:
+    """
+    Re-assign sequential unique roll numbers (1..N) in alphabetical order of student name
+    for the target Class + Section/Batch. Intended strictly for April Academic Promotion.
+    """
+    cls = (school_class or "").strip()
+    bch = (batch or "").strip()
+    if not cls:
+        return 0
+    rows = conn.execute(
+        """
+        SELECT id FROM students
+        WHERE COALESCE(status, 'Active') = 'Active'
+          AND LOWER(TRIM(COALESCE(school_class,''))) = LOWER(?)
+          AND LOWER(TRIM(COALESCE(batch,''))) = LOWER(?)
+        ORDER BY LOWER(TRIM(COALESCE(name,''))) ASC, id ASC
+        """,
+        (cls, bch),
+    ).fetchall()
+    now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+    for idx, r in enumerate(rows, start=1):
+        conn.execute("UPDATE students SET roll_number = ?, updated_at = ? WHERE id = ?", (str(idx), now_str, int(r["id"])))
+    return len(rows)
+
+
+def _extract_exam_year_4(conn: Any, exam_row: Dict[str, Any]) -> str:
+    """Resolve 4-digit exam year from subject schedule dates, exam date, session, or current year."""
+    sub_dt = conn.execute(
+        "SELECT MIN(exam_date) AS d FROM exam_subjects WHERE exam_id = ? AND TRIM(COALESCE(exam_date, '')) != ''",
+        (int(exam_row["id"]),),
+    ).fetchone()
+    candidates = [
+        (sub_dt["d"] if sub_dt else ""),
+        exam_row.get("exam_date") or "",
+        exam_row.get("academic_session") or "",
+    ]
+    for c in candidates:
+        m = re.search(r"(20\d{2}|19\d{2})", str(c or ""))
+        if m:
+            return m.group(1)
+    return str(now_in_timezone().year)
+
+
+def generate_exam_roll_number(conn: Any, exam_row: Dict[str, Any], student_row: Dict[str, Any]) -> str:
+    """
+    Generate a UNIQUE, PURE-INTEGER (digits ONLY, ZERO alphabets) Admit Card Exam Roll Number
+    strictly from `exam_year` + `admission_number`.
+      Example: exam_year=2026, admission_number=26001 -> "202626001"
+      On multi-exam collision in same year: "20260226001" (exam_year + exam_id + admission_number)
+    """
+    year4 = _extract_exam_year_4(conn, exam_row)
+    adm_digits = digits_only(student_row.get("admission_number"))
+    if not adm_digits:
+        adm_digits = f"{int(student_row['id']):05d}"
+
+    base_candidate = f"{year4}{adm_digits}"
+    if not conn.execute("SELECT 1 FROM exam_admit_cards WHERE exam_roll_number = ?", (base_candidate,)).fetchone():
+        return base_candidate
+
+    exam_id = int(exam_row["id"])
+    second_candidate = f"{year4}{exam_id:02d}{adm_digits}"
+    if not conn.execute("SELECT 1 FROM exam_admit_cards WHERE exam_roll_number = ?", (second_candidate,)).fetchone():
+        return second_candidate
+
+    seq = 1
+    while True:
+        cand = f"{year4}{exam_id:02d}{adm_digits}{seq}"
+        if not conn.execute("SELECT 1 FROM exam_admit_cards WHERE exam_roll_number = ?", (cand,)).fetchone():
+            return cand
+        seq += 1
+
+
+# ------------------------------------------------------------------------------
+# Fee Collection Service (Candidate Receipt + Auto Digital Office Copy Archive)
+# ------------------------------------------------------------------------------
+def _lookup_collector_signature(conn: Any, role: str, actor_id: int) -> str:
+    """Return ONLY the fee submitter's own uploaded signature filename (never Principal fallback)."""
+    r = (role or "").strip().lower()
+    uid = int(actor_id or 0)
+    if not uid:
+        return ""
+    tbl = "teachers" if r == "teacher" else ("admins" if r == "admin" else "")
+    if not tbl:
+        return ""
+    try:
+        row = conn.execute(f"SELECT signature_path FROM {tbl} WHERE id = ?", (uid,)).fetchone()
+        return str(row["signature_path"] or "").strip() if row else ""
+    except Exception:
+        return ""
+
+
+def get_fee_row_with_student(conn: Any, fee_id: int) -> Optional[Dict[str, Any]]:
+    row = conn.execute(
+        """
+        SELECT f.*, s.name, s.username, s.father_name, s.school_class, s.batch,
+               s.roll_number, s.admission_number, s.phone, s.email
+        FROM fees f
+        JOIN students s ON s.id = f.student_id
+        WHERE f.id = ?
+        """,
+        (int(fee_id),),
+    ).fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    # Consolidate linked rows if this receipt belongs to a combined multi-month payment
+    grp = str(d.get("receipt_group_id") or "").strip()
+    rcpt = str(d.get("receipt_no") or "").strip()
+    siblings = []
+    if grp:
+        siblings = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM fees WHERE student_id = ? AND receipt_group_id = ? AND status = 'Paid' ORDER BY id ASC",
+                (int(d["student_id"]), grp),
+            ).fetchall()
+        ]
+    elif rcpt:
+        siblings = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM fees WHERE student_id = ? AND receipt_no = ? AND status = 'Paid' ORDER BY id ASC",
+                (int(d["student_id"]), rcpt),
+            ).fetchall()
+        ]
+    if len(siblings) > 1:
+        months_list = [str(s.get("month_year") or "").strip() for s in siblings if s.get("month_year")]
+        d["covered_months"] = ", ".join(months_list)
+        d["month_year"] = d["covered_months"]
+        d["amount"] = round(sum(float(s.get("amount") or 0.0) for s in siblings), 2)
+        d["tuition_fee"] = round(sum(float(s.get("tuition_fee") or 0.0) for s in siblings), 2)
+        d["bus_fee"] = round(sum(float(s.get("bus_fee") or 0.0) for s in siblings), 2)
+        d["combined_total"] = d["amount"]
+        d["linked_months"] = months_list
+    else:
+        cov = str(d.get("covered_months") or "").strip()
+        d["linked_months"] = [x.strip() for x in cov.split(",") if x.strip()] if cov else [str(d.get("month_year") or "")]
+        if not d.get("combined_total"):
+            d["combined_total"] = float(d.get("amount") or 0.0)
+
+    d["collector_signature_path"] = _lookup_collector_signature(
+        conn,
+        str(d.get("collected_by_role") or d.get("updated_by_role") or ""),
+        int(d.get("collected_by_id") or 0),
+    )
+    return d
+
+
+def collect_fee_payment(
+    conn: Any,
+    *,
+    student_id: int,
+    month_years: List[str],
+    tuition_fee: float,
+    bus_fee: float = 0.0,
+    combined_mode: bool = False,
+    payment_mode: str = "Cash",
+    payment_date: Optional[str] = None,
+    receipt_no: str = "",
+    notes: str = "",
+    actor_name: str = "Admin",
+    actor_role: str = "Admin",
+    actor_id: Optional[int] = None,
+    base_url: str = "",
+    teacher_id: Optional[int] = None,
+) -> Tuple[bool, str, List[Dict[str, Any]]]:
+    """
+    Record single or combined multi-month (including cross-year, e.g. Dec 2026 + Jan 2027)
+    fee payments linked under ONE single unified Receipt Number & Verification Token.
+    - When `combined_mode=True` (or multiple months submitted with a combined lump sum):
+      `tuition_fee` and `bus_fee` represent the COMBINED TOTAL across all selected months
+      and are allocated cleanly across the linked monthly rows so ledger totals remain exact.
+    - When `combined_mode=False`: `tuition_fee` & `bus_fee` are per-month amounts, still
+      linked under ONE single consolidated receipt covering all selected months.
+    - Office copy PDFs are NO LONGER written to disk; all copies (Student / Both / Office)
+      are generated dynamically on demand directly from SQLite.
+    """
+    now = now_in_timezone()
+    now_str = now.strftime("%Y-%m-%d %H:%M:%S")
+    pay_dt = (payment_date or now.strftime("%Y-%m-%d")).strip()[:10]
+    periods = list(dict.fromkeys(p.strip() for p in month_years if p and p.strip()))
+    if not student_id or not periods:
+        return False, "Select a valid student and at least one fee period.", []
+
+    tuition_in = max(0.0, safe_float(tuition_fee, 0.0))
+    bus_in = max(0.0, safe_float(bus_fee, 0.0))
+    n_months = len(periods)
+
+    if combined_mode:
+        combined_tuition = round(tuition_in, 2)
+        combined_bus = round(bus_in, 2)
+    else:
+        combined_tuition = round(tuition_in * n_months, 2)
+        combined_bus = round(bus_in * n_months, 2)
+
+    combined_total = round(combined_tuition + combined_bus, 2)
+    if combined_total <= 0:
+        return False, "Fee amount must be greater than zero.", []
+
+    stu = conn.execute("SELECT * FROM students WHERE id = ?", (int(student_id),)).fetchone()
+    if not stu:
+        return False, "Student not found.", []
+
+    cfg = get_institute_config()
+    prefix = "".join(ch.upper() for ch in (cfg.get("INSTITUTE_NAME") or "AS") if ch.isalnum())[:4] or "AS"
+    single_rcpt = (receipt_no or "").strip() or f"{prefix}-{now.strftime('%Y%m%d%H%M%S')}-{student_id}"
+    group_id = f"GRP-{single_rcpt}"
+    covered_str = ", ".join(periods)
+    coll_role = "teacher" if (teacher_id or str(actor_role).lower() == "teacher") else "admin"
+    coll_id = int(teacher_id or actor_id or 0)
+
+    # Split combined total across N linked month rows cleanly so sum(rows) == combined_total
+    per_t = round(combined_tuition / n_months, 2)
+    per_b = round(combined_bus / n_months, 2)
+
+    first_fee_id: Optional[int] = None
+    shared_v_tok = ""
+    fee_ids: List[int] = []
+
+    for idx, period in enumerate(periods):
+        if idx == n_months - 1:
+            row_t = round(combined_tuition - per_t * (n_months - 1), 2)
+            row_b = round(combined_bus - per_b * (n_months - 1), 2)
+        else:
+            row_t = per_t
+            row_b = per_b
+        row_amt = round(row_t + row_b, 2)
+
+        existing = conn.execute(
+            "SELECT id, verify_token FROM fees WHERE student_id = ? AND month_year = ?",
+            (int(student_id), period),
+        ).fetchone()
+        if existing:
+            fee_id = int(existing["id"])
+            if not shared_v_tok:
+                shared_v_tok = existing["verify_token"] or generate_verify_token("RCP", fee_id)
+            conn.execute(
+                """
+                UPDATE fees
+                SET amount = ?, tuition_fee = ?, bus_fee = ?, status = 'Paid',
+                    payment_date = ?, receipt_no = ?, receipt_group_id = ?,
+                    covered_months = ?, combined_total = ?, verify_token = ?,
+                    office_pdf_path = '', payment_mode = ?, notes = ?,
+                    updated_by = ?, updated_by_role = ?,
+                    collected_by_role = ?, collected_by_id = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    row_amt, row_t, row_b, pay_dt, single_rcpt, group_id,
+                    covered_str, combined_total, shared_v_tok, payment_mode,
+                    notes[:200], actor_name, actor_role, coll_role, coll_id, now_str, fee_id,
+                ),
+            )
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO fees (
+                    student_id, month_year, amount, tuition_fee, bus_fee, status,
+                    payment_date, receipt_no, receipt_group_id, covered_months, combined_total,
+                    verify_token, office_pdf_path, payment_mode, notes,
+                    updated_by, updated_by_role, collected_by_role, collected_by_id,
+                    updated_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, 'Paid', ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    int(student_id), period, row_amt, row_t, row_b, pay_dt,
+                    single_rcpt, group_id, covered_str, combined_total,
+                    shared_v_tok, payment_mode, notes[:200],
+                    actor_name, actor_role, coll_role, coll_id, now_str, now_str,
+                ),
+            )
+            fee_id = int(cur.lastrowid)
+            if not shared_v_tok:
+                shared_v_tok = generate_verify_token("RCP", fee_id)
+            conn.execute("UPDATE fees SET verify_token = ? WHERE id = ?", (shared_v_tok, fee_id))
+
+        if first_fee_id is None:
+            first_fee_id = fee_id
+        fee_ids.append(fee_id)
+
+    # Ensure every linked row has the exact same shared verify_token
+    if shared_v_tok and fee_ids:
+        ph = ",".join("?" for _ in fee_ids)
+        conn.execute(f"UPDATE fees SET verify_token = ? WHERE id IN ({ph})", (shared_v_tok, *fee_ids))
+
+    if teacher_id:
+        conn.execute(
+            "INSERT INTO teacher_activity_log (teacher_id, action_type, detail, created_at) VALUES (?, 'COLLECT_FEE', ?, ?)",
+            (int(teacher_id), f"Collected combined {cfg.get('CURRENCY_SYMBOL', '₹')}{combined_total:,.2f} (Receipt {single_rcpt}) for {stu['name']} ({covered_str})", now_str),
+        )
+    conn.commit()
+    consolidated = get_fee_row_with_student(conn, first_fee_id) if first_fee_id else None
+    created_rows = [consolidated] if consolidated else []
+    sym = cfg.get("CURRENCY_SYMBOL", "₹")
+    return (
+        True,
+        f"Recorded {sym}{combined_total:,.2f} under single Receipt #{single_rcpt} for {stu['name']} ({covered_str}) via {payment_mode}.",
+        created_rows,
+    )
+
+
+# ------------------------------------------------------------------------------
+# Exam Scheduling, Admit Card Release & Attendance-Coupled Marks Entry
+# ------------------------------------------------------------------------------
+def ensure_student_admit_card(
+    conn: Any,
+    exam_row: Dict[str, Any],
+    student_row: Dict[str, Any],
+    seat_no: str = "",
+    room_no: str = "",
+    issued_by: str = "Admin",
+) -> Dict[str, Any]:
+    """Create or fetch an Admit Card with pure-integer Exam Roll Number & Verification Token."""
+    exam_id = int(exam_row["id"])
+    student_id = int(student_row["id"])
+    existing = conn.execute(
+        "SELECT * FROM exam_admit_cards WHERE exam_id = ? AND student_id = ?",
+        (exam_id, student_id),
+    ).fetchone()
+    if existing:
+        ex_d = dict(existing)
+        if (seat_no and seat_no != ex_d.get("seat_no")) or (room_no and room_no != ex_d.get("room_no")):
+            conn.execute(
+                "UPDATE exam_admit_cards SET seat_no = ?, room_no = ? WHERE id = ?",
+                (seat_no or ex_d.get("seat_no", ""), room_no or ex_d.get("room_no", ""), ex_d["id"]),
+            )
+            ex_d["seat_no"] = seat_no or ex_d.get("seat_no", "")
+            ex_d["room_no"] = room_no or ex_d.get("room_no", "")
+        return ex_d
+
+    exam_roll = generate_exam_roll_number(conn, exam_row, student_row)
+    verify_token = generate_verify_token("ADM", exam_id * 100000 + student_id)
+    while conn.execute("SELECT 1 FROM exam_admit_cards WHERE verify_token = ?", (verify_token,)).fetchone():
+        verify_token = generate_verify_token("ADM", exam_id * 100000 + student_id)
+    now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+    conn.execute(
+        """
+        INSERT INTO exam_admit_cards (exam_id, student_id, exam_roll_number, verify_token, seat_no, room_no, issued_by, issued_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (exam_id, student_id, exam_roll, verify_token, seat_no.strip(), room_no.strip(), issued_by, now_str),
+    )
+    row = conn.execute(
+        "SELECT * FROM exam_admit_cards WHERE exam_id = ? AND student_id = ?",
+        (exam_id, student_id),
+    ).fetchone()
+    return dict(row)
+
+
+def parse_exam_target_classes(exam_row: Dict[str, Any]) -> List[str]:
+    """Return list of target classes for an exam (supports multi-class `target_classes` + legacy `target_class`)."""
+    raw_multi = str(exam_row.get("target_classes") or "").strip()
+    raw_single = str(exam_row.get("target_class") or "").strip()
+    classes: List[str] = []
+    for chunk in (raw_multi + "," + raw_single).split(","):
+        c = chunk.strip()
+        if c and c.lower() not in {x.lower() for x in classes}:
+            classes.append(c)
+    return classes
+
+
+def get_exam_eligible_students(
+    conn: Any,
+    exam_row: Dict[str, Any],
+    school_class: str = "",
+    batch: str = "",
+) -> List[Dict[str, Any]]:
+    """Fetch active students eligible for an exam across single or multiple target classes."""
+    sql = "SELECT * FROM students WHERE COALESCE(status, 'Active') = 'Active'"
+    params: List[Any] = []
+    if school_class and school_class.strip():
+        sql += " AND LOWER(TRIM(COALESCE(school_class,''))) = LOWER(?)"
+        params.append(school_class.strip())
+    else:
+        target_cls_list = parse_exam_target_classes(exam_row)
+        if target_cls_list:
+            ph = ",".join("LOWER(?)" for _ in target_cls_list)
+            sql += f" AND LOWER(TRIM(COALESCE(school_class,''))) IN ({ph})"
+            params.extend(target_cls_list)
+    eff_batch = (batch or exam_row.get("target_batch") or "").strip()
+    if eff_batch:
+        sql += " AND LOWER(TRIM(COALESCE(batch,''))) = LOWER(?)"
+        params.append(eff_batch)
+    sql += " ORDER BY school_class ASC, CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC, id ASC"
+    return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def generate_seating_exam_roll_number(
+    conn: Any,
+    exam_row: Dict[str, Any],
+    room_seq: int,
+    seat_seq: int,
+    used_rolls: set,
+) -> str:
+    """
+    Generate a UNIQUE, PURE-NUMERIC Exam Roll Number derived directly from the seating plan:
+      Format: YY + ExamID(2) + RoomSeq(2) + SeatSeq(3)  (e.g. '260101001', '260102001')
+    Zero alphabets; gives each room a clean continuous roll range for notice boards.
+    """
+    year4 = _extract_exam_year_4(conn, exam_row)
+    yy = year4[-2:]
+    exam_id = int(exam_row["id"])
+    base = f"{yy}{exam_id:02d}{int(room_seq):02d}{int(seat_seq):03d}"
+    if base not in used_rolls and not conn.execute(
+        "SELECT 1 FROM exam_admit_cards WHERE exam_roll_number = ? AND exam_id != ?",
+        (base, exam_id),
+    ).fetchone():
+        used_rolls.add(base)
+        return base
+    suffix = 1
+    while True:
+        cand = f"{base}{suffix}"
+        if cand not in used_rolls and not conn.execute(
+            "SELECT 1 FROM exam_admit_cards WHERE exam_roll_number = ? AND exam_id != ?",
+            (cand, exam_id),
+        ).fetchone():
+            used_rolls.add(cand)
+            return cand
+        suffix += 1
+
+
+def _shuffle_pool_by_class_policy(
+    students: List[Dict[str, Any]],
+    class_mixing: str,
+    rng: random.Random,
+) -> List[Dict[str, Any]]:
+    """
+    Randomly permute students according to class mixing policy.
+    GUARANTEE: Never ordered purely by admission_number, name, or roll_number.
+    """
+    if len(students) <= 1:
+        return list(students)
+
+    pool = list(students)
+    mode = (class_mixing or "mix_classes_interleaved").strip().lower()
+
+    if mode == "fully_random":
+        rng.shuffle(pool)
+        return pool
+
+    by_cls: Dict[str, List[Dict[str, Any]]] = {}
+    for st in pool:
+        k = (st.get("school_class") or "General").strip() or "General"
+        by_cls.setdefault(k, []).append(st)
+    for bucket in by_cls.values():
+        rng.shuffle(bucket)
+
+    cls_keys = list(by_cls.keys())
+    rng.shuffle(cls_keys)
+
+    if mode == "class_grouped_shuffled":
+        out: List[Dict[str, Any]] = []
+        for ck in cls_keys:
+            out.extend(by_cls[ck])
+        return out
+
+    # Default: `mix_classes_interleaved` — anti-adjacent round-robin across randomly ordered class buckets
+    # Always pulls next from the largest remaining class bucket that differs from previous student's class!
+    out = []
+    last_cls = None
+    while any(by_cls.values()):
+        non_empty = [ck for ck, b in by_cls.items() if b]
+        # Prefer classes different from last_cls; prioritize larger buckets with random tie-break
+        alt = [ck for ck in non_empty if ck != last_cls]
+        candidates = alt if alt else non_empty
+        candidates.sort(key=lambda ck: (-len(by_cls[ck]), rng.random()))
+        picked = candidates[0]
+        out.append(by_cls[picked].pop())
+        last_cls = picked
+    return out
+
+
+def generate_exam_seating_plan(
+    conn: Any,
+    exam_id: int,
+    *,
+    gender_policy: str = "mixed_gender",
+    class_mixing: str = "mix_classes_interleaved",
+    shuffle_seed: str = "",
+    selected_room_ids: Optional[List[int]] = None,
+    class_line_order: Optional[List[str]] = None,
+    actor_name: str = "Admin",
+) -> Tuple[bool, str, Dict[str, Any]]:
+    """
+    Randomized Multi-Class & Gender-Controlled Exam Seating Plan Generator.
+    Supports per-room Bench Rows, Bench Columns, Students Per Bench (`seats_per_bench`),
+    and selective room inclusion (`include_in_shuffle`).
+    Also supports line-based class seating modes (`class_seat_line_same_col` and
+    `class_bench_col_line`) so students of the same class sit ONE BEHIND ANOTHER
+    along a vertical line for effortless question-paper distribution while remaining
+    randomly shuffled within each class.
+    Assigns every eligible student to a Room + Bench (Row, Col, Seat) and a UNIQUE PURE-NUMERIC
+    seating-based Exam Roll Number (`YY + ExamID(2) + RoomSeq(2) + SeatSeq(3)`).
+    """
+    exam = conn.execute("SELECT * FROM exams WHERE id = ?", (int(exam_id),)).fetchone()
+    if not exam:
+        return False, "Exam not found.", {}
+    exam_d = dict(exam)
+
+    if selected_room_ids is not None:
+        sel_set = {int(x) for x in selected_room_ids if int(x) > 0}
+        all_r = conn.execute("SELECT id FROM exam_rooms WHERE exam_id = ?", (int(exam_id),)).fetchall()
+        for rr in all_r:
+            rid = int(rr["id"])
+            conn.execute(
+                "UPDATE exam_rooms SET include_in_shuffle = ? WHERE id = ?",
+                (1 if rid in sel_set else 0, rid),
+            )
+
+    rooms = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM exam_rooms WHERE exam_id = ? AND COALESCE(include_in_shuffle, 1) = 1 ORDER BY sort_order ASC, id ASC",
+            (int(exam_id),),
+        ).fetchall()
+    ]
+    if not rooms:
+        return False, "Select or configure at least one exam room (included in shuffle) before generating the seating plan.", {}
+
+    students = get_exam_eligible_students(conn, exam_d)
+    if not students:
+        return False, "No active eligible students found for this exam's target class(es).", {}
+
+    def _room_effective_cap(r: Dict[str, Any]) -> int:
+        br = max(1, int(r.get("bench_rows") or 6))
+        bc = max(1, int(r.get("bench_cols") or 5))
+        spb = max(1, min(4, int(r.get("seats_per_bench") or 1)))
+        raw_cap = int(r.get("capacity") or 0)
+        geom_cap = br * bc * spb
+        return max(1, min(raw_cap, geom_cap) if raw_cap > 0 else geom_cap)
+
+    total_cap = sum(_room_effective_cap(r) for r in rooms)
+    if total_cap < len(students):
+        return (
+            False,
+            f"Insufficient seating capacity: {len(students)} eligible students require at least {len(students)} seats, but the {len(rooms)} selected shuffle room(s) only hold {total_cap}. Add/select another room or increase rows/cols/seats-per-bench.",
+            {},
+        )
+
+    seed_str = (shuffle_seed or "").strip() or py_secrets.token_hex(6)
+    rng = random.Random(seed_str)
+    g_pol = (gender_policy or "mixed_gender").strip().lower()
+    c_pol = (class_mixing or "mix_classes_interleaved").strip().lower()
+
+    def _is_female(st: Dict[str, Any]) -> bool:
+        return str(st.get("gender") or "").strip().lower() in ("female", "f", "girl", "woman")
+
+    female_pool = _shuffle_pool_by_class_policy([s for s in students if _is_female(s)], c_pol, rng)
+    other_pool = _shuffle_pool_by_class_policy([s for s in students if not _is_female(s)], c_pol, rng)
+    combined_pool = _shuffle_pool_by_class_policy(students, c_pol, rng)
+
+    # Compute effective room capacities & dimensions (with seats_per_bench!)
+    room_slots: List[Dict[str, Any]] = []
+    for idx, rm in enumerate(rooms, start=1):
+        b_rows = max(1, int(rm.get("bench_rows") or 6))
+        b_cols = max(1, int(rm.get("bench_cols") or 5))
+        spb = max(1, min(4, int(rm.get("seats_per_bench") or 1)))
+        cap = _room_effective_cap(rm)
+        if b_rows * b_cols * spb < cap:
+            b_rows = (cap + (b_cols * spb) - 1) // (b_cols * spb)
+        room_slots.append({
+            "room": rm,
+            "room_seq": idx,
+            "rows": b_rows,
+            "cols": b_cols,
+            "spb": spb,
+            "cap": cap,
+            "rule": str(rm.get("gender_rule") or "mixed").strip().lower(),
+            "seats": [],  # list of (bench_row, bench_col, seat_on_bench, student_dict)
+        })
+
+    def _iter_room_positions(rs: Dict[str, Any]):
+        for r_i in range(1, rs["rows"] + 1):
+            for c_i in range(1, rs["cols"] + 1):
+                for sb_i in range(1, rs["spb"] + 1):
+                    yield r_i, c_i, sb_i
+
+    def _fill_room_by_class_lines(rs: Dict[str, Any], pool_list: List[Dict[str, Any]], whole_col_mode: bool) -> List[Dict[str, Any]]:
+        """
+        Place students in `pool_list` into `rs` so each vertical line (one behind one,
+        row 1 -> row N) holds the SAME class with randomized student order.
+          - `whole_col_mode=False` (`class_seat_line_same_col`):
+            Each vertical seat-line `(bench_col, seat_slot)` gets its own class so
+            adjacent seats on the same bench belong to DIFFERENT classes (anti-copy!)
+            while front-to-back in that line is the SAME class (easy paper distribution!).
+          - `whole_col_mode=True` (`class_bench_col_line`):
+            Each entire bench column `bench_col` gets one class front-to-back.
+        Returns leftover students not placed in this room.
+        """
+        if not pool_list or len(rs["seats"]) >= rs["cap"]:
+            return pool_list
+        buckets: Dict[str, List[Dict[str, Any]]] = {}
+        for st in pool_list:
+            ck = (st.get("school_class") or "General").strip() or "General"
+            buckets.setdefault(ck, []).append(st)
+        for b in buckets.values():
+            rng.shuffle(b)
+
+        # Build ordered class sequence honoring admin's `class_line_order` selection first
+        requested = [str(c or "").strip() for c in (class_line_order or []) if str(c or "").strip()]
+        ordered_classes: List[str] = []
+        seen_c = set()
+        for rc in requested:
+            for bk in buckets.keys():
+                if bk.lower() == rc.lower() and bk not in seen_c:
+                    ordered_classes.append(bk)
+                    seen_c.add(bk)
+        remaining_keys = [bk for bk in buckets.keys() if bk not in seen_c]
+        remaining_keys.sort(key=lambda x: (-len(buckets[x]), x.lower()))
+        ordered_classes.extend(remaining_keys)
+        if not ordered_classes:
+            return pool_list
+
+        occ = {(r_i, c_i, sb_i) for r_i, c_i, sb_i, _ in rs["seats"]}
+
+        def _pop_for_class(preferred_cls: str) -> Optional[Dict[str, Any]]:
+            if buckets.get(preferred_cls):
+                return buckets[preferred_cls].pop()
+            # Backfill from largest remaining class so no seat goes wasted
+            non_empty = [ck for ck in ordered_classes if buckets.get(ck)]
+            if not non_empty:
+                return None
+            non_empty.sort(key=lambda ck: -len(buckets[ck]))
+            return buckets[non_empty[0]].pop()
+
+        if whole_col_mode:
+            for c_i in range(1, rs["cols"] + 1):
+                line_cls = ordered_classes[(c_i - 1) % len(ordered_classes)]
+                if not buckets.get(line_cls):
+                    alt = [ck for ck in ordered_classes if buckets.get(ck)]
+                    if not alt:
+                        break
+                    line_cls = max(alt, key=lambda ck: len(buckets[ck]))
+                for r_i in range(1, rs["rows"] + 1):
+                    for sb_i in range(1, rs["spb"] + 1):
+                        if len(rs["seats"]) >= rs["cap"]:
+                            break
+                        if (r_i, c_i, sb_i) in occ:
+                            continue
+                        st = _pop_for_class(line_cls)
+                        if not st:
+                            break
+                        rs["seats"].append((r_i, c_i, sb_i, st))
+                        occ.add((r_i, c_i, sb_i))
+        else:
+            # Seat-line mode: (bench_col, seat_slot) -> vertical line, cycling classes
+            line_idx = 0
+            for c_i in range(1, rs["cols"] + 1):
+                for sb_i in range(1, rs["spb"] + 1):
+                    if len(rs["seats"]) >= rs["cap"]:
+                        break
+                    line_cls = ordered_classes[line_idx % len(ordered_classes)]
+                    line_idx += 1
+                    if not buckets.get(line_cls):
+                        alt = [ck for ck in ordered_classes if buckets.get(ck)]
+                        if not alt:
+                            break
+                        line_cls = max(alt, key=lambda ck: len(buckets[ck]))
+                    for r_i in range(1, rs["rows"] + 1):
+                        if len(rs["seats"]) >= rs["cap"]:
+                            break
+                        if (r_i, c_i, sb_i) in occ:
+                            continue
+                        st = _pop_for_class(line_cls)
+                        if not st:
+                            break
+                        rs["seats"].append((r_i, c_i, sb_i, st))
+                        occ.add((r_i, c_i, sb_i))
+
+        # Return remaining unplaced students
+        leftovers: List[Dict[str, Any]] = []
+        for ck in ordered_classes:
+            leftovers.extend(buckets.get(ck) or [])
+        return leftovers
+
+    if c_pol in ("class_seat_line_same_col", "class_bench_col_line"):
+        whole_col = (c_pol == "class_bench_col_line")
+        if g_pol == "female_separate_rooms":
+            f_rem = list(female_pool)
+            m_rem = list(other_pool)
+            used_for_f = set()
+            for rs in room_slots:
+                if rs["rule"] == "female_only":
+                    f_rem = _fill_room_by_class_lines(rs, f_rem, whole_col)
+                    used_for_f.add(id(rs))
+            for rs in room_slots:
+                if rs["rule"] in ("female_only", "male_only") or not f_rem:
+                    continue
+                f_rem = _fill_room_by_class_lines(rs, f_rem, whole_col)
+                used_for_f.add(id(rs))
+            for rs in room_slots:
+                if rs["rule"] == "male_only":
+                    m_rem = _fill_room_by_class_lines(rs, m_rem, whole_col)
+            for rs in room_slots:
+                if id(rs) in used_for_f or rs["rule"] in ("female_only", "male_only") or not m_rem:
+                    continue
+                m_rem = _fill_room_by_class_lines(rs, m_rem, whole_col)
+            leftover = f_rem + m_rem
+            for rs in room_slots:
+                if not leftover:
+                    break
+                leftover = _fill_room_by_class_lines(rs, leftover, whole_col)
+        else:
+            # Mixed or per-room gender rule with vertical class-lines
+            f_rem = list(female_pool)
+            m_rem = list(other_pool)
+            placed_ids = set()
+            for rs in room_slots:
+                if rs["rule"] == "female_only":
+                    before = len(rs["seats"])
+                    f_rem = _fill_room_by_class_lines(rs, f_rem, whole_col)
+                    for _, _, _, st in rs["seats"][before:]:
+                        placed_ids.add(int(st["id"]))
+                elif rs["rule"] == "male_only":
+                    before = len(rs["seats"])
+                    m_rem = _fill_room_by_class_lines(rs, m_rem, whole_col)
+                    for _, _, _, st in rs["seats"][before:]:
+                        placed_ids.add(int(st["id"]))
+            rem_pool = [s for s in combined_pool if int(s["id"]) not in placed_ids]
+            if g_pol == "separate_rows_same_room":
+                # Keep females in odd rows & others in even rows while respecting line mode via seat backfill
+                fi = 0
+                mi = 0
+                f_list = [s for s in rem_pool if _is_female(s)]
+                m_list = [s for s in rem_pool if not _is_female(s)]
+                for rs in room_slots:
+                    if rs["rule"] in ("female_only", "male_only"):
+                        continue
+                    for r_i, c_i, sb_i in _iter_room_positions(rs):
+                        if len(rs["seats"]) >= rs["cap"]:
+                            break
+                        if r_i % 2 == 1 and fi < len(f_list):
+                            rs["seats"].append((r_i, c_i, sb_i, f_list[fi])); fi += 1
+                        elif r_i % 2 == 0 and mi < len(m_list):
+                            rs["seats"].append((r_i, c_i, sb_i, m_list[mi])); mi += 1
+                        elif fi < len(f_list):
+                            rs["seats"].append((r_i, c_i, sb_i, f_list[fi])); fi += 1
+                        elif mi < len(m_list):
+                            rs["seats"].append((r_i, c_i, sb_i, m_list[mi])); mi += 1
+            else:
+                for rs in room_slots:
+                    if rs["rule"] in ("female_only", "male_only") or not rem_pool:
+                        continue
+                    rem_pool = _fill_room_by_class_lines(rs, rem_pool, whole_col)
+
+    elif g_pol == "female_separate_rooms":
+        f_idx = 0
+        m_idx = 0
+        f_preferred = [rs for rs in room_slots if rs["rule"] == "female_only"]
+        m_preferred = [rs for rs in room_slots if rs["rule"] == "male_only"]
+        neutral = [rs for rs in room_slots if rs["rule"] not in ("female_only", "male_only")]
+
+        def _fill_room_sequential(rs: Dict[str, Any], pool_list: List[Dict[str, Any]], cursor: int) -> int:
+            for r_i, c_i, sb_i in _iter_room_positions(rs):
+                if len(rs["seats"]) >= rs["cap"] or cursor >= len(pool_list):
+                    return cursor
+                rs["seats"].append((r_i, c_i, sb_i, pool_list[cursor]))
+                cursor += 1
+            return cursor
+
+        for rs in f_preferred:
+            f_idx = _fill_room_sequential(rs, female_pool, f_idx)
+        used_for_female = set(id(rs) for rs in f_preferred)
+        for rs in neutral:
+            if f_idx >= len(female_pool):
+                break
+            f_idx = _fill_room_sequential(rs, female_pool, f_idx)
+            used_for_female.add(id(rs))
+        for rs in m_preferred:
+            m_idx = _fill_room_sequential(rs, other_pool, m_idx)
+        for rs in neutral:
+            if id(rs) in used_for_female:
+                continue
+            if m_idx >= len(other_pool):
+                break
+            m_idx = _fill_room_sequential(rs, other_pool, m_idx)
+        if f_idx < len(female_pool) or m_idx < len(other_pool):
+            leftover = female_pool[f_idx:] + other_pool[m_idx:]
+            li = 0
+            for rs in room_slots:
+                if li >= len(leftover):
+                    break
+                occ = {(r_i, c_i, sb_i) for r_i, c_i, sb_i, _ in rs["seats"]}
+                for r_i, c_i, sb_i in _iter_room_positions(rs):
+                    if len(rs["seats"]) >= rs["cap"] or li >= len(leftover):
+                        break
+                    if (r_i, c_i, sb_i) in occ:
+                        continue
+                    rs["seats"].append((r_i, c_i, sb_i, leftover[li]))
+                    occ.add((r_i, c_i, sb_i))
+                    li += 1
+
+    elif g_pol == "separate_rows_same_room":
+        f_idx = 0
+        m_idx = 0
+        for rs in room_slots:
+            for r_i, c_i, sb_i in _iter_room_positions(rs):
+                if len(rs["seats"]) >= rs["cap"]:
+                    break
+                prefer_female = (r_i % 2 == 1)
+                if rs["rule"] == "female_only":
+                    prefer_female = True
+                elif rs["rule"] == "male_only":
+                    prefer_female = False
+                if prefer_female and f_idx < len(female_pool):
+                    rs["seats"].append((r_i, c_i, sb_i, female_pool[f_idx]))
+                    f_idx += 1
+                elif not prefer_female and m_idx < len(other_pool):
+                    rs["seats"].append((r_i, c_i, sb_i, other_pool[m_idx]))
+                    m_idx += 1
+                elif f_idx < len(female_pool):
+                    rs["seats"].append((r_i, c_i, sb_i, female_pool[f_idx]))
+                    f_idx += 1
+                elif m_idx < len(other_pool):
+                    rs["seats"].append((r_i, c_i, sb_i, other_pool[m_idx]))
+                    m_idx += 1
+
+    else:
+        assigned_ids = set()
+        f_idx = 0
+        m_idx = 0
+        for rs in room_slots:
+            if rs["rule"] == "female_only":
+                for r_i, c_i, sb_i in _iter_room_positions(rs):
+                    if len(rs["seats"]) >= rs["cap"] or f_idx >= len(female_pool):
+                        break
+                    st = female_pool[f_idx]
+                    f_idx += 1
+                    rs["seats"].append((r_i, c_i, sb_i, st))
+                    assigned_ids.add(int(st["id"]))
+            elif rs["rule"] == "male_only":
+                for r_i, c_i, sb_i in _iter_room_positions(rs):
+                    if len(rs["seats"]) >= rs["cap"] or m_idx >= len(other_pool):
+                        break
+                    st = other_pool[m_idx]
+                    m_idx += 1
+                    rs["seats"].append((r_i, c_i, sb_i, st))
+                    assigned_ids.add(int(st["id"]))
+        rem_pool = [s for s in combined_pool if int(s["id"]) not in assigned_ids]
+        ri = 0
+        for rs in room_slots:
+            if rs["rule"] in ("female_only", "male_only"):
+                continue
+            for r_i, c_i, sb_i in _iter_room_positions(rs):
+                if len(rs["seats"]) >= rs["cap"] or ri >= len(rem_pool):
+                    break
+                rs["seats"].append((r_i, c_i, sb_i, rem_pool[ri]))
+                ri += 1
+
+    existing_tokens = {
+        int(r["student_id"]): str(r["verify_token"])
+        for r in conn.execute("SELECT student_id, verify_token FROM exam_admit_cards WHERE exam_id = ?", (int(exam_id),)).fetchall()
+    }
+    conn.execute("DELETE FROM exam_admit_cards WHERE exam_id = ?", (int(exam_id),))
+
+    now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+    used_rolls: set = set()
+    assigned_total = 0
+    room_summaries: List[Dict[str, Any]] = []
+
+    for rs in room_slots:
+        rm = rs["room"]
+        r_no = str(rm["room_no"])
+        r_id = int(rm["id"])
+        r_seq = int(rs["room_seq"])
+        spb = int(rs["spb"])
+        rolls_in_room: List[str] = []
+        for s_idx, (b_row, b_col, sb_i, stu) in enumerate(rs["seats"], start=1):
+            sid = int(stu["id"])
+            exam_roll = generate_seating_exam_roll_number(conn, exam_d, r_seq, s_idx, used_rolls)
+            v_tok = existing_tokens.get(sid) or generate_verify_token("ADM", int(exam_id) * 100000 + sid)
+            while conn.execute("SELECT 1 FROM exam_admit_cards WHERE verify_token = ?", (v_tok,)).fetchone():
+                v_tok = generate_verify_token("ADM", int(exam_id) * 100000 + sid)
+            seat_label = f"R{b_row}C{b_col}-S{sb_i}" if spb > 1 else f"R{b_row}C{b_col}"
+            conn.execute(
+                """
+                INSERT INTO exam_admit_cards (
+                    exam_id, student_id, exam_roll_number, verify_token,
+                    seat_no, room_no, room_id, seat_index, bench_row, bench_col,
+                    gender_snapshot, class_snapshot, issued_by, issued_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    int(exam_id), sid, exam_roll, v_tok,
+                    seat_label, r_no, r_id, s_idx, b_row, b_col,
+                    str(stu.get("gender") or ""), str(stu.get("school_class") or ""),
+                    actor_name, now_str,
+                ),
+            )
+            rolls_in_room.append(exam_roll)
+            assigned_total += 1
+        room_summaries.append({
+            "room_id": r_id,
+            "room_no": r_no,
+            "room_name": rm.get("room_name") or "",
+            "assigned": len(rolls_in_room),
+            "capacity": rs["cap"],
+            "bench_rows": rs["rows"],
+            "bench_cols": rs["cols"],
+            "seats_per_bench": spb,
+            "roll_start": rolls_in_room[0] if rolls_in_room else "-",
+            "roll_end": rolls_in_room[-1] if rolls_in_room else "-",
+        })
+
+    conn.execute(
+        "UPDATE exams SET seating_mode = ?, gender_policy = ?, shuffle_seed = ? WHERE id = ?",
+        (c_pol, g_pol, seed_str, int(exam_id)),
+    )
+    conn.commit()
+    return (
+        True,
+        f"Seating plan generated for {assigned_total} student(s) across {len(room_slots)} shuffled room(s) with unique numeric roll numbers.",
+        {"assigned": assigned_total, "rooms": room_summaries, "shuffle_seed": seed_str},
+    )
+
+
+def build_seating_plan_views(conn: Any, exam_id: int) -> Optional[Dict[str, Any]]:
+    """Build structured room-wise multi-seat bench grids & notice-board rosters for UI and Print."""
+    exam = conn.execute("SELECT * FROM exams WHERE id = ?", (int(exam_id),)).fetchone()
+    if not exam:
+        return None
+    exam_d = dict(exam)
+    rooms = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM exam_rooms WHERE exam_id = ? ORDER BY sort_order ASC, id ASC",
+            (int(exam_id),),
+        ).fetchall()
+    ]
+    cards = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT ac.*, s.name, s.father_name, s.school_class, s.batch,
+                   s.gender, s.admission_number, s.roll_number, s.photo
+            FROM exam_admit_cards ac
+            JOIN students s ON s.id = ac.student_id
+            WHERE ac.exam_id = ?
+            ORDER BY COALESCE(ac.room_no, '') ASC, COALESCE(ac.seat_index, 0) ASC, ac.exam_roll_number ASC
+            """,
+            (int(exam_id),),
+        ).fetchall()
+    ]
+
+    room_map: Dict[str, Dict[str, Any]] = {}
+    room_order: List[str] = []
+    for rm in rooms:
+        rno = str(rm["room_no"])
+        room_order.append(rno)
+        room_map[rno] = {
+            "room": rm,
+            "bench_rows": max(1, int(rm.get("bench_rows") or 6)),
+            "bench_cols": max(1, int(rm.get("bench_cols") or 5)),
+            "seats_per_bench": max(1, int(rm.get("seats_per_bench") or 1)),
+            "roster": [],
+        }
+
+    for c in cards:
+        rno = str(c.get("room_no") or "Unassigned")
+        if rno not in room_map:
+            room_order.append(rno)
+            room_map[rno] = {
+                "room": {"id": 0, "room_no": rno, "room_name": rno, "capacity": 60, "bench_rows": 6, "bench_cols": 5, "seats_per_bench": 1, "gender_rule": "mixed", "include_in_shuffle": 1},
+                "bench_rows": 6,
+                "bench_cols": 5,
+                "seats_per_bench": 1,
+                "roster": [],
+            }
+        room_map[rno]["roster"].append(c)
+
+    room_views: List[Dict[str, Any]] = []
+    for rno in room_order:
+        rv = room_map[rno]
+        roster = rv["roster"]
+        if not roster and not int(rv["room"].get("include_in_shuffle", 1)):
+            continue
+        b_rows = rv["bench_rows"]
+        b_cols = rv["bench_cols"]
+        spb = rv["seats_per_bench"]
+        max_r = max([b_rows] + [int(c.get("bench_row") or 0) for c in roster])
+        max_c = max([b_cols] + [int(c.get("bench_col") or 0) for c in roster])
+        # Each bench cell holds a list of candidates seated on that bench (1, 2, or 3 per bench)
+        bench_grid: List[List[List[Dict[str, Any]]]] = [[[] for _ in range(max_c)] for _ in range(max_r)]
+        # Also keep legacy single-item `grid` referencing first student per bench for backward compatibility
+        grid: List[List[Optional[Dict[str, Any]]]] = [[None for _ in range(max_c)] for _ in range(max_r)]
+        class_counts: Dict[str, int] = {}
+        f_cnt = m_cnt = o_cnt = 0
+        for idx, c in enumerate(roster):
+            br = int(c.get("bench_row") or 0)
+            bc = int(c.get("bench_col") or 0)
+            if br >= 1 and bc >= 1:
+                bench_grid[br - 1][bc - 1].append(c)
+                if grid[br - 1][bc - 1] is None:
+                    grid[br - 1][bc - 1] = c
+            else:
+                rr = (idx // max(1, spb)) // max_c
+                cc = (idx // max(1, spb)) % max_c
+                if rr < max_r and cc < max_c:
+                    bench_grid[rr][cc].append(c)
+                    if grid[rr][cc] is None:
+                        grid[rr][cc] = c
+            cls_lbl = c.get("class_snapshot") or c.get("school_class") or "General"
+            class_counts[cls_lbl] = class_counts.get(cls_lbl, 0) + 1
+            g_low = str(c.get("gender_snapshot") or c.get("gender") or "").strip().lower()
+            if g_low in ("female", "f"):
+                f_cnt += 1
+            elif g_low in ("male", "m"):
+                m_cnt += 1
+            else:
+                o_cnt += 1
+
+        rolls = [str(c.get("exam_roll_number") or "") for c in roster if c.get("exam_roll_number")]
+        room_views.append({
+            "room": rv["room"],
+            "room_no": rno,
+            "bench_rows": max_r,
+            "bench_cols": max_c,
+            "seats_per_bench": spb,
+            "bench_grid": bench_grid,
+            "grid": grid,
+            "roster": roster,
+            "count": len(roster),
+            "roll_start": rolls[0] if rolls else "-",
+            "roll_end": rolls[-1] if rolls else "-",
+            "female_count": f_cnt,
+            "male_count": m_cnt,
+            "other_count": o_cnt,
+            "class_counts": class_counts,
+        })
+
+    return {
+        "exam": exam_d,
+        "rooms": room_views,
+        "total_assigned": len(cards),
+        "target_classes": parse_exam_target_classes(exam_d),
+    }
+
+
+def reassign_student_exam_seat(
+    conn: Any,
+    exam_id: int,
+    student_id: int,
+    *,
+    target_room_id: int,
+    bench_row: int,
+    bench_col: int,
+    seat_slot: int = 1,
+    custom_roll_number: str = "",
+    actor_name: str = "Admin",
+) -> Tuple[bool, str]:
+    """
+    Easy fix / swap a candidate's bench seat (`room`, `row`, `col`, `seat_slot`)
+    and optionally set/fix a unique pure-numeric Exam Roll Number.
+    If the target seat is already occupied, atomically swaps positions while keeping
+    both candidates' unique roll numbers intact (unless a custom roll number is given).
+    """
+    eid = int(exam_id)
+    sid = int(student_id)
+    rm_id = int(target_room_id)
+    b_row = int(bench_row)
+    b_col = int(bench_col)
+    s_slot = int(seat_slot or 1)
+
+    ac = conn.execute(
+        "SELECT * FROM exam_admit_cards WHERE exam_id = ? AND student_id = ?",
+        (eid, sid),
+    ).fetchone()
+    if not ac:
+        return False, "No admit card/seat found for this candidate in the selected exam."
+
+    rm = conn.execute(
+        "SELECT * FROM exam_rooms WHERE id = ? AND exam_id = ?",
+        (rm_id, eid),
+    ).fetchone()
+    if not rm:
+        return False, "Selected target room does not exist for this exam."
+
+    max_rows = max(1, int(rm["bench_rows"] or 6))
+    max_cols = max(1, int(rm["bench_cols"] or 5))
+    spb = max(1, min(4, int(rm["seats_per_bench"] or 1)))
+    if not (1 <= b_row <= max_rows):
+        return False, f"Bench row must be between 1 and {max_rows} for room {rm['room_no']}."
+    if not (1 <= b_col <= max_cols):
+        return False, f"Bench column must be between 1 and {max_cols} for room {rm['room_no']}."
+    if not (1 <= s_slot <= spb):
+        return False, f"Seat slot must be between 1 and {spb} for room {rm['room_no']}."
+
+    clean_roll = str(custom_roll_number or "").strip()
+    if clean_roll:
+        if not clean_roll.isdigit() or not (4 <= len(clean_roll) <= 20):
+            return False, "Exam roll number must be 4 to 20 numeric digits only."
+        dup = conn.execute(
+            "SELECT student_id FROM exam_admit_cards WHERE exam_roll_number = ? AND NOT (exam_id = ? AND student_id = ?)",
+            (clean_roll, eid, sid),
+        ).fetchone()
+        if dup:
+            return False, f"Roll number {clean_roll} is already assigned to another candidate."
+    else:
+        clean_roll = str(ac["exam_roll_number"])
+
+    target_room_no = str(rm["room_no"])
+    target_seat_label = f"R{b_row}C{b_col}-S{s_slot}" if spb > 1 else f"R{b_row}C{b_col}"
+    target_seat_index = ((b_row - 1) * max_cols + (b_col - 1)) * spb + s_slot
+
+    occupant = conn.execute(
+        """
+        SELECT * FROM exam_admit_cards
+        WHERE exam_id = ? AND room_id = ? AND bench_row = ? AND bench_col = ? AND seat_no = ?
+          AND student_id != ?
+        """,
+        (eid, rm_id, b_row, b_col, target_seat_label, sid),
+    ).fetchone()
+
+    now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+    if occupant:
+        # Atomic swap between `ac` and `occupant`
+        conn.execute(
+            """
+            UPDATE exam_admit_cards
+            SET room_id = ?, room_no = ?, bench_row = ?, bench_col = ?, seat_no = ?, seat_index = ?, issued_by = ?, issued_at = ?
+            WHERE id = ?
+            """,
+            (
+                ac["room_id"], ac["room_no"], ac["bench_row"], ac["bench_col"],
+                ac["seat_no"], ac["seat_index"], actor_name, now_str, int(occupant["id"]),
+            ),
+        )
+
+    conn.execute(
+        """
+        UPDATE exam_admit_cards
+        SET room_id = ?, room_no = ?, bench_row = ?, bench_col = ?, seat_no = ?, seat_index = ?,
+            exam_roll_number = ?, issued_by = ?, issued_at = ?
+        WHERE id = ?
+        """,
+        (
+            rm_id, target_room_no, b_row, b_col, target_seat_label, target_seat_index,
+            clean_roll, actor_name, now_str, int(ac["id"]),
+        ),
+    )
+    conn.commit()
+    if occupant:
+        return True, (
+            f"Swapped seats cleanly: moved candidate to {target_room_no} Bench {target_seat_label} "
+            f"(Roll {clean_roll}) and moved previous occupant (Roll {occupant['exam_roll_number']}) "
+            f"to {ac['room_no']} Bench {ac['seat_no']}."
+        )
+    return True, f"Updated candidate seat to {target_room_no} Bench {target_seat_label} (Roll {clean_roll})."
+
+
+def auto_assign_exam_teachers_from_db(conn: Any, exam_id: int) -> Dict[str, Any]:
+    """
+    Pull Class Teachers directly from `class_teacher_assignments` and auto-match unassigned
+    `exam_subjects` to active faculty from `teachers.subject`.
+    """
+    exam = conn.execute("SELECT * FROM exams WHERE id = ?", (int(exam_id),)).fetchone()
+    if not exam:
+        return {"class_teachers": [], "subjects_auto_matched": 0}
+    exam_d = dict(exam)
+    target_classes = parse_exam_target_classes(exam_d)
+
+    if target_classes:
+        ph = ",".join("LOWER(?)" for _ in target_classes)
+        ct_rows = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT cta.*, t.full_name, t.username, t.subject, t.phone
+                FROM class_teacher_assignments cta
+                JOIN teachers t ON t.id = cta.teacher_id
+                WHERE COALESCE(t.status,'Active')='Active'
+                  AND LOWER(TRIM(COALESCE(cta.school_class,''))) IN ({ph})
+                ORDER BY cta.school_class ASC, cta.batch ASC
+                """,
+                target_classes,
+            ).fetchall()
+        ]
+    else:
+        ct_rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT cta.*, t.full_name, t.username, t.subject, t.phone
+                FROM class_teacher_assignments cta
+                JOIN teachers t ON t.id = cta.teacher_id
+                WHERE COALESCE(t.status,'Active')='Active'
+                ORDER BY cta.school_class ASC, cta.batch ASC
+                """
+            ).fetchall()
+        ]
+
+    # Auto-assign unassigned exam subjects matching active teachers' `subject`
+    active_teachers = [
+        dict(r)
+        for r in conn.execute("SELECT id, full_name, subject FROM teachers WHERE COALESCE(status,'Active')='Active' ORDER BY id ASC").fetchall()
+    ]
+    unassigned_subs = conn.execute(
+        "SELECT id, subject_name FROM exam_subjects WHERE exam_id = ? AND assigned_teacher_id IS NULL",
+        (int(exam_id),),
+    ).fetchall()
+    matched = 0
+    for sub in unassigned_subs:
+        sname = canonical_subject_match_key(str(sub["subject_name"] or ""))
+        if not sname:
+            continue
+        for t in active_teachers:
+            t_subs = [canonical_subject_match_key(x) for x in re.split(r"[,;/|]+", str(t.get("subject") or "")) if x.strip()]
+            if sname in t_subs or any(sname in ts or ts in sname for ts in t_subs if len(ts) >= 3):
+                conn.execute("UPDATE exam_subjects SET assigned_teacher_id = ? WHERE id = ?", (int(t["id"]), int(sub["id"])))
+                matched += 1
+                break
+    if matched:
+        conn.commit()
+    return {"class_teachers": ct_rows, "subjects_auto_matched": matched}
+
+
+def get_marks_change_window_status(exam_d: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Determine whether the fixed post-publish Marks Change Request window (default 4 days) is still open.
+    """
+    window_days = max(0, int(exam_d.get("change_window_days") if exam_d.get("change_window_days") is not None else 4))
+    pub_raw = str(exam_d.get("published_at") or "").strip()
+    if not pub_raw or window_days == 0:
+        return {"open": True, "window_days": window_days, "deadline": "", "remaining_days": window_days, "message": f"Open ({window_days} day window)."}
+    try:
+        pub_dt = datetime.strptime(pub_raw[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        try:
+            pub_dt = datetime.strptime(pub_raw[:10], "%Y-%m-%d")
+        except ValueError:
+            return {"open": True, "window_days": window_days, "deadline": "", "remaining_days": window_days, "message": "Open."}
+
+    from datetime import timedelta
+    now_naive = now_in_timezone().replace(tzinfo=None)
+    deadline_dt = pub_dt + timedelta(days=window_days)
+    is_open = now_naive <= deadline_dt
+    rem_sec = max(0.0, (deadline_dt - now_naive).total_seconds())
+    rem_days = round(rem_sec / 86400.0, 1)
+    dl_str = deadline_dt.strftime("%Y-%m-%d %H:%M")
+    msg = (
+        f"Correction window open until {dl_str} ({rem_days} day(s) left)."
+        if is_open
+        else f"Correction window closed on {dl_str} ({window_days} day limit after result publication)."
+    )
+    return {
+        "open": is_open,
+        "window_days": window_days,
+        "deadline": dl_str,
+        "remaining_days": rem_days,
+        "message": msg,
+    }
+
+
+def create_marks_change_request(
+    conn: Any,
+    *,
+    exam_id: int,
+    student_id: int,
+    subject_id: int,
+    requested_marks: str,
+    reason: str,
+) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+    """
+    Create a student marks re-evaluation / change request within the fixed post-publish window
+    (default 4 days) and automatically route it to Class Teacher, Subject Teacher, and Admin.
+    """
+    clean_reason = (reason or "").strip()[:500]
+    if len(clean_reason) < 5:
+        return False, "Please provide a clear reason (at least 5 characters) for your marks change request.", None
+
+    exam = conn.execute("SELECT * FROM exams WHERE id = ? AND results_published = 1", (int(exam_id),)).fetchone()
+    if not exam:
+        return False, "Published exam not found.", None
+    win = get_marks_change_window_status(dict(exam))
+    if not win["open"]:
+        return False, win["message"], None
+    stu = conn.execute("SELECT * FROM students WHERE id = ?", (int(student_id),)).fetchone()
+    sub = conn.execute("SELECT * FROM exam_subjects WHERE id = ? AND exam_id = ?", (int(subject_id), int(exam_id))).fetchone()
+    if not stu or not sub:
+        return False, "Student or subject not found.", None
+
+    mr = conn.execute(
+        "SELECT marks_obtained, is_absent FROM student_marks WHERE exam_id = ? AND student_id = ? AND subject_id = ?",
+        (int(exam_id), int(student_id), int(subject_id)),
+    ).fetchone()
+    cur_marks_str = ("Absent" if (mr and mr["is_absent"]) else (str(mr["marks_obtained"]) if (mr and mr["marks_obtained"] is not None) else "Not Entered"))
+
+    # Resolve Class Teacher from DB
+    ct = conn.execute(
+        """
+        SELECT teacher_id FROM class_teacher_assignments
+        WHERE LOWER(TRIM(COALESCE(school_class,''))) = LOWER(?)
+          AND (LOWER(TRIM(COALESCE(batch,''))) = LOWER(?) OR TRIM(COALESCE(batch,'')) = '')
+        ORDER BY CASE WHEN LOWER(TRIM(COALESCE(batch,''))) = LOWER(?) THEN 0 ELSE 1 END, id ASC
+        LIMIT 1
+        """,
+        (str(stu["school_class"] or "").strip(), str(stu["batch"] or "").strip(), str(stu["batch"] or "").strip()),
+    ).fetchone()
+    class_teacher_id = int(ct["teacher_id"]) if ct else None
+
+    # Resolve Subject Teacher from DB
+    subject_teacher_id = int(sub["assigned_teacher_id"]) if sub["assigned_teacher_id"] else None
+    if not subject_teacher_id:
+        tsa = conn.execute(
+            "SELECT teacher_id FROM teacher_subject_assignments WHERE exam_id = ? AND subject_id = ? ORDER BY id ASC LIMIT 1",
+            (int(exam_id), int(subject_id)),
+        ).fetchone()
+        if tsa:
+            subject_teacher_id = int(tsa["teacher_id"])
+    if not subject_teacher_id:
+        sname = str(sub["subject_name"] or "").strip().lower()
+        for t in conn.execute("SELECT id, subject FROM teachers WHERE COALESCE(status,'Active')='Active'").fetchall():
+            t_subs = [x.strip().lower() for x in re.split(r"[,;/|]+", str(t["subject"] or "")) if x.strip()]
+            if sname in t_subs:
+                subject_teacher_id = int(t["id"])
+                break
+
+    now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+    cur = conn.execute(
+        """
+        INSERT INTO marks_change_requests (
+            exam_id, student_id, subject_id, current_marks, requested_marks, reason,
+            class_teacher_id, subject_teacher_id, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?)
+        """,
+        (
+            int(exam_id), int(student_id), int(subject_id), cur_marks_str,
+            str(requested_marks or "").strip()[:32], clean_reason,
+            class_teacher_id, subject_teacher_id, now_str,
+        ),
+    )
+    req_id = int(cur.lastrowid)
+    conn.commit()
+    row = conn.execute("SELECT * FROM marks_change_requests WHERE id = ?", (req_id,)).fetchone()
+    return (
+        True,
+        f"Marks change request #{req_id} submitted for {sub['subject_name']} and forwarded to Class Teacher, Subject Teacher, and Admin.",
+        dict(row) if row else None,
+    )
+
+
+def review_marks_change_request(
+    conn: Any,
+    *,
+    request_id: int,
+    actor_role: str,
+    actor_id: Optional[int],
+    actor_name: str,
+    decision: str,
+    note: str = "",
+    new_marks: Optional[str] = None,
+) -> Tuple[bool, str]:
+    """
+    Process a Marks Change Request:
+      - Teacher (Class Teacher or Subject Teacher): adds review recommendation note & marks 'Reviewed'.
+      - Admin: approves (atomically updates `student_marks` + logs to `marks_audit_log`) or rejects.
+    """
+    req = conn.execute("SELECT * FROM marks_change_requests WHERE id = ?", (int(request_id),)).fetchone()
+    if not req:
+        return False, "Marks change request not found."
+    req_d = dict(req)
+    now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+    clean_note = (note or "").strip()[:320]
+    role_low = (actor_role or "").strip().lower()
+
+    if role_low == "teacher":
+        tid = int(actor_id or 0)
+        is_ct = bool(req_d.get("class_teacher_id") and int(req_d["class_teacher_id"]) == tid)
+        is_st = bool(req_d.get("subject_teacher_id") and int(req_d["subject_teacher_id"]) == tid)
+        if not (is_ct or is_st):
+            return False, "You are not assigned as Class Teacher or Subject Teacher for this request."
+        dec_lbl = "Recommended" if decision == "recommend" else ("Rejected by Faculty" if decision == "reject" else "Reviewed")
+        note_entry = f"[{actor_name} - {dec_lbl}] {clean_note}".strip()
+        if is_ct:
+            conn.execute(
+                "UPDATE marks_change_requests SET class_teacher_note = ?, status = CASE WHEN status='Pending' THEN 'Reviewed' ELSE status END WHERE id = ?",
+                (note_entry, int(request_id)),
+            )
+        if is_st:
+            conn.execute(
+                "UPDATE marks_change_requests SET subject_teacher_note = ?, status = CASE WHEN status='Pending' THEN 'Reviewed' ELSE status END WHERE id = ?",
+                (note_entry, int(request_id)),
+            )
+        conn.commit()
+        return True, f"Recorded your review note on request #{request_id} (forwarded to Admin for final decision)."
+
+    if role_low != "admin":
+        return False, "Unauthorized role."
+
+    if decision == "approve":
+        sub = conn.execute("SELECT * FROM exam_subjects WHERE id = ?", (int(req_d["subject_id"]),)).fetchone()
+        stu = conn.execute("SELECT id, school_class FROM students WHERE id = ?", (int(req_d["student_id"]),)).fetchone()
+        if not sub or not stu:
+            return False, "Subject or student record missing."
+        raw_val = (new_marks if new_marks is not None and str(new_marks).strip() != "" else req_d.get("requested_marks") or "").strip()
+        m_val = safe_float(raw_val, -1.0)
+        max_m = float(sub["max_marks"] or 100.0)
+        if m_val < 0 or m_val > max_m:
+            return False, f"Approved marks must be a number between 0 and {max_m:g}."
+        final_m = round(m_val, 2)
+        old = conn.execute(
+            "SELECT marks_obtained, is_absent FROM student_marks WHERE exam_id=? AND student_id=? AND subject_id=?",
+            (int(req_d["exam_id"]), int(req_d["student_id"]), int(req_d["subject_id"])),
+        ).fetchone()
+        old_lbl = ("ABSENT" if old["is_absent"] else str(old["marks_obtained"])) if old else ""
+        conn.execute(
+            """
+            INSERT INTO student_marks (
+                exam_id, student_id, subject_id, recorded_class, marks_obtained,
+                is_absent, is_absent_override, override_reason, remarks,
+                updated_by_role, updated_by_name, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 0, 0, '', ?, 'Admin', ?, ?, ?)
+            ON CONFLICT(exam_id, student_id, subject_id) DO UPDATE SET
+                marks_obtained = excluded.marks_obtained,
+                is_absent = 0,
+                remarks = excluded.remarks,
+                updated_by_role = 'Admin',
+                updated_by_name = excluded.updated_by_name,
+                updated_at = excluded.updated_at
+            """,
+            (
+                int(req_d["exam_id"]), int(req_d["student_id"]), int(req_d["subject_id"]),
+                stu["school_class"] or "", final_m, f"Re-eval #{request_id}: {clean_note}"[:180],
+                actor_name, now_str, now_str,
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO marks_audit_log (
+                exam_id, student_id, subject_id, old_marks, new_marks, action,
+                is_absent_override, override_reason, changed_by_role, changed_by_name, changed_at
+            ) VALUES (?, ?, ?, ?, ?, 'CHANGE_REQUEST_APPROVED', 0, ?, 'Admin', ?, ?)
+            """,
+            (
+                int(req_d["exam_id"]), int(req_d["student_id"]), int(req_d["subject_id"]),
+                old_lbl, str(final_m), clean_note or f"Approved Request #{request_id}", actor_name, now_str,
+            ),
+        )
+        conn.execute(
+            "UPDATE marks_change_requests SET status='Approved', admin_note=?, resolved_by=?, resolved_at=? WHERE id=?",
+            (clean_note or f"Updated marks to {final_m:g}", actor_name, now_str, int(request_id)),
+        )
+        conn.commit()
+        return True, f"Approved request #{request_id} and updated marks to {final_m:g} (logged in audit trail)."
+
+    conn.execute(
+        "UPDATE marks_change_requests SET status='Rejected', admin_note=?, resolved_by=?, resolved_at=? WHERE id=?",
+        (clean_note or "Rejected after verification.", actor_name, now_str, int(request_id)),
+    )
+    conn.commit()
+    return True, f"Marked request #{request_id} as Rejected."
+
+
+def release_exam_admit_cards(conn: Any, exam_id: int, release: bool, actor_name: str = "Admin") -> Tuple[bool, str, int]:
+    """
+    Toggle Admit Card Release for an exam.
+    Strictly BLOCKED if releasing when no subject/timetable row has an `exam_date` scheduled.
+    Uses existing seating-plan admit cards (if generated); otherwise issues pure-integer Exam Roll Numbers
+    for all eligible students across single or multi-class targets.
+    """
+    exam = conn.execute("SELECT * FROM exams WHERE id = ?", (int(exam_id),)).fetchone()
+    if not exam:
+        return False, "Exam not found.", 0
+    exam_d = dict(exam)
+
+    if release:
+        scheduled_cnt = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM exam_subjects WHERE exam_id = ? AND TRIM(COALESCE(exam_date, '')) != ''",
+                (int(exam_id),),
+            ).fetchone()[0]
+        ) + int(
+            conn.execute(
+                "SELECT COUNT(*) FROM exam_timetable WHERE exam_id = ? AND TRIM(COALESCE(exam_date, '')) != ''",
+                (int(exam_id),),
+            ).fetchone()[0]
+        )
+        if scheduled_cnt == 0:
+            return False, "Cannot release Admit Cards: schedule at least one subject with an Exam Date first.", 0
+
+        students = get_exam_eligible_students(conn, exam_d)
+        first_room = conn.execute(
+            "SELECT room_no FROM exam_subjects WHERE exam_id = ? AND TRIM(COALESCE(room_no,'')) != '' ORDER BY exam_date ASC LIMIT 1",
+            (int(exam_id),),
+        ).fetchone()
+        default_room = first_room["room_no"] if first_room else ""
+        for idx, stu in enumerate(students, start=1):
+            ex_card = conn.execute(
+                "SELECT id FROM exam_admit_cards WHERE exam_id = ? AND student_id = ?",
+                (int(exam_id), int(stu["id"])),
+            ).fetchone()
+            if not ex_card:
+                ensure_student_admit_card(conn, exam_d, stu, seat_no=f"{idx:03d}", room_no=default_room, issued_by=actor_name)
+
+        now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute(
+            "UPDATE exams SET admit_cards_released = 1, admit_released_at = ? WHERE id = ?",
+            (now_str, int(exam_id)),
+        )
+        conn.commit()
+        total_cards = int(conn.execute("SELECT COUNT(*) FROM exam_admit_cards WHERE exam_id = ?", (int(exam_id),)).fetchone()[0])
+        return True, f"Admit Cards released for {total_cards} student(s).", total_cards
+
+    conn.execute("UPDATE exams SET admit_cards_released = 0 WHERE id = ?", (int(exam_id),))
+    conn.commit()
+    return True, "Admit Cards unpublished (hidden from students).", 0
+
+
+def resolve_exam_day_attendance(
+    conn: Any,
+    exam_id: int,
+    student_id: int,
+    subject_exam_date: str = "",
+) -> str:
+    """
+    Resolve a student's exam-day attendance status for a subject:
+      1. Check `exam_attendance` for (exam_id, student_id, subject_exam_date) — QR check-in / exam hall mark.
+      2. If not found and `EXAM_ATTENDANCE_DAILY_FALLBACK` is true, check daily `attendance` on `subject_exam_date`.
+      Returns: 'PRESENT' | 'ABSENT' | 'NOT MARKED'
+    """
+    dt = (subject_exam_date or "").strip()[:10]
+    if dt:
+        ea = conn.execute(
+            "SELECT status FROM exam_attendance WHERE exam_id = ? AND student_id = ? AND exam_date = ?",
+            (int(exam_id), int(student_id), dt),
+        ).fetchone()
+    else:
+        ea = conn.execute(
+            "SELECT status FROM exam_attendance WHERE exam_id = ? AND student_id = ? ORDER BY id DESC LIMIT 1",
+            (int(exam_id), int(student_id)),
+        ).fetchone()
+
+    if ea:
+        st = str(ea["status"] or "").strip().lower()
+        if st == "present":
+            return "PRESENT"
+        if st in ("absent", "leave"):
+            return "ABSENT"
+
+    cfg = get_institute_config()
+    if dt and cfg.get("EXAM_ATTENDANCE_DAILY_FALLBACK", True):
+        da = conn.execute(
+            "SELECT status FROM attendance WHERE student_id = ? AND att_date = ?",
+            (int(student_id), dt),
+        ).fetchone()
+        if da:
+            st = str(da["status"] or "").strip().lower()
+            if st == "present":
+                return "PRESENT"
+            if st in ("absent", "leave"):
+                return "ABSENT"
+
+    return "NOT MARKED"
+
+
+def build_marks_sheet(
+    conn: Any,
+    exam_id: int,
+    subject_id: Optional[int] = None,
+    school_class: str = "",
+    batch: str = "",
+    teacher_id: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    """Build the attendance-coupled marks entry dataset for Web and REST API."""
+    exam = conn.execute("SELECT * FROM exams WHERE id = ?", (int(exam_id),)).fetchone()
+    if not exam:
+        return None
+    exam_d = dict(exam)
+
+    if teacher_id:
+        # Teacher sees subjects assigned via `exam_subjects.assigned_teacher_id` OR `teacher_subject_assignments`
+        subjects = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT DISTINCT es.* FROM exam_subjects es
+                LEFT JOIN teacher_subject_assignments tsa ON tsa.subject_id = es.id AND tsa.exam_id = es.exam_id
+                WHERE es.exam_id = ? AND (es.assigned_teacher_id = ? OR tsa.teacher_id = ?)
+                ORDER BY es.sort_order ASC, es.exam_date ASC, es.id ASC
+                """,
+                (int(exam_id), int(teacher_id), int(teacher_id)),
+            ).fetchall()
+        ]
+        if not subjects:
+            # Fallback: allow active teacher if no per-subject teacher assignments exist yet
+            total_assigned = conn.execute(
+                "SELECT COUNT(*) FROM exam_subjects WHERE exam_id = ? AND assigned_teacher_id IS NOT NULL",
+                (int(exam_id),),
+            ).fetchone()[0]
+            if total_assigned == 0:
+                subjects = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM exam_subjects WHERE exam_id = ? ORDER BY sort_order ASC, exam_date ASC, id ASC",
+                        (int(exam_id),),
+                    ).fetchall()
+                ]
+    else:
+        subjects = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM exam_subjects WHERE exam_id = ? ORDER BY sort_order ASC, exam_date ASC, id ASC",
+                (int(exam_id),),
+            ).fetchall()
+        ]
+
+    selected_sub = None
+    if subject_id:
+        selected_sub = next((s for s in subjects if int(s["id"]) == int(subject_id)), None)
+    if not selected_sub and subjects:
+        selected_sub = subjects[0]
+
+    students = get_exam_eligible_students(conn, exam_d, school_class=school_class, batch=batch)
+
+    marks_map: Dict[int, Dict[str, Any]] = {}
+    if selected_sub:
+        for mr in conn.execute(
+            "SELECT * FROM student_marks WHERE exam_id = ? AND subject_id = ?",
+            (int(exam_id), int(selected_sub["id"])),
+        ).fetchall():
+            marks_map[int(mr["student_id"])] = dict(mr)
+
+    rows: List[Dict[str, Any]] = []
+    sub_date = (selected_sub.get("exam_date") or exam_d.get("exam_date") or "") if selected_sub else ""
+    for stu in students:
+        sid = int(stu["id"])
+        att_status = resolve_exam_day_attendance(conn, int(exam_id), sid, sub_date)
+        mr = marks_map.get(sid) or {}
+        is_locked_for_teacher = att_status == "ABSENT"
+        rows.append({
+            "student_id": sid,
+            "name": stu["name"],
+            "username": stu["username"],
+            "school_class": stu.get("school_class") or "",
+            "batch": stu.get("batch") or "",
+            "roll_number": stu.get("roll_number") or "",
+            "admission_number": stu.get("admission_number") or "",
+            "attendance_status": att_status,
+            "locked_for_teacher": is_locked_for_teacher,
+            "marks_obtained": mr.get("marks_obtained"),
+            "is_absent": 1 if (mr.get("is_absent") or (att_status == "ABSENT" and not mr.get("is_absent_override"))) else 0,
+            "is_absent_override": int(mr.get("is_absent_override") or 0),
+            "override_reason": mr.get("override_reason") or "",
+            "remarks": mr.get("remarks") or "",
+        })
+
+    return {
+        "exam": exam_d,
+        "subjects": subjects,
+        "selected_subject": selected_sub,
+        "rows": rows,
+    }
+
+
+def save_marks_entries(
+    conn: Any,
+    *,
+    exam_id: int,
+    subject_id: int,
+    entries: List[Dict[str, Any]],
+    actor_role: str,
+    actor_name: str,
+    teacher_id: Optional[int] = None,
+) -> Tuple[bool, str, int, int]:
+    """
+    Save marks entries with strict server-side attendance-coupled lock:
+      - If student exam-day attendance is `ABSENT`:
+          * Teacher CANNOT submit numeric marks -> returns (False, error_msg, 403, 0).
+          * Admin CAN submit numeric marks ONLY if `absent_override=True` AND `override_reason` is non-empty,
+            permanently logging the override into `marks_audit_log`.
+    Returns: (ok, message, http_status, saved_count)
+    """
+    exam = conn.execute("SELECT * FROM exams WHERE id = ?", (int(exam_id),)).fetchone()
+    subject = conn.execute("SELECT * FROM exam_subjects WHERE id = ? AND exam_id = ?", (int(subject_id), int(exam_id))).fetchone()
+    if not exam or not subject:
+        return False, "Exam or subject not found.", 404, 0
+
+    max_marks = float(subject["max_marks"] or 100.0)
+    sub_date = str(subject["exam_date"] or exam["exam_date"] or "").strip()[:10]
+    now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+    is_admin = actor_role.lower() == "admin"
+    saved = 0
+
+    for entry in entries:
+        sid = int(entry.get("student_id") or 0)
+        if not sid:
+            continue
+        stu = conn.execute("SELECT id, name, school_class FROM students WHERE id = ?", (sid,)).fetchone()
+        if not stu:
+            continue
+
+        raw_marks = entry.get("marks_obtained")
+        has_numeric = raw_marks is not None and str(raw_marks).strip() != ""
+        is_abs_flag = bool(entry.get("is_absent"))
+        override_flag = bool(entry.get("absent_override") or entry.get("is_absent_override"))
+        override_reason = str(entry.get("override_reason") or "").strip()[:240]
+        remarks = str(entry.get("remarks") or "").strip()[:180]
+
+        att_status = resolve_exam_day_attendance(conn, int(exam_id), sid, sub_date)
+
+        if att_status == "ABSENT" and has_numeric:
+            if not is_admin:
+                return (
+                    False,
+                    f"Blocked: {stu['name']} is marked ABSENT on {sub_date or 'exam day'}. Teachers cannot enter numeric marks for absent students.",
+                    403,
+                    0,
+                )
+            if not override_flag or not override_reason:
+                return (
+                    False,
+                    f"Admin Absent Override for {stu['name']} requires checking 'Absent Override' and providing a mandatory override reason.",
+                    400,
+                    0,
+                )
+
+        if has_numeric:
+            m_val = safe_float(raw_marks, -1.0)
+            if m_val < 0 or m_val > max_marks:
+                return False, f"Marks for {stu['name']} must be between 0 and {max_marks:g}.", 400, 0
+            final_marks: Optional[float] = round(m_val, 2)
+            final_absent = 0
+            final_override = 1 if (att_status == "ABSENT" and is_admin and override_flag) else 0
+        elif is_abs_flag or att_status == "ABSENT":
+            final_marks = None
+            final_absent = 1
+            final_override = 0
+            override_reason = ""
+        else:
+            continue
+
+        old = conn.execute(
+            "SELECT marks_obtained, is_absent FROM student_marks WHERE exam_id = ? AND student_id = ? AND subject_id = ?",
+            (int(exam_id), sid, int(subject_id)),
+        ).fetchone()
+        old_lbl = ("ABSENT" if old["is_absent"] else str(old["marks_obtained"])) if old else ""
+        new_lbl = "ABSENT" if final_absent else str(final_marks)
+
+        conn.execute(
+            """
+            INSERT INTO student_marks (
+                exam_id, student_id, subject_id, recorded_class, marks_obtained,
+                is_absent, is_absent_override, override_reason, remarks,
+                entered_by_teacher_id, updated_by_role, updated_by_name, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(exam_id, student_id, subject_id) DO UPDATE SET
+                marks_obtained = excluded.marks_obtained,
+                is_absent = excluded.is_absent,
+                is_absent_override = excluded.is_absent_override,
+                override_reason = excluded.override_reason,
+                remarks = excluded.remarks,
+                updated_by_role = excluded.updated_by_role,
+                updated_by_name = excluded.updated_by_name,
+                updated_at = excluded.updated_at
+            """,
+            (
+                int(exam_id), sid, int(subject_id), stu["school_class"] or "",
+                final_marks, final_absent, final_override, override_reason, remarks,
+                int(teacher_id) if teacher_id else None, actor_role, actor_name, now_str, now_str,
+            ),
+        )
+
+        action_lbl = "ABSENT_OVERRIDE" if final_override else ("UPDATE" if old else "CREATE")
+        if old_lbl != new_lbl or final_override:
+            conn.execute(
+                """
+                INSERT INTO marks_audit_log (
+                    exam_id, student_id, subject_id, old_marks, new_marks, action,
+                    is_absent_override, override_reason, changed_by_role, changed_by_name, changed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    int(exam_id), sid, int(subject_id), old_lbl, new_lbl, action_lbl,
+                    final_override, override_reason, actor_role, actor_name, now_str,
+                ),
+            )
+        saved += 1
+
+    conn.commit()
+    return True, f"Saved marks for {saved} student(s) in {subject['subject_name']}.", 200, saved
+
+
+def calculate_grade(percentage: float, passed: bool) -> str:
+    if not passed:
+        return "F"
+    for cutoff, g in ((90, "A+"), (80, "A"), (70, "B+"), (60, "B"), (50, "C"), (33, "D")):
+        if percentage >= cutoff:
+            return g
+    return "F"
+
+
+def compute_exam_summary(subjects: List[Dict[str, Any]], marks_by_sub: Dict[int, Dict[str, Any]], pass_pct: float = 33.0) -> Dict[str, Any]:
+    total_obt = 0.0
+    total_max = 0.0
+    entered = 0
+    abs_cnt = 0
+    failed = False
+    for s in subjects:
+        s_max = float(s.get("max_marks") or 100.0)
+        s_pass = float(s.get("pass_marks") or (s_max * pass_pct / 100.0))
+        total_max += s_max
+        mr = marks_by_sub.get(int(s["id"]))
+        if not mr:
+            continue
+        if int(mr.get("is_absent") or 0) == 1:
+            abs_cnt += 1
+            failed = True
+        elif mr.get("marks_obtained") is not None:
+            mv = float(mr["marks_obtained"])
+            total_obt += mv
+            entered += 1
+            if mv < s_pass:
+                failed = True
+    pct = round((total_obt / total_max) * 100.0, 2) if total_max > 0 else 0.0
+    if entered == 0 and abs_cnt == 0:
+        status, passed = "Pending", False
+    elif abs_cnt > 0 and entered == 0:
+        status, passed = "Absent", False
+    elif failed or pct < pass_pct:
+        status, passed = "Fail", False
+    else:
+        status, passed = "Pass", True
+    return {
+        "total_obtained": round(total_obt, 2),
+        "total_max": round(total_max, 2),
+        "percentage": pct,
+        "grade": calculate_grade(pct, passed) if status in ("Pass", "Fail") else "-",
+        "status": status,
+    }
+
+
+# ------------------------------------------------------------------------------
+# One-Click Academic Year Promotion Wizard
+# ------------------------------------------------------------------------------
+def promote_students_batch(
+    conn: Any,
+    student_ids: List[int],
+    to_class: str,
+    to_batch: str = "",
+    new_session: str = "",
+    actor_role: str = "Admin",
+    actor_name: str = "Admin",
+    alphabetical_roll: Optional[bool] = None,
+) -> int:
+    """
+    Promote students to a new class / batch / academic session while strictly
+    preserving all historical fees, attendance, and exam records.
+    In April (month == 4) — or when `alphabetical_roll=True` — target class/batch
+    roll numbers are sorted alphabetically (`1..N`). Outside April, mid-session
+    next-available unique roll numbers are assigned automatically.
+    """
+    clean_to = (to_class or "").strip()
+    if not clean_to:
+        raise ValueError("Target class is required.")
+    now_dt = now_in_timezone()
+    now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+    sess_target = (new_session or get_default_academic_session()).strip()
+    do_alpha = (now_dt.month == 4) if alphabetical_roll is None else bool(alphabetical_roll)
+    promoted = 0
+    touched_batches = set()
+    for sid in dict.fromkeys(int(x) for x in student_ids if str(x).isdigit()):
+        stu = conn.execute("SELECT id, school_class, batch, academic_session FROM students WHERE id = ?", (sid,)).fetchone()
+        if not stu:
+            continue
+        from_cls = stu["school_class"] or "-"
+        from_bch = stu["batch"] or ""
+        from_sess = stu["academic_session"] or ""
+        final_bch = to_batch.strip() or from_bch
+        new_roll = generate_next_roll_number(conn, clean_to, final_bch, exclude_student_id=sid)
+        conn.execute(
+            "UPDATE students SET school_class = ?, batch = ?, academic_session = ?, roll_number = ?, updated_at = ? WHERE id = ?",
+            (clean_to, final_bch, sess_target, new_roll, now_str, sid),
+        )
+        touched_batches.add(final_bch)
+        conn.execute(
+            """
+            INSERT INTO class_migration_log (
+                student_id, from_class, to_class, from_batch, to_batch,
+                from_session, academic_session, migrated_by_role, migrated_by_name, migrated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (sid, from_cls, clean_to, from_bch, final_bch, from_sess, sess_target, actor_role, actor_name, now_str),
+        )
+        promoted += 1
+    if do_alpha and promoted:
+        for bch in touched_batches:
+            reorder_class_rolls_alphabetically(conn, clean_to, bch)
+    conn.commit()
+    return promoted
+
+
+def get_active_notices(audiences: Sequence[str] = ("all", "public"), limit: int = 12) -> List[Dict[str, Any]]:
+    conn = get_db_connection()
+    try:
+        ph = ",".join("?" for _ in audiences)
+        rows = conn.execute(
+            f"SELECT * FROM announcements WHERE is_active = 1 AND target_audience IN ({ph}) ORDER BY id DESC LIMIT ?",
+            (*audiences, int(limit)),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        return []
+    finally:
+        conn.close()
+
+
+# ------------------------------------------------------------------------------
+# Teacher Permissions, Class Assignments, 12-Month Fee Matrix, Report Cards & Handover
+# ------------------------------------------------------------------------------
+TEACHER_PERMISSION_FIELDS = (
+    ("can_add_student", "Enroll Students"),
+    ("can_edit_student", "Edit Students"),
+    ("can_approve_admissions", "Approve Admissions"),
+    ("can_update_fees", "Collect Fees"),
+    ("can_manage_exams", "Manage Exam Marks"),
+    ("can_post_notices", "Post Web Notices"),
+)
+
+
+def get_teacher_permissions(conn: Any, teacher_id: int) -> Dict[str, bool]:
+    row = conn.execute("SELECT * FROM teachers WHERE id = ?", (int(teacher_id),)).fetchone()
+    if not row:
+        return {k: False for k, _ in TEACHER_PERMISSION_FIELDS}
+    rd = dict(row)
+    out: Dict[str, bool] = {}
+    for k, _ in TEACHER_PERMISSION_FIELDS:
+        val = rd.get(k)
+        out[k] = bool(int(val if val is not None else 1))
+    return out
+
+
+def get_teacher_class_assignments(conn: Any, teacher_id: int) -> List[Dict[str, Any]]:
+    return [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM class_teacher_assignments WHERE teacher_id = ? ORDER BY school_class ASC, batch ASC",
+            (int(teacher_id),),
+        ).fetchall()
+    ]
+
+
+def toggle_fee_period_status(
+    conn: Any,
+    *,
+    student_id: int,
+    month_years: List[str],
+    action_type: str,
+    notes: str = "",
+    actor_name: str = "Admin",
+    actor_role: str = "Admin",
+    teacher_id: Optional[int] = None,
+) -> Tuple[bool, str]:
+    """Handle `clear_unpaid` or `mark_not_attending` / `toggle_break` for fee periods."""
+    stu = conn.execute("SELECT id, name FROM students WHERE id = ?", (int(student_id),)).fetchone()
+    periods = list(dict.fromkeys(p.strip() for p in month_years if p and p.strip()))
+    if not stu or not periods:
+        return False, "Select a valid student and fee period."
+
+    now = now_in_timezone()
+    now_str = now.strftime("%Y-%m-%d %H:%M:%S")
+    pay_dt = now.strftime("%Y-%m-%d")
+
+    if action_type == "clear_unpaid":
+        for my in periods:
+            conn.execute("DELETE FROM fees WHERE student_id = ? AND month_year = ?", (int(student_id), my))
+        if teacher_id:
+            conn.execute(
+                "INSERT INTO teacher_activity_log (teacher_id, action_type, detail, created_at) VALUES (?, 'CLEAR_FEE', ?, ?)",
+                (int(teacher_id), f"Cleared fee for {stu['name']} ({', '.join(periods)})", now_str),
+            )
+        conn.commit()
+        return True, f"Cleared fee payment for {stu['name']} ({', '.join(periods)})."
+
+    note_txt = (notes or "Not Attending / Break").strip()[:180]
+    for my in periods:
+        ex = conn.execute("SELECT id, status FROM fees WHERE student_id = ? AND month_year = ?", (int(student_id), my)).fetchone()
+        if ex and ex["status"] in ("Not Attending", "Exempt", "Break") and action_type == "toggle_break":
+            conn.execute("DELETE FROM fees WHERE id = ?", (ex["id"],))
+        elif ex:
+            conn.execute(
+                "UPDATE fees SET amount=0, tuition_fee=0, bus_fee=0, status='Not Attending', payment_mode='Exempt', notes=?, updated_by=?, updated_by_role=?, updated_at=? WHERE id=?",
+                (note_txt, actor_name, actor_role, now_str, ex["id"]),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO fees (student_id, month_year, amount, tuition_fee, bus_fee, status, payment_date, receipt_no, payment_mode, notes, updated_by, updated_by_role, updated_at, created_at)
+                VALUES (?, ?, 0, 0, 0, 'Not Attending', ?, '', 'Exempt', ?, ?, ?, ?, ?)
+                """,
+                (int(student_id), my, pay_dt, note_txt, actor_name, actor_role, now_str, now_str),
+            )
+    conn.commit()
+    return True, f"Updated Not Attending / Break status for {stu['name']} ({', '.join(periods)})."
+
+
+def build_fee_matrix_ledger(
+    conn: Any,
+    *,
+    year: int,
+    month_mode: str = "Whole Year",
+    school_class: str = "",
+    batch: str = "",
+    gender: str = "Both",
+    status_filter: str = "All",
+) -> Dict[str, Any]:
+    """
+    Build the full 12-Month Matrix OR Single-Month Fee Ledger supporting:
+    Paid, Unpaid, Not Attending (Break), Before Admission, and Upcoming statuses.
+    """
+    now = now_in_timezone()
+    cur_yr, cur_m = now.year, now.month
+    m_to_idx = {m: i + 1 for i, m in enumerate(MONTH_NAMES)}
+
+    sql = "SELECT * FROM students WHERE COALESCE(status,'Active')='Active'"
+    params: List[Any] = []
+    if school_class:
+        sql += " AND LOWER(TRIM(COALESCE(school_class,''))) = LOWER(?)"
+        params.append(school_class.strip())
+    if batch:
+        sql += " AND LOWER(TRIM(COALESCE(batch,''))) = LOWER(?)"
+        params.append(batch.strip())
+    if gender in ("Male", "Female"):
+        sql += " AND LOWER(TRIM(COALESCE(gender,''))) = ?"
+        params.append(gender.lower())
+    students = [dict(r) for r in conn.execute(sql + " ORDER BY school_class ASC, CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC", params).fetchall()]
+
+    yr_fees = conn.execute("SELECT * FROM fees WHERE month_year LIKE ?", (f"% {year}",)).fetchall()
+    paid_map: Dict[Tuple[int, int], Dict[str, Any]] = {}
+    exempt_map: Dict[Tuple[int, int], Dict[str, Any]] = {}
+    for fr in yr_fees:
+        m_name = str(fr["month_year"] or "").replace(f" {year}", "").strip()
+        mi = m_to_idx.get(m_name)
+        if not mi:
+            continue
+        st_v = str(fr["status"] or "").strip()
+        if st_v == "Paid":
+            paid_map[(int(fr["student_id"]), mi)] = dict(fr)
+        elif st_v in ("Not Attending", "Exempt", "Break", "Paused"):
+            exempt_map[(int(fr["student_id"]), mi)] = dict(fr)
+
+    def _adm_ym(raw_dt: Any) -> Optional[Tuple[int, int]]:
+        m = re.match(r"^(\d{4})-(\d{1,2})", str(raw_dt or "").strip())
+        return (int(m.group(1)), int(m.group(2))) if m else None
+
+    def _cell(sid: int, mi: int, adm_ym: Optional[Tuple[int, int]]) -> Dict[str, Any]:
+        rec = paid_map.get((sid, mi))
+        if rec:
+            return {
+                "month": MONTH_NAMES[mi - 1],
+                "short": MONTH_NAMES[mi - 1][:3],
+                "code": "Paid",
+                "fee_id": rec["id"],
+                "amount": float(rec["amount"] or 0),
+                "receipt_no": rec.get("receipt_no") or "",
+                "verify_token": rec.get("verify_token") or "",
+                "payment_mode": rec.get("payment_mode") or "Cash",
+                "payment_date": rec.get("payment_date") or "",
+            }
+        ex = exempt_map.get((sid, mi))
+        if ex:
+            return {"month": MONTH_NAMES[mi - 1], "short": MONTH_NAMES[mi - 1][:3], "code": "Break", "fee_id": ex["id"], "amount": 0.0, "notes": ex.get("notes") or "Break"}
+        if adm_ym and (year, mi) < adm_ym:
+            return {"month": MONTH_NAMES[mi - 1], "short": MONTH_NAMES[mi - 1][:3], "code": "BeforeAdmission", "fee_id": None, "amount": 0.0}
+        if year > cur_yr or (year == cur_yr and mi > cur_m):
+            return {"month": MONTH_NAMES[mi - 1], "short": MONTH_NAMES[mi - 1][:3], "code": "Upcoming", "fee_id": None, "amount": 0.0}
+        return {"month": MONTH_NAMES[mi - 1], "short": MONTH_NAMES[mi - 1][:3], "code": "Unpaid", "fee_id": None, "amount": 0.0}
+
+    rows: List[Dict[str, Any]] = []
+    total_collected = 0.0
+    paid_students = 0
+    unpaid_students = 0
+    target_mi = m_to_idx.get(month_mode) if month_mode != "Whole Year" else None
+
+    for st in students:
+        sid = int(st["id"])
+        adm = _adm_ym(st.get("admission_date"))
+        cells = [_cell(sid, mi, adm) for mi in range(1, 13)]
+        if target_mi:
+            c = cells[target_mi - 1]
+            if c["code"] == "Paid":
+                total_collected += c["amount"]
+                paid_students += 1
+            elif c["code"] == "Unpaid":
+                unpaid_students += 1
+            if status_filter == "Paid" and c["code"] != "Paid":
+                continue
+            if status_filter == "Unpaid" and c["code"] != "Unpaid":
+                continue
+            rows.append({**st, "cell": c, "cells": cells, "year_total": c["amount"]})
+        else:
+            p_cnt = sum(1 for c in cells if c["code"] == "Paid")
+            u_cnt = sum(1 for c in cells if c["code"] == "Unpaid")
+            y_tot = sum(c["amount"] for c in cells if c["code"] == "Paid")
+            total_collected += y_tot
+            if p_cnt > 0 and u_cnt == 0:
+                paid_students += 1
+            elif u_cnt > 0:
+                unpaid_students += 1
+            if status_filter == "Paid" and not (p_cnt > 0 and u_cnt == 0):
+                continue
+            if status_filter == "Unpaid" and u_cnt == 0:
+                continue
+            rows.append({**st, "cells": cells, "paid_months": p_cnt, "unpaid_months": u_cnt, "year_total": y_tot})
+
+    return {
+        "year": year,
+        "month_mode": month_mode,
+        "rows": rows,
+        "total_collected": round(total_collected, 2),
+        "paid_students": paid_students,
+        "unpaid_students": unpaid_students,
+        "total_students": len(students),
+    }
+
+
+def build_report_card_dataset(
+    conn: Any,
+    exam_id: int,
+    student_id: Optional[int] = None,
+    school_class: str = "",
+    batch: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Build printable report card entries with Total, Percentage, Grade, Pass/Fail & Class Rank."""
+    exam = conn.execute("SELECT * FROM exams WHERE id = ?", (int(exam_id),)).fetchone()
+    if not exam:
+        return None
+    exam_d = dict(exam)
+    subjects = [dict(r) for r in conn.execute("SELECT * FROM exam_subjects WHERE exam_id=? ORDER BY sort_order ASC, exam_date ASC, id ASC", (int(exam_id),)).fetchall()]
+    pass_pct = float(exam_d.get("pass_percentage") or 33.0)
+
+    if student_id:
+        students = [dict(r) for r in conn.execute("SELECT * FROM students WHERE id = ?", (int(student_id),)).fetchall()]
+    else:
+        students = get_exam_eligible_students(conn, exam_d, school_class=school_class, batch=batch)
+
+    all_marks = conn.execute("SELECT * FROM student_marks WHERE exam_id = ?", (int(exam_id),)).fetchall()
+    marks_by_stu: Dict[int, Dict[int, Dict[str, Any]]] = {}
+    for mr in all_marks:
+        marks_by_stu.setdefault(int(mr["student_id"]), {})[int(mr["subject_id"])] = dict(mr)
+
+    admit_by_stu = {
+        int(r["student_id"]): dict(r)
+        for r in conn.execute(
+            "SELECT student_id, exam_roll_number, room_no, seat_no FROM exam_admit_cards WHERE exam_id = ?",
+            (int(exam_id),),
+        ).fetchall()
+    }
+
+    # Compute rank across all evaluated students in the exam
+    rank_pool = []
+    for sid_k, sub_map in marks_by_stu.items():
+        sm = compute_exam_summary(subjects, sub_map, pass_pct)
+        if sm["status"] != "Pending":
+            rank_pool.append((sid_k, sm["percentage"], sm["total_obtained"]))
+    rank_pool.sort(key=lambda x: (-x[1], -x[2], x[0]))
+    rank_map = {sid_k: idx + 1 for idx, (sid_k, _, _) in enumerate(rank_pool)}
+
+    entries: List[Dict[str, Any]] = []
+    for stu in students:
+        sid = int(stu["id"])
+        sub_map = marks_by_stu.get(sid, {})
+        summary = compute_exam_summary(subjects, sub_map, pass_pct)
+        breakdown = []
+        for s in subjects:
+            mr = sub_map.get(int(s["id"])) or {}
+            is_abs = int(mr.get("is_absent") or 0) == 1
+            mv = mr.get("marks_obtained")
+            p_m = float(s.get("pass_marks") or 33.0)
+            st_lbl = "Absent" if is_abs else ("Pending" if mv is None else ("Pass" if float(mv) >= p_m else "Fail"))
+            breakdown.append({
+                "subject_name": s["subject_name"],
+                "max_marks": s["max_marks"],
+                "pass_marks": s["pass_marks"],
+                "marks_obtained": mv,
+                "is_absent": is_abs,
+                "status": st_lbl,
+            })
+        ac_info = admit_by_stu.get(sid) or {}
+        entries.append({
+            "student": stu,
+            "exam_roll_number": ac_info.get("exam_roll_number") or "",
+            "admit_card": ac_info,
+            "subjects": breakdown,
+            "summary": summary,
+            "rank": rank_map.get(sid, "-"),
+        })
+    return {"exam": exam_d, "subjects": subjects, "entries": entries}
+
+
+def build_marks_entry_progress(conn: Any, exam_id: int) -> List[Dict[str, Any]]:
+    """Compute marks-entry completion percentage per subject for an exam."""
+    exam = conn.execute("SELECT * FROM exams WHERE id=?", (int(exam_id),)).fetchone()
+    if not exam:
+        return []
+    total_stus = len(get_exam_eligible_students(conn, dict(exam)))
+    subs = conn.execute(
+        """
+        SELECT es.*, t.full_name AS teacher_name
+        FROM exam_subjects es
+        LEFT JOIN teachers t ON t.id = es.assigned_teacher_id
+        WHERE es.exam_id = ?
+        ORDER BY es.sort_order ASC, es.exam_date ASC, es.id ASC
+        """,
+        (int(exam_id),),
+    ).fetchall()
+    out: List[Dict[str, Any]] = []
+    for s in subs:
+        entered = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM student_marks WHERE exam_id=? AND subject_id=? AND (marks_obtained IS NOT NULL OR is_absent=1)",
+                (int(exam_id), int(s["id"])),
+            ).fetchone()[0]
+        )
+        pct = round((entered * 100.0 / total_stus), 1) if total_stus else 0.0
+        out.append({
+            "subject_id": s["id"],
+            "subject_name": s["subject_name"],
+            "exam_date": s["exam_date"] or "TBA",
+            "exam_date_raw": s["exam_date"] or "",
+            "start_time": s["start_time"] or "",
+            "end_time": s["end_time"] or "",
+            "room_no": s["room_no"] or "",
+            "max_marks": float(s["max_marks"] or 100),
+            "pass_marks": float(s["pass_marks"] or 33),
+            "assigned_teacher_id": s["assigned_teacher_id"],
+            "teacher_name": s["teacher_name"] or "Any Faculty",
+            "entered": entered,
+            "total": total_stus,
+            "remaining": max(0, total_stus - entered),
+            "pct": pct,
+        })
+    return out
+
+
+def reassign_teacher_duties(
+    conn: Any,
+    *,
+    from_teacher_id: int,
+    to_teacher_id: int,
+    move_subjects: bool = True,
+    move_classes: bool = True,
+    move_marks: bool = False,
+    mark_departed: bool = False,
+    actor_name: str = "Admin",
+) -> Dict[str, int]:
+    """Transfer subject assignments, class-teacher duties, and optional marks ownership cleanly."""
+    if int(from_teacher_id) == int(to_teacher_id):
+        raise ValueError("Source and replacement teachers must be different.")
+    now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+    moved_sub = moved_cls = moved_marks = 0
+
+    if move_subjects:
+        c1 = conn.execute(
+            "UPDATE exam_subjects SET assigned_teacher_id = ? WHERE assigned_teacher_id = ?",
+            (int(to_teacher_id), int(from_teacher_id)),
+        )
+        moved_sub += c1.rowcount
+        for sr in conn.execute("SELECT exam_id, subject_id FROM teacher_subject_assignments WHERE teacher_id=?", (int(from_teacher_id),)).fetchall():
+            conn.execute(
+                "INSERT OR IGNORE INTO teacher_subject_assignments (exam_id, teacher_id, subject_id, assigned_by, assigned_at) VALUES (?, ?, ?, ?, ?)",
+                (sr["exam_id"], int(to_teacher_id), sr["subject_id"], actor_name, now_str),
+            )
+        conn.execute("DELETE FROM teacher_subject_assignments WHERE teacher_id=?", (int(from_teacher_id),))
+
+    if move_classes:
+        for cr in conn.execute("SELECT school_class, batch FROM class_teacher_assignments WHERE teacher_id=?", (int(from_teacher_id),)).fetchall():
+            conn.execute(
+                "INSERT OR IGNORE INTO class_teacher_assignments (teacher_id, school_class, batch, assigned_by, assigned_at) VALUES (?, ?, ?, ?, ?)",
+                (int(to_teacher_id), cr["school_class"], cr["batch"] or "", actor_name, now_str),
+            )
+            moved_cls += 1
+        conn.execute("DELETE FROM class_teacher_assignments WHERE teacher_id=?", (int(from_teacher_id),))
+
+    if move_marks:
+        c2 = conn.execute(
+            "UPDATE student_marks SET entered_by_teacher_id = ?, updated_at = ? WHERE entered_by_teacher_id = ?",
+            (int(to_teacher_id), now_str, int(from_teacher_id)),
+        )
+        moved_marks = c2.rowcount
+
+    if mark_departed:
+        conn.execute("UPDATE teachers SET status='Left', updated_at=? WHERE id=?", (now_str, int(from_teacher_id)))
+
+    conn.commit()
+    return {"moved_subjects": moved_sub, "moved_classes": moved_cls, "moved_marks": moved_marks}
+
+
+def build_student_monthly_matrix(
+    conn: Any,
+    *,
+    year: int,
+    month: int = 0,
+    school_class: str = "",
+    batch: str = "",
+    query: str = "",
+    student_id: Optional[int] = None,
+    allowed_classes: Optional[List[Tuple[str, str]]] = None,
+) -> Dict[str, Any]:
+    """
+    Build rich Monthly (day-by-day 1..31) or Whole-Year (Jan..Dec) Student Attendance Report.
+    Supports typo-tolerant student search, class/batch filtering, and teacher class-teacher scoping.
+    """
+    yr = max(2000, min(2100, int(year or now_in_timezone().year)))
+    mo = int(month or 0)
+    is_whole_year = mo < 1 or mo > 12
+
+    sql = "SELECT id, name, roll_number, admission_number, school_class, batch, gender FROM students WHERE COALESCE(status,'Active')='Active'"
+    params: List[Any] = []
+    if student_id:
+        sql += " AND id = ?"
+        params.append(int(student_id))
+    if school_class:
+        sql += " AND LOWER(TRIM(COALESCE(school_class,''))) = LOWER(?)"
+        params.append(school_class.strip())
+    if batch:
+        sql += " AND LOWER(TRIM(COALESCE(batch,''))) = LOWER(?)"
+        params.append(batch.strip())
+    sql += " ORDER BY school_class ASC, CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC"
+    students = [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+    if allowed_classes is not None:
+        if not allowed_classes:
+            students = []
+        else:
+            def _matches_allowed(st: Dict[str, Any]) -> bool:
+                sc = str(st.get("school_class") or "").strip().lower()
+                sb = str(st.get("batch") or "").strip().lower()
+                for ac, ab in allowed_classes:
+                    if sc == ac.strip().lower() and (not ab.strip() or sb == ab.strip().lower()):
+                        return True
+                return False
+            students = [s for s in students if _matches_allowed(s)]
+
+    q_clean = (query or "").strip().lower()
+    if q_clean:
+        q_tokens = [t for t in q_clean.split() if t]
+        scored = []
+        for s in students:
+            sc = _typo_match_score(
+                q_clean,
+                q_tokens,
+                [str(s.get("name") or ""), str(s.get("admission_number") or ""), str(s.get("roll_number") or "")],
+            )
+            if sc > 0:
+                scored.append((sc, s))
+        scored.sort(key=lambda x: (-x[0], str(x[1].get("name") or "")))
+        students = [x[1] for x in scored]
+
+    sids = [int(s["id"]) for s in students]
+    att_rows: List[Dict[str, Any]] = []
+    if sids:
+        ph = ",".join("?" for _ in sids)
+        prefix = f"{yr:04d}-" if is_whole_year else f"{yr:04d}-{mo:02d}-"
+        att_rows = [
+            dict(r)
+            for r in conn.execute(
+                f"SELECT student_id, att_date, status FROM attendance WHERE student_id IN ({ph}) AND att_date LIKE ?",
+                (*sids, prefix + "%"),
+            ).fetchall()
+        ]
+
+    days_in_month = 0 if is_whole_year else calendar.monthrange(yr, mo)[1]
+    days_list = list(range(1, days_in_month + 1))
+
+    by_stu: Dict[int, Dict[str, str]] = {}
+    for ar in att_rows:
+        by_stu.setdefault(int(ar["student_id"]), {})[str(ar["att_date"])] = str(ar["status"] or "")
+
+    rows_out: List[Dict[str, Any]] = []
+    for s in students:
+        sid = int(s["id"])
+        rec_map = by_stu.get(sid, {})
+        p_cnt = a_cnt = l_cnt = 0
+        day_codes: Dict[int, str] = {}
+        month_summary: Dict[int, Dict[str, int]] = {m_i: {"P": 0, "A": 0, "L": 0} for m_i in range(1, 13)}
+
+        for dt_s, st_v in rec_map.items():
+            code = "P" if st_v == "Present" else ("A" if st_v == "Absent" else ("L" if st_v == "Leave" else ""))
+            if not code:
+                continue
+            if code == "P":
+                p_cnt += 1
+            elif code == "A":
+                a_cnt += 1
+            elif code == "L":
+                l_cnt += 1
+            parts = dt_s.split("-")
+            if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
+                m_num = int(parts[1])
+                d_num = int(parts[2])
+                if not is_whole_year and m_num == mo:
+                    day_codes[d_num] = code
+                if 1 <= m_num <= 12:
+                    month_summary[m_num][code] += 1
+
+        marked_tot = p_cnt + a_cnt + l_cnt
+        pct = round((p_cnt * 100.0 / marked_tot), 1) if marked_tot else 0.0
+        rows_out.append({
+            **s,
+            "present": p_cnt,
+            "absent": a_cnt,
+            "leave": l_cnt,
+            "total": marked_tot,
+            "pct": pct,
+            "day_codes": day_codes,
+            "month_summary": month_summary,
+        })
+
+    month_label = f"Whole Year {yr}" if is_whole_year else f"{calendar.month_name[mo]} {yr}"
+    return {
+        "year": yr,
+        "month": mo,
+        "is_whole_year": is_whole_year,
+        "month_label": month_label,
+        "days": days_list,
+        "days_in_month": days_in_month,
+        "rows": rows_out,
+    }
+
+
+def compute_fee_ledger_snapshot(
+    conn: Any,
+    *,
+    mode: str = "month",
+    month_name: str = "",
+    year: int = 0,
+    academic_session: str = "",
+) -> Dict[str, Any]:
+    """
+    Fast SQL Ledger Snapshot supporting:
+      - mode='month' (default: current month, e.g. 'December 2026')
+      - mode='session' (e.g. '2026-27' -> Apr 2026..Mar 2027)
+      - mode='year' (whole calendar year, e.g. 2026)
+    Does NOT load full student rows; returns aggregate KPIs only.
+    """
+    now = now_in_timezone()
+    yr = int(year or now.year)
+    m_name = (month_name or now.strftime("%B")).strip()
+    if m_name not in MONTH_NAMES:
+        m_name = now.strftime("%B")
+    eff_mode = (mode or "month").strip().lower()
+    if eff_mode not in ("month", "session", "year"):
+        eff_mode = "month"
+
+    active_total = int(
+        conn.execute("SELECT COUNT(*) FROM students WHERE COALESCE(status,'Active')='Active'").fetchone()[0]
+    )
+
+    periods: List[str] = []
+    if eff_mode == "month":
+        periods = [f"{m_name} {yr}"]
+        label = f"{m_name} {yr}"
+    elif eff_mode == "session":
+        sess = (academic_session or get_default_academic_session()).strip()
+        m_sess = re.match(r"^(\d{4})\s*-\s*(\d{2,4})$", sess)
+        if m_sess:
+            y1 = int(m_sess.group(1))
+            y2_raw = m_sess.group(2)
+            y2 = int(y2_raw) if len(y2_raw) == 4 else (y1 // 100) * 100 + int(y2_raw)
+        else:
+            y1 = yr
+            y2 = yr + 1
+            sess = f"{y1}-{str(y2)[-2:]}"
+        # Apr..Dec of y1 + Jan..Mar of y2
+        periods = [f"{MONTH_NAMES[i]} {y1}" for i in range(3, 12)] + [f"{MONTH_NAMES[i]} {y2}" for i in range(0, 3)]
+        label = f"Session {sess}"
+    else:
+        periods = [f"{m} {yr}" for m in MONTH_NAMES]
+        label = f"Whole Year {yr}"
+
+    ph = ",".join("?" for _ in periods)
+    row_sum = conn.execute(
+        f"SELECT COALESCE(SUM(amount), 0) AS col, COUNT(DISTINCT student_id) AS paid_cnt FROM fees WHERE status='Paid' AND month_year IN ({ph})",
+        tuple(periods),
+    ).fetchone()
+    collected = float(row_sum["col"] or 0.0) if row_sum else 0.0
+    paid_students = int(row_sum["paid_cnt"] or 0) if row_sum else 0
+    due_students = max(0, active_total - paid_students)
+
+    return {
+        "mode": eff_mode,
+        "month_name": m_name,
+        "year": yr,
+        "academic_session": academic_session or get_default_academic_session(),
+        "label": label,
+        "collected": round(collected, 2),
+        "paid_students": paid_students,
+        "due_students": due_students,
+        "active_students": active_total,
+    }
+
+
+# ==============================================================================
+# Canonical Subject Catalog (Eliminates Math vs Mathematics / PHYSICS mismatches)
+# ==============================================================================
+_SUBJECT_SYNONYMS: Dict[str, str] = {
+    "math": "mathematics",
+    "maths": "mathematics",
+    "mathematics": "mathematics",
+    "phy": "physics",
+    "physics": "physics",
+    "chem": "chemistry",
+    "chemistry": "chemistry",
+    "bio": "biology",
+    "biology": "biology",
+    "eng": "english",
+    "english": "english",
+    "cs": "computer science",
+    "comp": "computer science",
+    "computer": "computer science",
+    "computer science": "computer science",
+    "sst": "social science",
+    "social studies": "social science",
+    "social science": "social science",
+    "gk": "general knowledge",
+    "general knowledge": "general knowledge",
+    "evs": "environmental studies",
+}
+
+_SHORT_SUBJECT_ACRONYMS = {"it", "ai", "gk", "gs", "evs", "sst", "ict", "cse", "bca", "mca", "bba", "mba"}
+
+
+def canonical_subject_key(raw: Any) -> str:
+    """Return normalized lowercase single-spaced key for subject deduplication."""
+    return " ".join(str(raw or "").strip().split()).lower()
+
+
+def canonical_subject_match_key(raw: Any) -> str:
+    """Return synonym-normalized key so 'Math', 'Maths', and 'Mathematics' always match."""
+    ck = canonical_subject_key(raw)
+    return _SUBJECT_SYNONYMS.get(ck, ck)
+
+
+def format_subject_display(raw: Any) -> str:
+    """Cleanly format a new subject name (fixes ALL-CAPS like 'PHYSICS' -> 'Physics')."""
+    cleaned = " ".join(str(raw or "").strip().split())
+    if not cleaned:
+        return ""
+    low = cleaned.lower()
+    if low in _SHORT_SUBJECT_ACRONYMS:
+        return low.upper()
+    if cleaned.isupper() or cleaned.islower():
+        return " ".join(
+            (w.upper() if w.lower() in _SHORT_SUBJECT_ACRONYMS else w.capitalize())
+            for w in cleaned.split(" ")
+        )
+    return cleaned
+
+
+def list_catalog_subjects(conn: Any) -> List[str]:
+    """
+    Return sorted list of canonical subject names from `subjects_catalog`.
+    Auto-merges any legacy teacher/exam subject not yet indexed in `subjects_catalog`.
+    """
+    seen: Dict[str, str] = {}
+    try:
+        for r in conn.execute("SELECT name, canonical_key FROM subjects_catalog ORDER BY name COLLATE NOCASE ASC").fetchall():
+            nm = str(r["name"] or "").strip()
+            ck = str(r["canonical_key"] or "").strip().lower() or canonical_subject_key(nm)
+            if nm and ck not in seen:
+                seen[ck] = nm
+    except Exception:
+        pass
+    for fallback_sql in (
+        "SELECT DISTINCT subject AS s FROM teachers WHERE TRIM(COALESCE(subject,'')) <> ''",
+        "SELECT DISTINCT subject_name AS s FROM exam_subjects WHERE TRIM(COALESCE(subject_name,'')) <> ''",
+    ):
+        try:
+            for r in conn.execute(fallback_sql).fetchall():
+                raw = " ".join(str(r["s"] or "").strip().split())
+                if not raw:
+                    continue
+                ck = canonical_subject_key(raw)
+                syn = _SUBJECT_SYNONYMS.get(ck, ck)
+                if ck not in seen and syn not in seen:
+                    seen[ck] = format_subject_display(raw)
+        except Exception:
+            pass
+    return sorted(seen.values(), key=lambda x: x.lower())
+
+
+def get_catalog_subjects_safe() -> List[str]:
+    """Fetch canonical subjects safely for Jinja globals with config fallback."""
+    from app.database.schema import get_db_connection
+    cfg = get_institute_config()
+    try:
+        conn = get_db_connection()
+        try:
+            subs = list_catalog_subjects(conn)
+            if subs:
+                return subs
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return list(cfg.get("SUBJECT_OPTIONS_LIST") or ["Mathematics", "Physics", "Chemistry", "Biology", "English", "Hindi", "Science", "General"])
+
+
+def resolve_or_create_subject(
+    conn: Any,
+    raw_name: Any,
+    *,
+    actor: str = "Admin",
+    allow_create: bool = True,
+) -> Tuple[str, bool]:
+    """
+    Resolve `raw_name` to an existing canonical subject in `subjects_catalog`
+    (matching case-insensitively and across common shorthands like 'math' -> 'Mathematics'
+    and 'PHYSICS' -> 'Physics'), or insert a cleanly formatted canonical subject if new.
+    Returns `(canonical_name, existed_before)`.
+    """
+    cleaned = " ".join(str(raw_name or "").strip().split())
+    if not cleaned:
+        return "", False
+    ck = canonical_subject_key(cleaned)
+
+    # 1. Exact canonical_key match (e.g. PHYSICS / physics -> Physics)
+    row = conn.execute("SELECT name FROM subjects_catalog WHERE canonical_key = ?", (ck,)).fetchone()
+    if row and row["name"]:
+        return str(row["name"]), True
+
+    # 2. Synonym target match (e.g. math / maths -> Mathematics if Mathematics is stored)
+    syn_key = _SUBJECT_SYNONYMS.get(ck, "")
+    if syn_key and syn_key != ck:
+        row_syn = conn.execute("SELECT name FROM subjects_catalog WHERE canonical_key = ?", (syn_key,)).fetchone()
+        if row_syn and row_syn["name"]:
+            return str(row_syn["name"]), True
+
+    # 3. Also check if any existing stored subject maps to the same synonym group
+    if syn_key:
+        for r in conn.execute("SELECT name, canonical_key FROM subjects_catalog").fetchall():
+            if _SUBJECT_SYNONYMS.get(str(r["canonical_key"] or ""), "") == syn_key:
+                return str(r["name"]), True
+
+    display_name = format_subject_display(cleaned)
+    final_key = canonical_subject_key(display_name)
+    if allow_create:
+        now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute(
+            "INSERT OR IGNORE INTO subjects_catalog (name, canonical_key, created_by, created_at) VALUES (?, ?, ?, ?)",
+            (display_name, final_key, actor, now_str),
+        )
+        row_after = conn.execute("SELECT name FROM subjects_catalog WHERE canonical_key = ?", (final_key,)).fetchone()
+        if row_after and row_after["name"]:
+            return str(row_after["name"]), False
+    return display_name, False

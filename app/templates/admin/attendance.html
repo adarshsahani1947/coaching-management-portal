@@ -1,0 +1,350 @@
+{% extends "layout/base.html" %}
+{% block title %}Student Attendance — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>📋 Student Attendance</h1>
+    <p class="as-page-sub">
+      {% if view_mode == 'monthly' %}Monthly &amp; Yearly Report &bull; View/print whole-month day-by-day grid or count-only summary
+      {% else %}Date: {{ att_date }} &bull; On-demand 50/page roster with instant auto-save <strong>P / A / L</strong> buttons{% endif %}
+    </p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+    <a class="as-tab {{ 'is-active' if view_mode == 'daily' else '' }}" href="{{ url_for('admin.admin_attendance', view='daily', date=att_date, school_class=cls_filter, batch=batch_filter) }}">📅 Daily Register</a>
+    <a class="as-tab {{ 'is-active' if view_mode == 'monthly' else '' }}" href="{{ url_for('admin.admin_attendance', view='monthly', year=rep_year, month=rep_month, school_class=cls_filter, batch=batch_filter) }}">📊 Monthly / Yearly Report</a>
+    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_attendance_pdf', date=att_date, school_class=cls_filter, batch=batch_filter) }}" target="_blank">📄 Daily Register PDF</a>
+  </div>
+</div>
+
+{% if view_mode == 'monthly' %}
+<div class="as-card">
+  <form method="GET" class="as-form-grid" style="margin-bottom:14px;">
+    <input type="hidden" name="view" value="monthly" />
+    <input type="hidden" name="apply" value="1" />
+    <div class="as-field">
+      <label>Month / Period</label>
+      <select name="month">
+        <option value="0" {{ 'selected' if rep_month == 0 else '' }}>📅 Whole Year ({{ rep_year }})</option>
+        {% for m in month_names %}<option value="{{ loop.index }}" {{ 'selected' if loop.index == rep_month else '' }}>{{ m }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label>Year</label>
+      <select name="year">
+        {% for yr in year_options %}<option value="{{ yr }}" {{ 'selected' if yr == rep_year else '' }}>{{ yr }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label>{{ cfg.CLASS_LABEL }}</label>
+      <select name="school_class">
+        <option value="">All Classes</option>
+        {% for c in class_options %}<option value="{{ c }}" {{ 'selected' if cls_filter == c else '' }}>{{ c }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label>{{ cfg.GROUP_LABEL }}</label>
+      <select name="batch">
+        <option value="">All Batches</option>
+        {% for b in batch_options %}<option value="{{ b }}" {{ 'selected' if batch_filter == b else '' }}>{{ b }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label>Student Name (Typo Search)</label>
+      <input name="q" value="{{ search_q }}" placeholder="Search student name, roll, adm no..." />
+    </div>
+    <div class="as-field" style="justify-content:end;">
+      <button type="submit" class="as-btn as-btn-primary">🔍 Load Report</button>
+    </div>
+  </form>
+
+  {% if not monthly_loaded %}
+  <div style="text-align:center;padding:24px 14px;background:var(--bg-surface-alt);border:1px dashed #94a3b8;border-radius:10px;color:var(--text-secondary);">
+    <div style="font-size:1rem;font-weight:800;color:#0c4a6e;">📊 Select Month/Year, Class, or Student Name and click <strong>Load Report</strong></div>
+    <div style="font-size:0.84rem;margin-top:4px;">Supports expanding any student's full day-by-day month attendance and printing Whole-Month or Count-Only (Single-Page or Multi-Page).</div>
+  </div>
+  {% else %}
+  <!-- Print Options Bar -->
+  <form method="GET" action="{{ url_for('admin.admin_attendance_monthly_print') }}" target="_blank" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:10px 14px;background:var(--primary-soft);border:1px solid #bae6fd;border-radius:10px;margin-bottom:14px;">
+    <input type="hidden" name="year" value="{{ rep_year }}" />
+    <input type="hidden" name="month" value="{{ rep_month }}" />
+    <input type="hidden" name="school_class" value="{{ cls_filter }}" />
+    <input type="hidden" name="batch" value="{{ batch_filter }}" />
+    <input type="hidden" name="q" value="{{ search_q }}" />
+    <strong style="color:#0c4a6e;font-size:0.86rem;">🖨️ Print {{ monthly_matrix.month_label }} ({{ monthly_matrix.rows|length }} students):</strong>
+    <select name="mode" style="padding:6px 10px;border:1px solid #bae6fd;border-radius:8px;font-size:0.82rem;">
+      <option value="full">Whole Attendance (Day-by-Day Grid)</option>
+      <option value="summary">Count Only (P / A / L / %)</option>
+    </select>
+    <select name="fit" style="padding:6px 10px;border:1px solid #bae6fd;border-radius:8px;font-size:0.82rem;">
+      <option value="single">Adjust in Single Page (Compact A4)</option>
+      <option value="multi">Multi-Page Detailed Print</option>
+    </select>
+    <button type="submit" class="as-btn as-btn-primary as-btn-sm">🖨️ Open Print Sheet</button>
+  </form>
+
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead>
+        <tr>
+          <th>Roll</th>
+          <th>Student</th>
+          <th>{{ cfg.CLASS_LABEL }}/{{ cfg.GROUP_LABEL }}</th>
+          <th>Present</th>
+          <th>Absent</th>
+          <th>Leave</th>
+          <th>Marked</th>
+          <th>%</th>
+          <th>Whole-Month View &amp; Print</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in monthly_rows %}
+        <tr>
+          <td>{{ r.roll_number or '-' }}</td>
+          <td><strong>{{ r.name }}</strong> <small>(#{{ r.admission_number or '-' }})</small></td>
+          <td>{{ r.school_class }} / {{ r.batch }}</td>
+          <td><span class="as-badge as-badge-success">{{ r.present }}</span></td>
+          <td><span class="as-badge as-badge-danger">{{ r.absent }}</span></td>
+          <td><span class="as-badge as-badge-warning">{{ r.leave }}</span></td>
+          <td>{{ r.total }}</td>
+          <td><strong>{{ r.pct }}%</strong></td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="asToggleStudentMonthRow({{ r.id }})">📅 Expand {{ 'Year' if monthly_matrix.is_whole_year else 'Month' }}</button>
+            <a class="as-btn as-btn-secondary as-btn-sm" target="_blank" href="{{ url_for('admin.admin_attendance_monthly_print', year=rep_year, month=rep_month, student_id=r.id, mode='full', fit='single') }}">🖨️ Print</a>
+          </td>
+        </tr>
+        <tr id="asStuMonthRow_{{ r.id }}" style="display:none;background:var(--bg-surface-alt);">
+          <td colspan="9" style="padding:10px 12px;">
+            {% if monthly_matrix.is_whole_year %}
+            <div style="font-size:0.8rem;font-weight:800;color:#0c4a6e;margin-bottom:6px;">{{ r.name }} &mdash; Month-by-Month Breakdown ({{ rep_year }})</div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px;">
+              {% for m_name in month_names %}
+              {% set ms = r.month_summary[loop.index] %}
+              <div style="background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:8px;padding:6px 8px;font-size:0.75rem;">
+                <div style="font-weight:800;color:#0c4a6e;">{{ m_name[:3] }}</div>
+                <span style="color:#16a34a;font-weight:700;">P:{{ ms.P }}</span> &bull;
+                <span style="color:#dc2626;font-weight:700;">A:{{ ms.A }}</span> &bull;
+                <span style="color:#d97706;font-weight:700;">L:{{ ms.L }}</span>
+              </div>
+              {% endfor %}
+            </div>
+            {% else %}
+            <div style="font-size:0.8rem;font-weight:800;color:#0c4a6e;margin-bottom:6px;">{{ r.name }} &mdash; Day-by-Day Attendance ({{ monthly_matrix.month_label }})</div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px;">
+              {% for d in monthly_matrix.days %}
+              {% set code = r.day_codes.get(d, '') %}
+              <div style="width:34px;text-align:center;border:1px solid var(--border-subtle);border-radius:6px;padding:3px 2px;font-size:0.72rem;background:{{ '#dcfce7' if code == 'P' else ('#fee2e2' if code == 'A' else ('#fef3c7' if code == 'L' else '#ffffff')) }};">
+                <div style="font-size:0.65rem;color:#64748b;">{{ d }}</div>
+                <div style="font-weight:900;color:{{ '#166534' if code == 'P' else ('#991b1b' if code == 'A' else ('#92400e' if code == 'L' else '#cbd5e1')) }};">{{ code or '·' }}</div>
+              </div>
+              {% endfor %}
+            </div>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9" style="text-align:center;color:var(--as-muted);">No students matched your search criteria.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% with pager=monthly_pager %}{% include "layout/_pagination.html" %}{% endwith %}
+  {% endif %}
+</div>
+
+<script>
+function asToggleStudentMonthRow(sid) {
+  var row = document.getElementById("asStuMonthRow_" + sid);
+  if (!row) return;
+  row.style.display = (row.style.display === "none" || !row.style.display) ? "table-row" : "none";
+}
+</script>
+
+{% else %}
+<form method="GET" class="as-card as-form-grid">
+  <input type="hidden" name="view" value="daily" />
+  <input type="hidden" name="load" value="1" />
+  <div class="as-field"><label>Attendance Date (Up to Today)</label><input type="date" name="date" value="{{ att_date }}" max="{{ today_iso }}" /></div>
+  <div class="as-field">
+    <label>{{ cfg.CLASS_LABEL }}</label>
+    <select name="school_class"><option value="">All Classes</option>{% for c in class_options %}<option value="{{ c }}" {{ 'selected' if cls_filter == c else '' }}>{{ c }}</option>{% endfor %}</select>
+  </div>
+  <div class="as-field">
+    <label>{{ cfg.GROUP_LABEL }}</label>
+    <select name="batch"><option value="">All Batches</option>{% for b in batch_options %}<option value="{{ b }}" {{ 'selected' if batch_filter == b else '' }}>{{ b }}</option>{% endfor %}</select>
+  </div>
+  <div class="as-field"><label>Quick Search (Optional)</label><input name="q" value="{{ search_q }}" placeholder="Name, roll, adm no..." /></div>
+  <div class="as-field" style="justify-content:end;"><button type="submit" class="as-btn as-btn-primary">📋 Load Roster (50/Page)</button></div>
+</form>
+
+{% if not list_loaded %}
+<div class="as-card" style="text-align:center;padding:28px 16px;background:var(--bg-surface-alt);border:1px dashed #94a3b8;">
+  <div style="font-size:1.05rem;font-weight:800;color:#0c4a6e;margin-bottom:4px;">📋 Select Date / Class and click <strong>Load Roster (50/Page)</strong></div>
+  <div style="font-size:0.84rem;color:var(--text-secondary);">Attendance roster is loaded on demand with backend pagination of <strong>50 students per page</strong> and instant auto-save P/A/L buttons.</div>
+</div>
+{% else %}
+<div class="as-card">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <span class="as-hub-metric">👥 On Page: <strong id="attCntTotal">{{ students|length }}</strong> (Total {{ pager.total }})</span>
+      <span class="as-hub-metric" style="background:#dcfce7;border-color:#86efac;color:#166534;">P: <strong id="attCntP">0</strong></span>
+      <span class="as-hub-metric" style="background:#fee2e2;border-color:#fca5a5;color:#991b1b;">A: <strong id="attCntA">0</strong></span>
+      <span class="as-hub-metric" style="background:#fef3c7;border-color:#fcd34d;color:#92400e;">L: <strong id="attCntL">0</strong></span>
+      <span class="as-hub-metric">Unmarked: <strong id="attCntU">0</strong></span>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <button type="button" class="as-btn as-btn-success as-btn-sm" onclick="asAttBulkMark('Present')">✅ Mark Page Present</button>
+      <span id="attGlobalStatus" class="as-save-chip is-saved" style="display:none;">✓ Auto-saved</span>
+    </div>
+  </div>
+
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead>
+        <tr>
+          <th>Roll</th>
+          <th>Student</th>
+          <th>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</th>
+          <th>Tap to Auto-Save (P / A / L)</th>
+          <th>Remark (auto-saves on blur)</th>
+        </tr>
+      </thead>
+      <tbody id="asAttTbody">
+        {% for s in students %}
+        {% set st = att_map.get(s.id, '') %}
+        {% set rem = remark_map.get(s.id, '') %}
+        {% set before_adm = (s.admission_date and att_date < s.admission_date[:10]) %}
+        {% set row_cls = 'is-att-present' if st == 'Present' else ('is-att-absent' if st == 'Absent' else ('is-att-leave' if st == 'Leave' else '')) %}
+        {% set chip_cls = 'is-saved-present' if st == 'Present' else ('is-saved-absent' if st == 'Absent' else ('is-saved-leave' if st == 'Leave' else '')) %}
+        <tr class="{{ row_cls }}" id="attRow_{{ s.id }}">
+          <td><strong>{{ s.roll_number or '-' }}</strong></td>
+          <td><strong>{{ s.name }}</strong> <small style="color:var(--as-muted);">(Adm #{{ s.admission_number or '-' }})</small></td>
+          <td>{{ s.school_class or '-' }} / {{ s.batch or '-' }}</td>
+          <td>
+            {% if before_adm %}
+            <span class="as-badge as-badge-muted">Before Admission ({{ s.admission_date[:10] }})</span>
+            {% else %}
+            <div class="as-att-btn-group" data-row-sid="{{ s.id }}">
+              <button type="button" class="as-att-btn as-att-btn-p {{ 'is-active' if st == 'Present' else '' }}" data-att-sid="{{ s.id }}" data-att-st="Present" title="Present">P</button>
+              <button type="button" class="as-att-btn as-att-btn-a {{ 'is-active' if st == 'Absent' else '' }}" data-att-sid="{{ s.id }}" data-att-st="Absent" title="Absent">A</button>
+              <button type="button" class="as-att-btn as-att-btn-l {{ 'is-active' if st == 'Leave' else '' }}" data-att-sid="{{ s.id }}" data-att-st="Leave" title="Leave">L</button>
+              <span class="as-save-chip {{ chip_cls }}" id="attChip_{{ s.id }}">{{ '✓ ' + st if st else 'Not Marked' }}</span>
+            </div>
+            {% endif %}
+          </td>
+          <td><input type="text" class="as-att-rem" data-rem-sid="{{ s.id }}" value="{{ rem }}" placeholder="Optional remark..." style="padding:6px 8px;border:1px solid var(--border-subtle);border-radius:8px;width:100%;max-width:200px;" {{ 'disabled' if before_adm else '' }} /></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" style="text-align:center;color:var(--as-muted);">No active students matched this filter.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% include "layout/_pagination.html" %}
+</div>
+
+<script>
+(function(){
+  var ROSTER = {{ students | tojson }};
+  var ATT_MAP = {{ att_map | tojson }};
+  var ATT_DATE = {{ att_date | tojson }};
+  var MARK_ONE_URL = {{ url_for('admin.admin_attendance_mark_one') | tojson }};
+  var MARK_BULK_URL = {{ url_for('admin.admin_attendance_mark_bulk') | tojson }};
+
+  function updateCounters() {
+    var p = 0, a = 0, l = 0, u = 0;
+    ROSTER.forEach(function(s){
+      var st = ATT_MAP[String(s.id)] || ATT_MAP[s.id] || "";
+      if (st === "Present") p++; else if (st === "Absent") a++; else if (st === "Leave") l++; else u++;
+    });
+    document.getElementById("attCntP").textContent = p;
+    document.getElementById("attCntA").textContent = a;
+    document.getElementById("attCntL").textContent = l;
+    document.getElementById("attCntU").textContent = u;
+  }
+
+  function applyRowVisual(sid, status) {
+    var row = document.getElementById("attRow_" + sid);
+    var grp = document.querySelector('[data-row-sid="' + sid + '"]');
+    var chip = document.getElementById("attChip_" + sid);
+    if (grp) grp.querySelectorAll(".as-att-btn").forEach(function(btn){ btn.classList.toggle("is-active", btn.dataset.attSt === status); });
+    if (row) {
+      row.classList.remove("is-att-present", "is-att-absent", "is-att-leave");
+      if (status === "Present") row.classList.add("is-att-present");
+      else if (status === "Absent") row.classList.add("is-att-absent");
+      else if (status === "Leave") row.classList.add("is-att-leave");
+    }
+    if (chip) {
+      if (status === "Present") { chip.className = "as-save-chip is-saved-present"; chip.textContent = "✓ Present"; }
+      else if (status === "Absent") { chip.className = "as-save-chip is-saved-absent"; chip.textContent = "✓ Absent"; }
+      else if (status === "Leave") { chip.className = "as-save-chip is-saved-leave"; chip.textContent = "✓ Leave"; }
+      else { chip.className = "as-save-chip"; chip.textContent = "Not Marked"; }
+    }
+  }
+
+  function saveOne(sid, status, remarkVal) {
+    var prevSt = ATT_MAP[String(sid)] || ATT_MAP[sid] || "";
+    var chip = document.getElementById("attChip_" + sid);
+    applyRowVisual(sid, status);
+    if (chip) { chip.className = "as-save-chip is-saving"; chip.textContent = "Saving..."; }
+    fetch(MARK_ONE_URL, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ student_id: sid, date: ATT_DATE, status: status, remark: remarkVal || "" })
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if (!d.ok) {
+        applyRowVisual(sid, prevSt);
+        if (chip) { chip.className = "as-save-chip is-error"; chip.textContent = "⚠ " + (d.error || "Error"); }
+        return;
+      }
+      ATT_MAP[String(sid)] = status;
+      applyRowVisual(sid, status);
+      updateCounters();
+    }).catch(function(){
+      applyRowVisual(sid, prevSt);
+      if (chip) { chip.className = "as-save-chip is-error"; chip.textContent = "⚠ Network Error"; }
+    });
+  }
+
+  document.getElementById("asAttTbody").addEventListener("click", function(e){
+    var btn = e.target.closest("[data-att-sid]");
+    if (!btn) return;
+    var sid = parseInt(btn.dataset.attSid, 10);
+    var remInp = document.querySelector('[data-rem-sid="' + sid + '"]');
+    saveOne(sid, btn.dataset.attSt, remInp ? remInp.value.trim() : "");
+  });
+  document.getElementById("asAttTbody").addEventListener("blur", function(e){
+    var inp = e.target.closest("[data-rem-sid]");
+    if (!inp) return;
+    var sid = parseInt(inp.dataset.remSid, 10);
+    var curSt = ATT_MAP[String(sid)] || ATT_MAP[sid];
+    if (curSt) saveOne(sid, curSt, inp.value.trim());
+  }, true);
+
+  window.asAttBulkMark = function(status) {
+    var records = ROSTER.filter(function(s){
+      var adm = (s.admission_date || "").slice(0, 10);
+      return !(adm && ATT_DATE < adm);
+    }).map(function(s){ return { student_id: s.id, status: status }; });
+    if (!records.length) return;
+    var gChip = document.getElementById("attGlobalStatus");
+    gChip.style.display = "inline-block"; gChip.className = "as-save-chip is-saving"; gChip.textContent = "Saving " + records.length + "...";
+    fetch(MARK_BULK_URL, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date: ATT_DATE, records: records })
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if (!d.ok) { gChip.className = "as-save-chip is-error"; gChip.textContent = "⚠ Failed"; return; }
+      records.forEach(function(rc){
+        ATT_MAP[String(rc.student_id)] = status;
+        applyRowVisual(rc.student_id, status);
+      });
+      gChip.className = "as-save-chip is-saved"; gChip.textContent = "✓ Auto-saved " + d.saved + " student(s)";
+      updateCounters();
+    });
+  };
+  updateCounters();
+})();
+</script>
+{% endif %}
+{% endif %}
+{% endblock %}

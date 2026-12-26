@@ -1,0 +1,53 @@
+{% extends "layout/base.html" %}
+{% block title %}System Logs — {{ cfg.SUITE_NAME }}{% endblock %}
+{% block content %}
+{% if locked %}
+<div class="as-card" style="max-width:500px;margin:30px auto;">
+  <h2>🔐 System Logs — Developer Authentication Required</h2>
+  <p class="as-page-sub" style="margin-bottom:14px;">
+    Standalone <code>MASTER_KEY</code> log unlock is permanently disabled for security. Sign in with an authenticated Developer account (with MFA if enabled) to inspect system logs.
+  </p>
+  <div class="as-alert as-alert-info" style="margin-bottom:16px;">
+    Access is restricted to active Developer sessions and audited in the security log.
+  </div>
+  <a href="{{ url_for('developer.developer_login') }}" class="as-btn as-btn-primary">Sign In to Developer Console</a>
+</div>
+{% else %}
+<div class="as-page-head">
+  <div><h1>📜 System Logs ({{ active_tab }}.log)</h1></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <a class="as-btn as-btn-outline" href="{{ url_for('developer.developer_logs_download', log_type=active_tab) }}">⬇️ Download</a>
+    <form method="POST" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="clear" />
+      <input type="hidden" name="log_type" value="{{ active_tab }}" />
+      <button type="submit" class="as-btn as-btn-danger">Clear Log</button>
+    </form>
+    {% if session.get('dev_logs_unlocked') and not session.get('developer_logged_in') %}
+    <form method="POST" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="lock" />
+      <button type="submit" class="as-btn as-btn-outline">🔒 Lock</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="as-tabs">
+  {% for k, sz in file_sizes.items() %}
+  <a class="as-tab {{ 'is-active' if active_tab == k else '' }}" href="{{ url_for('developer.developer_logs', tab=k) }}">{{ k }}.log ({{ sz }})</a>
+  {% endfor %}
+</div>
+
+<form method="GET" style="display:flex;gap:8px;margin-bottom:12px;">
+  <input type="hidden" name="tab" value="{{ active_tab }}" />
+  <input name="q" value="{{ search_q }}" placeholder="Filter log lines by keyword..." style="flex:1;padding:8px 10px;border:1px solid var(--border-subtle);border-radius:8px;" />
+  <button type="submit" class="as-btn as-btn-outline as-btn-sm">Search</button>
+</form>
+
+<div class="as-card">
+  <pre style="margin:0;white-space:pre-wrap;font-size:0.78rem;max-height:540px;overflow:auto;">{% for ln in log_lines %}{{ ln }}
+{% else %}No log entries.{% endfor %}</pre>
+</div>
+{% endif %}
+{% endblock %}

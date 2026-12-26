@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="{{ lang or 'en' }}"
+  data-theme="{{ (as_appearance.theme_mode if as_appearance is defined and as_appearance.theme_mode in ('light', 'dark') else 'light') }}"
+  data-as-theme="{{ as_appearance.theme_mode if as_appearance is defined else 'light' }}"
+  data-as-preset="{{ as_appearance.theme_preset if as_appearance is defined else 'indigo' }}"
+  data-as-font="{{ as_appearance.theme_font if as_appearance is defined else 'system' }}"
+  data-as-spacing="{{ as_appearance.theme_spacing if as_appearance is defined else 'comfortable' }}"
+  data-as-sidebar="{{ as_appearance.theme_sidebar_state if as_appearance is defined else 'expanded' }}"
+>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="csrf-token" content="{{ csrf_token() }}" />
+  <title>{% block title %}{{ cfg.INSTITUTE_FULL_NAME }}{% endblock %}</title>
+  <link rel="icon" href="{{ url_for('static', filename=cfg.FAVICON_PATH) }}" />
+  <link rel="manifest" href="{{ url_for('public.pwa_manifest') }}" />
+  <meta name="theme-color" content="#5e35f2" />
+  <link rel="stylesheet" href="{{ static_v('css/core/tokens.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/core/base.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/core/layout.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/components/ui.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/pages/auth.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/pages/cbt.css') }}" />
+  {% if as_appearance is defined and (as_appearance.custom_primary or as_appearance.custom_radius) %}
+  <style nonce="{{ csp_nonce }}">
+    :root {
+      {% if as_appearance.custom_primary %}--primary: {{ as_appearance.custom_primary }}; --as-primary: {{ as_appearance.custom_primary }};{% endif %}
+      {% if as_appearance.custom_radius %}--radius-lg: {{ as_appearance.custom_radius }};{% endif %}
+    }
+  </style>
+  {% endif %}
+  {% block extra_head %}{% endblock %}
+</head>
+{% set ep = request.endpoint or '' %}
+{% set effective_nav_role = 'developer' if (session.get('developer_logged_in') and ep.startswith('developer.')) else active_role %}
+{% set show_app_shell = (is_logged_in and ep not in ('public.portal_home', 'developer.developer_login', 'student.student_register_step1', 'student.student_register_step2', 'student.student_register_complete', 'teacher.teacher_self_register', 'public.mfa_verify')) %}
+<body
+  data-is-logged-in="{{ '1' if show_app_shell else '0' }}"
+  data-active-role="{{ effective_nav_role or '' }}"
+  data-remaining-sec="{{ session_remaining_sec }}"
+  data-timeout-sec="{{ inactivity_timeout_sec }}"
+  data-heartbeat-url="{{ url_for('public.session_heartbeat') }}"
+  data-logout-url="{{ url_for('public.logout', role=effective_nav_role, reason='timeout') if effective_nav_role else url_for('public.logout', reason='timeout') }}"
+  data-login-url="{{ url_for('public.portal_home') }}"
+>
+  {% if maintenance_mode %}
+  <div class="as-alert as-alert-warning as-no-print" style="margin:0;border-radius:0;border-left:0;border-right:0;justify-content:center;">
+    🛠️ <strong>Maintenance Notice:</strong> {{ maintenance_message or 'Scheduled system maintenance is in progress.' }}
+  </div>
+  {% endif %}
+
+  {% if show_app_shell %}
+  <div class="cmp-app" id="cmpAppShell">
+    {% include "components/sidebar.html" %}
+    <div class="cmp-main-wrap">
+      {% include "components/topbar.html" %}
+      <main class="cmp-content" id="mainContent">
+        {% include "layout/_flash_messages.html" %}
+        {% block content %}{% endblock %}
+      </main>
+      <footer class="cmp-footer as-no-print">
+        <div>
+          <strong>{{ cfg.INSTITUTE_FULL_NAME }}</strong> &bull; {{ cfg.SUITE_NAME }} v{{ app_version }} &copy; {{ current_year }}
+        </div>
+        <div class="cmp-footer-links">
+          <a href="{{ url_for('privacy.privacy_policy_versioned') }}">Privacy</a>
+          <a href="{{ url_for('public.terms_of_service') }}">Terms</a>
+          <a href="{{ url_for('public.account_deletion') }}">Account Deletion</a>
+          <a href="{{ url_for('mocktest.guest_exam_entry') }}">Guest Exam</a>
+        </div>
+      </footer>
+    </div>
+  </div>
+  {% else %}
+  <div class="cmp-public-wrap">
+    <header class="cmp-public-topbar as-no-print">
+      <a href="{{ url_for('public.portal_home') }}" class="cmp-public-brand">
+        <span class="cmp-brand-badge" style="width:36px;height:36px;">
+          {% if cfg.LOGO_PATH %}
+            <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.remove();" />
+          {% else %}
+            {{ (cfg.INSTITUTE_NAME or 'C')[:1]|upper }}
+          {% endif %}
+        </span>
+        <span class="cmp-public-brand-text">
+          {{ cfg.INSTITUTE_NAME }}
+          <span class="cmp-public-sub" style="display:block;font-size:0.72rem;font-weight:600;color:var(--text-muted);">{{ cfg.INSTITUTE_SHORT_TAG }}</span>
+        </span>
+      </a>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <a href="{{ url_for('mocktest.guest_exam_entry') }}" class="cmp-btn cmp-btn-secondary cmp-btn-sm">🎯 Guest Exam</a>
+        <div class="cmp-lang-pill" aria-label="Language Switcher">
+          {% set _cur_pub = request.full_path.rstrip('?') %}
+          <a href="{{ url_for('switch_language', lang_code='en', next=_cur_pub) }}" class="{{ 'is-active' if lang == 'en' else '' }}">EN</a>
+          <a href="{{ url_for('switch_language', lang_code='hi', next=_cur_pub) }}" class="{{ 'is-active' if lang == 'hi' else '' }}">हिं</a>
+        </div>
+        <button type="button" class="cmp-icon-btn" id="cmpThemeToggleBtn" title="Toggle Dark Mode" aria-label="Toggle Dark Mode">🌙</button>
+      </div>
+    </header>
+    <main class="cmp-public-content" id="mainContent">
+      {% include "layout/_flash_messages.html" %}
+      {{ self.content() }}
+    </main>
+    <footer class="cmp-footer as-no-print">
+      <div><strong>{{ cfg.INSTITUTE_FULL_NAME }}</strong> &bull; {{ cfg.SUITE_NAME }} v{{ app_version }} &copy; {{ current_year }}</div>
+      <div class="cmp-footer-links">
+        <a href="{{ url_for('privacy.privacy_policy_versioned') }}">Privacy Policy</a>
+        <a href="{{ url_for('public.terms_of_service') }}">Terms of Service</a>
+        <a href="{{ url_for('public.account_deletion') }}">Account Deletion</a>
+        <a href="{{ url_for('developer.developer_login') }}">Developer Console</a>
+      </div>
+    </footer>
+  </div>
+  {% endif %}
+
+  <!-- About Institute Modal -->
+  <div id="asAboutInstituteModal" class="cmp-modal-backdrop as-no-print" aria-hidden="true">
+    <div class="cmp-modal-box" role="dialog" aria-modal="true" aria-labelledby="asAboutTitle">
+      <button type="button" class="cmp-modal-close" data-close-modal="asAboutInstituteModal">✕ Close</button>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;padding-right:70px;">
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:52px;height:52px;border-radius:14px;object-fit:cover;border:1px solid var(--border-subtle);" onerror="this.style.display='none'" />
+        <div>
+          <h2 id="asAboutTitle" style="margin:0;font-size:1.18rem;">{{ cfg.INSTITUTE_FULL_NAME }}</h2>
+          <div style="font-size:0.84rem;font-weight:700;color:var(--primary);">{{ cfg.INSTITUTE_TAGLINE }}</div>
+        </div>
+      </div>
+      {% if cfg.ABOUT_TEXT %}<p style="font-size:0.9rem;color:var(--text-secondary);">{{ cfg.ABOUT_TEXT }}</p>{% endif %}
+      {% if cfg.COURSES_AND_EXAMS %}
+      <div class="as-alert as-alert-info" style="font-size:0.85rem;margin-bottom:12px;">
+        <div><strong>Courses &amp; Programs:</strong> {{ cfg.COURSES_AND_EXAMS }}</div>
+      </div>
+      {% endif %}
+      <div style="font-size:0.84rem;color:var(--text-secondary);display:flex;flex-direction:column;gap:4px;">
+        {% if cfg.INSTITUTE_ADDRESS %}<div>📍 {{ cfg.INSTITUTE_ADDRESS }}</div>{% endif %}
+        {% if cfg.INSTITUTE_PHONE %}<div>📞 {{ cfg.INSTITUTE_PHONE }}</div>{% endif %}
+        {% if cfg.INSTITUTE_EMAIL %}<div>✉️ {{ cfg.INSTITUTE_EMAIL }}</div>{% endif %}
+      </div>
+    </div>
+  </div>
+
+  <script src="{{ static_v('js/core/app.js') }}"></script>
+  <script src="{{ static_v('js/core/i18n_hi.js') }}"></script>
+  {% if show_app_shell %}
+  <script src="{{ static_v('js/core/sidebar.js') }}"></script>
+  {% endif %}
+  <script src="{{ static_v('js/components/charts.js') }}"></script>
+  <script src="{{ static_v('js/address.js') }}"></script>
+  {% block extra_js %}{% endblock %}
+
+  {% if show_app_shell and feature_flags.get('ai_assistant', True) and active_role in ('student', 'teacher', 'admin', 'developer') and ep not in ('mocktest.take_test_view', 'public.portal_home') %}
+    {% include "layout/_ai_assistant_widget.html" %}
+  {% endif %}
+</body>
+</html>

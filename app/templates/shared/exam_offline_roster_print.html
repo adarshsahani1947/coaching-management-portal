@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Offline Candidate Attendance Sign-In Roster — {{ plan.exam.name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css') }}" />
+  <style>
+    body { background: #f8fafc; padding: 16px; }
+    .or-page {
+      background: #ffffff;
+      border: 2px solid #0284c7;
+      border-radius: 12px;
+      padding: 18px 20px;
+      max-width: 980px;
+      margin: 0 auto 22px;
+      page-break-after: always;
+    }
+    .or-page:last-child { page-break-after: auto; }
+    .or-hdr {
+      background: linear-gradient(135deg, #0c4a6e, #0284c7);
+      color: #ffffff;
+      padding: 12px 16px;
+      border-radius: 9px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .or-tbl { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    .or-tbl th { background: #0c4a6e; color: #fff; padding: 7px 6px; border: 1px solid #0369a1; text-align: left; font-size: 0.76rem; text-transform: uppercase; }
+    .or-tbl td { padding: 8px 6px; border: 1px solid #94a3b8; vertical-align: middle; }
+    .or-tbl tbody tr:nth-child(even) { background: #e8f4fd; }
+    .or-tbl tbody tr:nth-child(odd) { background: #ffffff; }
+    @media print {
+      * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+      @page { size: A4 portrait; margin: 9mm; }
+      body { background: #fff; padding: 0; }
+      .or-page { border: 1.5px solid #0284c7; border-radius: 0; margin: 0; max-width: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="as-no-print" style="max-width:980px;margin:0 auto 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+    <div>
+      <strong>✍️ Offline Exam-Hall Candidate Attendance Sign-In Roster</strong> &mdash; {{ rooms_list|length }} Room Sheet(s) (1 Room / A4 Page)
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button type="button" class="as-btn as-btn-primary" onclick="window.print()">🖨️ Print All Sign-In Sheets</button>
+      <button type="button" class="as-btn as-btn-outline" onclick="window.close()">Close</button>
+    </div>
+  </div>
+
+  {% for rv in rooms_list %}
+  <section class="or-page">
+    <div class="or-hdr">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:42px;height:42px;border-radius:7px;background:#fff;padding:2px;object-fit:cover;" onerror="this.style.display='none'" />
+        <div>
+          <div style="font-size:1.1rem;font-weight:900;">{{ cfg.INSTITUTE_FULL_NAME }}</div>
+          <div style="font-size:0.78rem;color:#e0f2fe;">OFFLINE CANDIDATE ATTENDANCE SIGN-IN SHEET &mdash; {{ plan.exam.name }} ({{ plan.exam.academic_session }})</div>
+        </div>
+      </div>
+      <div style="text-align:right;font-size:0.82rem;">
+        <div style="font-weight:900;font-size:0.98rem;">{{ rv.room_no if (rv.room_no or '').lower().startswith('room') else 'ROOM ' ~ rv.room_no }}</div>
+        <div style="color:#e0f2fe;">{{ rv.room.room_name or rv.room_no }} &bull; {{ rv.count }} Candidates</div>
+      </div>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;background:#f0f9ff;border:1px solid #7dd3fc;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:0.82rem;font-weight:700;color:#0c4a6e;">
+      <span>Roll Range: <code>{{ rv.roll_start }}</code> &rarr; <code>{{ rv.roll_end }}</code></span>
+      <span>Date: ______________________</span>
+      <span>Subject: ____________________________</span>
+    </div>
+
+    <table class="or-tbl">
+      <thead>
+        <tr>
+          <th style="width:58px;">Seat</th>
+          <th style="width:112px;">Exam Roll No</th>
+          <th>Candidate Name</th>
+          <th style="width:92px;">Class</th>
+          <th style="width:74px;">Adm No</th>
+          <th style="width:62px;text-align:center;">P / A</th>
+          <th style="width:170px;">Candidate Signature</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in rv.roster %}
+        <tr>
+          <td><strong>{{ s.seat_no }}</strong></td>
+          <td><strong style="font-family:monospace;font-size:0.9rem;color:#0369a1;">{{ s.exam_roll_number }}</strong></td>
+          <td><strong>{{ s.name }}</strong></td>
+          <td>{{ s.school_class }}</td>
+          <td>{{ s.admission_number or '-' }}</td>
+          <td style="text-align:center;font-weight:700;color:#64748b;">P / A</td>
+          <td style="height:26px;"></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" style="text-align:center;color:#64748b;">No candidates seated in this room.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;font-size:0.78rem;color:#334155;">
+      <div>
+        <div>Total Present: ________ &nbsp;&nbsp; Total Absent: ________</div>
+        <div style="margin-top:18px;">Invigilator Name &amp; Sign: ___________________________</div>
+      </div>
+      <div style="text-align:center;">
+        {% if principal_signature_path %}
+        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" style="max-height:38px;display:block;margin:0 auto 2px;" />
+        {% endif %}
+        <div style="border-top:1px solid #334155;padding-top:3px;min-width:165px;font-weight:800;color:#0f172a;">Principal / Controller of Exams</div>
+      </div>
+    </div>
+  </section>
+  {% else %}
+  <div class="or-page" style="text-align:center;color:#64748b;">No seating plan rooms found for this exam yet. Generate seating first.</div>
+  {% endfor %}
+</body>
+</html>

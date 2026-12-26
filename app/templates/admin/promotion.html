@@ -1,0 +1,76 @@
+{% extends "layout/base.html" %}
+{% block title %}Academic Year Promotion Wizard — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🚀 Academic Year Promotion Wizard</h1>
+    <p class="as-page-sub">Promote batches to the next class &amp; academic session while preserving 100% of historical fees, attendance, and exam records.</p>
+  </div>
+</div>
+
+<div class="as-alert {{ 'as-alert-success' if is_april else 'as-alert-info' }}">
+  {% if is_april %}
+  📅 <strong>April Session Promotion Active:</strong> Promoted students in each target {{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }} will automatically receive fresh sequential Roll Numbers sorted <strong>alphabetically by Student Name (1..N)</strong>.
+  {% else %}
+  ℹ️ <strong>Mid-Session Roll Rule:</strong> Alphabetical roll re-ordering runs strictly in <strong>April</strong>. Promoting students now assigns the next available unique Roll Number without shifting existing classmates.
+  {% endif %}
+</div>
+
+<form method="GET" class="as-card" style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;">
+  <div class="as-field" style="min-width:220px;">
+    <label>Filter Current {{ cfg.CLASS_LABEL }}</label>
+    <select name="from_class"><option value="">All Classes</option>{% for c in class_options %}<option value="{{ c }}" {{ 'selected' if from_class == c else '' }}>{{ c }}</option>{% endfor %}</select>
+  </div>
+  <button type="submit" class="as-btn as-btn-outline">Filter</button>
+</form>
+
+<form method="POST" class="as-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <h2>Promote Selected Students</h2>
+  <div class="as-form-grid" style="margin-bottom:14px;">
+    <div class="as-field">
+      <label>Target {{ cfg.CLASS_LABEL }} *</label>
+      <select name="to_class" required><option value="">-- Select Target --</option>{% for c in class_options %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select>
+    </div>
+    <div class="as-field">
+      <label>Target {{ cfg.GROUP_LABEL }} (optional)</label>
+      <select name="to_batch"><option value="">Keep Existing</option>{% for b in batch_options %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</select>
+    </div>
+    <div class="as-field"><label>New Academic Session *</label><input name="academic_session" value="{{ default_academic_session }}" required /></div>
+  </div>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Select</th><th>Name</th><th>Current {{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</th><th>Session</th><th>Adm No</th></tr></thead>
+      <tbody>
+        {% for s in students %}
+        <tr>
+          <td><input type="checkbox" name="student_id[]" value="{{ s.id }}" checked /></td>
+          <td><strong>{{ s.name }}</strong></td>
+          <td>{{ s.school_class }} / {{ s.batch }}</td>
+          <td>{{ s.academic_session }}</td>
+          <td>{{ s.admission_number }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" style="color:var(--as-muted);">No students match this filter.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if students %}<button type="submit" class="as-btn as-btn-primary" style="margin-top:12px;">🚀 Promote Selected Students</button>{% endif %}
+  {% include "layout/_pagination.html" %}
+</form>
+
+{% if history %}
+<div class="as-card">
+  <h2>Recent Promotion Log</h2>
+  <table class="as-table">
+    <thead><tr><th>Date</th><th>Student</th><th>From &rarr; To</th><th>Session</th><th>By</th></tr></thead>
+    <tbody>
+      {% for h in history %}
+      <tr><td>{{ h.migrated_at }}</td><td>{{ h.student_name }}</td><td>{{ h.from_class }} &rarr; <strong>{{ h.to_class }}</strong></td><td>{{ h.academic_session }}</td><td>{{ h.migrated_by_name }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

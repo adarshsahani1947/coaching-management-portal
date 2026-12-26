@@ -1,0 +1,46 @@
+{% extends "layout/base.html" %}
+{% block title %}My Fee Ledger — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>💳 My Fee Ledger &amp; Candidate Receipts</h1>
+    <p class="as-page-sub">Download crisp Sky-Blue Candidate Fee Receipts in 1-up, 2-up, or 3-up A4 formats.</p>
+  </div>
+</div>
+<div class="as-card">
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Receipt No</th><th>Period</th><th>Amount</th><th>Mode</th><th>Date</th><th>Download / Verify</th></tr></thead>
+      <tbody>
+        {% for f in fees %}
+        <tr>
+          <td><strong>{{ f.receipt_no or f.status }}</strong></td>
+          <td>{{ f.display_period or f.month_year }}</td>
+          <td><strong>{{ currency_symbol }}{{ "%.2f"|format(f.display_amount if f.display_amount is defined else f.amount) }}</strong></td>
+          <td>{{ f.payment_mode }}</td>
+          <td>{{ f.payment_date }}</td>
+          <td style="display:flex;gap:6px;flex-wrap:wrap;">
+            {% if f.status == 'Paid' %}
+            <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('student.student_fee_receipt', fee_id=f.id, layout='1up') }}" target="_blank">📄 Student 1-Up</a>
+            <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('student.student_fee_receipt', fee_id=f.id, layout='2up') }}" target="_blank">2-Up</a>
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('student.student_fee_receipt', fee_id=f.id, copy='both') }}" target="_blank">Student+Office</a>
+            {% if f.verify_token %}
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('public.verify_receipt', token=f.verify_token) }}" target="_blank">✅ Verify QR</a>
+            {% endif %}
+            {% set _swa_url = url_for('public.verify_receipt', token=f.verify_token, _external=True) if f.verify_token else '' %}
+            {% set _swa_amt = f.display_amount if f.display_amount is defined else f.amount %}
+            {% set _swa_msg = '✅ Fee Receipt - ' ~ cfg.INSTITUTE_NAME ~ '\nReceipt No: ' ~ (f.receipt_no or f.id) ~ '\nPeriod: ' ~ (f.display_period or f.month_year) ~ '\nAmount: ' ~ currency_symbol ~ ('%.2f'|format(_swa_amt)) ~ ' (' ~ f.payment_mode ~ ')\nDate: ' ~ f.payment_date ~ ('\nVerify QR: ' ~ _swa_url if _swa_url else '') %}
+            <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" data-wa-text="{{ _swa_msg }}" onclick="CMPUI.shareWhatsApp({text:this.dataset.waText})">💬 WhatsApp</button>
+            {% else %}
+            <span class="as-badge as-badge-warning">{{ f.status }}</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" style="color:var(--as-muted);">No fee receipts found yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

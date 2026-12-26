@@ -1,0 +1,17 @@
+{% extends "layout/base.html" %}
+{% block title %}My Salary Payouts — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head"><div><h1>💼 My Salary Payouts</h1><p class="as-page-sub">Total Received: <strong>{{ currency_symbol }}{{ "%.2f"|format(total_paid) }}</strong></p></div></div>
+<div class="as-card">
+  <table class="as-table">
+    <thead><tr><th>Period</th><th>Amount</th><th>Date</th><th>Mode</th><th>Ref</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for p in payouts %}
+      <tr><td>{{ p.payment_period }}</td><td><strong>{{ currency_symbol }}{{ "%.2f"|format(p.amount) }}</strong></td><td>{{ p.payment_date }}</td><td>{{ p.payment_mode }}</td><td>{{ p.reference_no or '-' }}</td><td><span class="as-badge as-badge-success">{{ p.status }}</span></td></tr>
+      {% else %}
+      <tr><td colspan="6" style="color:var(--as-muted);">No salary payouts recorded yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

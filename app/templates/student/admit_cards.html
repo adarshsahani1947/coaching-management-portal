@@ -1,0 +1,50 @@
+{% extends "layout/base.html" %}
+{% block title %}Released Admit Cards — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🪪 Released Exam Admit Cards</h1>
+    <p class="as-page-sub">Only Admit Cards officially released by Administration appear here with your assigned Seating Room &amp; Numeric Exam Roll.</p>
+  </div>
+</div>
+
+{% for item in admit_list %}
+<div class="as-card" style="border-left:4px solid var(--as-primary);">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;">
+    <div>
+      <h2 style="margin:0;color:#0c4a6e;">{{ item.exam.name }} ({{ item.exam.academic_session }})</h2>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;">
+        <span class="as-badge as-badge-sky" style="font-size:0.86rem;padding:4px 10px;">Exam Roll: <strong>{{ item.admit.exam_roll_number }}</strong></span>
+        <span class="as-badge as-badge-info" style="font-size:0.86rem;padding:4px 10px;">{% if item.admit.room_no and item.admit.room_no.lower().startswith('room') %}<strong>{{ item.admit.room_no }}</strong>{% else %}Room: <strong>{{ item.admit.room_no or 'TBA' }}</strong>{% endif %}</span>
+        <span class="as-badge as-badge-muted" style="font-size:0.86rem;padding:4px 10px;">Seat: <strong>{{ item.admit.seat_no or '-' }}</strong></span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+        <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('student.student_admit_card_print', exam_id=item.exam.id) }}" target="_blank">🖨️ Print / Download Admit Card</a>
+        <a class="as-btn as-btn-outline as-btn-sm" href="{{ item.verify_url }}" target="_blank">✅ Public QR Verify</a>
+      </div>
+    </div>
+    <div>{{ item.qr_svg|safe }}</div>
+  </div>
+
+  {% if item.subjects %}
+  <div class="as-table-wrap" style="margin-top:12px;">
+    <table class="as-table">
+      <thead><tr><th>Subject</th><th>Exam Date</th><th>Timing</th><th>Room</th></tr></thead>
+      <tbody>
+        {% for s in item.subjects %}
+        <tr>
+          <td><strong>{{ s.subject_name }}</strong></td>
+          <td>{{ s.exam_date or 'TBA' }}</td>
+          <td>{{ s.start_time }}{% if s.end_time %} – {{ s.end_time }}{% endif %}</td>
+          <td>{{ item.admit.room_no or s.room_no or '-' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% else %}
+<div class="as-card"><p style="color:var(--as-muted);margin:0;">No Admit Cards have been released yet.</p></div>
+{% endfor %}
+{% endblock %}

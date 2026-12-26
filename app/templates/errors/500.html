@@ -1,0 +1,12 @@
+{% extends "layout/base.html" %}
+{% block title %}500 — Server Error{% endblock %}
+{% block content %}
+<div class="auth-center-wrap" style="text-align:center;">
+  <div class="auth-login-card">
+    <div style="font-size:3rem;margin-bottom:8px;">⚠️</div>
+    <h1 style="margin:0 0 8px;">500 — Unexpected Error</h1>
+    <p style="color:var(--text-secondary);margin-bottom:20px;">Something went wrong on our end and the error has been logged for review.</p>
+    <a class="cmp-btn cmp-btn-primary" href="{{ url_for('public.portal_home') }}">← Return Home</a>
+  </div>
+</div>
+{% endblock %}

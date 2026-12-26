@@ -1,0 +1,134 @@
+{% extends "layout/base.html" %}
+{% from "components/ui.html" import kpi_card %}
+{% block title %}Faculty Dashboard — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="cmp-page-head">
+  <div>
+    <h1>Faculty Workspace</h1>
+    <p class="cmp-page-sub">Welcome, <strong>{{ teacher.full_name }}</strong> ({{ teacher.subject }}) &bull; {{ today_str }}</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    {% if teacher_perms.can_add_student %}
+      <a class="cmp-btn cmp-btn-primary" href="{{ url_for('teacher.teacher_student_enroll') }}">➕ Enroll Student</a>
+    {% endif %}
+    {% if modules.module_qr_scan and modules.module_exams %}
+      <a class="cmp-btn cmp-btn-mint" href="{{ url_for('scanner.exam_scanner') }}">📷 QR Scanner ({{ stats.my_scanned_today }})</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if class_assignments %}
+<div class="as-alert as-alert-info">
+  <div>
+    <strong>Class Teacher Assignments:</strong>
+    {% for ca in class_assignments %}
+      <span class="cmp-badge cmp-badge-primary" style="margin-left:6px;">{{ ca.school_class }}{% if ca.batch %} ({{ ca.batch }}){% endif %}</span>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="cmp-kpi-grid">
+  {{ kpi_card('Active Students', stats.active_students, stats.not_marked_today ~ ' unmarked today', '🎓', 'lavender') }}
+  {{ kpi_card('Present Today', stats.present_today, stats.absent_today ~ ' absent', '✅', 'mint') }}
+  {{ kpi_card('Offline Exams', stats.exams_count, stats.pending_marks_requests ~ ' change requests', '📝', 'pink') }}
+  {{ kpi_card('Pending Admissions', stats.pending_admissions, stats.pending_regs ~ ' new • ' ~ stats.pending_edits ~ ' edits', '📥', 'yellow') }}
+</div>
+
+<div class="as-hub-grid" style="margin-bottom:18px;">
+  {% if modules.module_attendance %}
+  <a href="{{ url_for('teacher.teacher_attendance') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">✅ Student Attendance</span><span class="as-hub-count-pill">{{ stats.present_today }}P / {{ stats.absent_today }}A</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">Mark daily attendance with instant auto-save &amp; print PDF registers.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Mark Attendance →</span>
+  </a>
+  {% endif %}
+
+  {% if modules.module_fees and teacher_perms.can_update_fees %}
+  <a href="{{ url_for('teacher.teacher_fees') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">💳 Fee Collection</span><span class="as-hub-count-pill">{{ stats.fees_paid_month }} Paid</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">Collect fees, track dues ({{ stats.fees_unpaid_month }} due) &amp; issue receipts.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Open Fees →</span>
+  </a>
+  {% endif %}
+
+  {% if modules.module_exams and teacher_perms.can_manage_exams %}
+  <a href="{{ url_for('teacher.teacher_exams') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">📝 Marks &amp; Exams</span><span class="as-hub-count-pill">{{ stats.exams_count }} Exams</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">Marks entry, change requests &amp; report cards.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Open Exams →</span>
+  </a>
+  <a href="{{ url_for('mocktest.manage_console') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">🎯 Online CBT &amp; Bank</span><span class="as-hub-count-pill">Bilingual</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">Manage online mock tests &amp; question bank.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Open CBT →</span>
+  </a>
+  {% endif %}
+
+  {% if modules.module_admissions and teacher_perms.can_approve_admissions %}
+  <a href="{{ url_for('teacher.teacher_admissions') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">📥 Admissions Queue</span><span class="as-hub-count-pill">{{ stats.pending_admissions }} Pending</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">Review new applications &amp; student edit requests.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Review →</span>
+  </a>
+  {% endif %}
+
+  {% if modules.module_teacher_attendance %}
+  <a href="{{ url_for('teacher.teacher_payouts') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">💼 My Payouts</span><span class="as-hub-count-pill">{{ currency_symbol }}{{ "%.0f"|format(stats.payouts_total) }}</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">Present Days: {{ stats.my_present_days }} &bull; {{ stats.payouts_count }} payout entries.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">View →</span>
+  </a>
+  {% endif %}
+
+  {% if modules.module_announcements %}
+  <a href="{{ url_for('teacher.teacher_notices') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">📢 Notices</span><span class="as-hub-count-pill">{{ stats.notices_count }} Active</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">Campus announcements{% if teacher_perms.can_post_notices %} &amp; publishing{% endif %}.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Open →</span>
+  </a>
+  {% endif %}
+</div>
+
+<div class="cmp-card">
+  <div class="cmp-card-title"><h2>⚡ Search Active Students</h2></div>
+  <form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+    <input name="q" value="{{ search_q }}" class="cmp-input" style="flex:1;min-width:220px;" placeholder="Search student name, 5-digit admission no, roll, or mobile…" />
+    <button type="submit" class="cmp-btn cmp-btn-primary">Search</button>
+    {% if search_q %}<a class="cmp-btn cmp-btn-secondary" href="{{ url_for('teacher.teacher_dashboard') }}">Clear</a>{% endif %}
+  </form>
+  {% if students %}
+  <div class="cmp-table-wrap">
+    <table class="cmp-table">
+      <thead><tr><th>Name</th><th>Adm No</th><th>{{ cfg.CLASS_LABEL }}/{{ cfg.GROUP_LABEL }}</th><th>Mobile</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for s in students %}
+        <tr>
+          <td><strong>{{ s.name }}</strong></td>
+          <td class="tabular-nums">{{ s.admission_number }}</td>
+          <td>{{ s.school_class }} / {{ s.batch }}</td>
+          <td>{{ s.phone_masked }}</td>
+          <td><a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('teacher.teacher_student_detail', student_id=s.id) }}">View</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% with pager=search_pager %}{% include "layout/_pagination.html" %}{% endwith %}
+  {% endif %}
+</div>
+{% endblock %}

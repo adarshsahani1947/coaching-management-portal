@@ -1,0 +1,94 @@
+{% set addr = addr_obj or addr or {} %}
+{% set is_blank_addr = not (addr.get('country') or addr.get('state') or addr.get('district')) %}
+<div
+  class="as-form-grid"
+  data-as-address="1"
+  data-init-country="{{ addr.get('country') or default_geo.country }}"
+  data-init-state="{{ addr.get('state') or (default_geo.state if is_blank_addr else '') }}"
+  data-init-district="{{ addr.get('district') or (default_geo.district if is_blank_addr else '') }}"
+  data-init-subdivision="{{ addr.get('subdivision') or (default_geo.subdivision if is_blank_addr else '') }}"
+  data-init-block="{{ addr.get('city_block') or '' }}"
+  data-init-ps="{{ addr.get('police_station') or '' }}"
+  data-init-po="{{ addr.get('post_office') or '' }}"
+>
+  <script type="application/json" class="as-geo-data">{{ geo_cascade_json|safe }}</script>
+
+  <!-- 1. Country -->
+  <div class="as-field">
+    <label for="addrCountrySel">Country</label>
+    <select id="addrCountrySel" class="as-country-sel">
+      {% for c in countries %}
+      <option value="{{ c }}">{{ c }}</option>
+      {% endfor %}
+    </select>
+    <input type="text" class="as-country-other" placeholder="Enter Country" style="display:none;margin-top:6px;" />
+    <input type="hidden" name="country" class="as-country-real" value="{{ addr.get('country') or default_geo.country }}" />
+  </div>
+
+  <!-- 2. State / Province -->
+  <div class="as-field">
+    <label for="addrStateSel">State / Province</label>
+    <select id="addrStateSel" class="as-state-sel">
+      <option value="">-- Select State / UT --</option>
+      {% for st in india_states %}
+      <option value="{{ st }}">{{ st }}</option>
+      {% endfor %}
+    </select>
+    <input type="text" class="as-state-text" placeholder="State / Region" style="display:none;" />
+    <input type="hidden" name="state" class="as-state-real" value="{{ addr.get('state') or (default_geo.state if is_blank_addr else '') }}" />
+  </div>
+
+  <!-- 3. District (filtered strictly by State) -->
+  <div class="as-field">
+    <label for="addrDistrictSel">District</label>
+    <select id="addrDistrictSel" class="as-district-sel" style="display:none;"></select>
+    <input id="addrDistrictTxt" type="text" class="as-district-text" placeholder="District / County" value="{{ addr.get('district') or (default_geo.district if is_blank_addr else '') }}" />
+    <input type="hidden" name="district" class="as-district-real" value="{{ addr.get('district') or (default_geo.district if is_blank_addr else '') }}" />
+  </div>
+
+  <!-- 4. Subdivision (shown for Bihar districts — default Teghra for Begusarai) -->
+  <div class="as-field as-subdivision-wrap">
+    <label for="addrSubdivSel">Subdivision (Bihar)</label>
+    <select id="addrSubdivSel" class="as-subdiv-sel" style="display:none;"></select>
+    <input id="addrSubdivTxt" type="text" class="as-subdiv-text" placeholder="Subdivision (optional)" value="{{ addr.get('subdivision') or (default_geo.subdivision if is_blank_addr else '') }}" />
+    <input type="hidden" name="subdivision" class="as-subdiv-real" value="{{ addr.get('subdivision') or (default_geo.subdivision if is_blank_addr else '') }}" />
+  </div>
+
+  <!-- 5. Block / City (filtered for Teghra subdivision when Teghra selected) -->
+  <div class="as-field">
+    <label for="addrBlockSel">Block / City</label>
+    <select id="addrBlockSel" class="as-block-sel" style="display:none;"></select>
+    <input id="addrBlockTxt" type="text" class="as-block-text" placeholder="Block / City" value="{{ addr.get('city_block', '') }}" />
+    <input type="hidden" name="city_block" class="as-block-real" value="{{ addr.get('city_block', '') }}" />
+  </div>
+
+  <!-- 6. Police Station (strictly Teghra subdivision police stations when Teghra selected) -->
+  <div class="as-field">
+    <label for="addrPsSel">Police Station</label>
+    <select id="addrPsSel" class="as-ps-sel" style="display:none;"></select>
+    <input id="addrPsTxt" type="text" class="as-ps-text" placeholder="Police Station" value="{{ addr.get('police_station', '') }}" />
+    <input type="hidden" name="police_station" class="as-ps-real" value="{{ addr.get('police_station', '') }}" />
+  </div>
+
+  <!-- 7. Post Office (block-filtered authentic India Post autocomplete suggestions) -->
+  <div class="as-field">
+    <label for="addrPostOffice">Post Office</label>
+    <input id="addrPostOffice" name="post_office" class="as-po-input" list="asPoSuggestionsList" type="text" value="{{ addr.get('post_office', '') }}" placeholder="Type or pick authentic Post Office" autocomplete="off" />
+    <datalist id="asPoSuggestionsList" class="as-po-datalist"></datalist>
+    <div class="as-field-helper as-po-helper" style="display:none;"></div>
+  </div>
+
+  <!-- 8. Village / Locality (no blank/whitespace, >= 3 non-space chars) -->
+  <div class="as-field">
+    <label for="addrLine">Village / Street / Locality (min 3 chars)</label>
+    <input id="addrLine" name="address_line" class="as-village-input" type="text" value="{{ addr.get('address_line', '') }}" placeholder="Enter Village / Street (min 3 characters)" />
+    <div class="as-field-helper as-village-helper" style="display:none;"></div>
+  </div>
+
+  <!-- 9. PIN / Postal Code (exact 6 digits for India) -->
+  <div class="as-field">
+    <label for="addrPostalCode">{{ postal_code_label }} (6 Digits)</label>
+    <input id="addrPostalCode" name="postal_code" class="as-pin-input" type="text" inputmode="numeric" maxlength="6" value="{{ addr.get('postal_code', '') }}" placeholder="6-digit PIN Code (e.g. 851133)" />
+    <div class="as-field-helper as-pin-helper" style="display:none;"></div>
+  </div>
+</div>

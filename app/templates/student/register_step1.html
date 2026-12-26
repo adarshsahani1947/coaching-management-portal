@@ -1,0 +1,161 @@
+{% extends "layout/base.html" %}
+{% block title %}Student Admission — Step 1{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🎓 Online Student Registration — Step 1 of 2</h1>
+    <p class="as-page-sub">Auto-save enabled &bull; Global mobile normalization &bull; Secure 6-digit OTP verification.</p>
+  </div>
+</div>
+
+<form method="POST" class="as-card" data-autosave-key="student_register_step1">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <div class="as-form-grid">
+    <div class="as-field"><label>Student Full Name *</label><input name="name" required value="{{ form_data.get('name', '') }}" /></div>
+    <div class="as-field"><label>Father's / Guardian's Name</label><input name="father_name" value="{{ form_data.get('father_name', '') }}" /></div>
+    <div class="as-field"><label>Mother's Name</label><input name="mother_name" value="{{ form_data.get('mother_name', '') }}" /></div>
+    <div class="as-field"><label>Username *</label><input name="username" required value="{{ form_data.get('username', '') }}" /></div>
+    <div class="as-field">
+      <label>Password (min 6 chars) *</label>
+      <div class="as-pw-wrap">
+        <input id="asRegStuPw" name="password" type="password" required />
+        <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asRegStuPw', this)">👁️</button>
+      </div>
+    </div>
+    <div class="as-field">
+      <label>Mobile Number * (Accepts +91 / 0 / 10 digits)</label>
+      <input id="asRegStuPhone" name="phone" data-mobile-input required value="{{ form_data.get('phone', '') }}" />
+    </div>
+    <div class="as-field"><label>Email</label><input id="asRegStuEmail" name="email" type="email" value="{{ form_data.get('email', '') }}" /></div>
+    <div class="as-field">
+      <label>Date of Birth <span id="asRegAgeBadge" class="as-badge as-badge-info" style="display:none;margin-left:6px;"></span></label>
+      <input name="dob" type="date" data-age-target="asRegAgeBadge" value="{{ form_data.get('dob', '') }}" />
+    </div>
+    <div class="as-field">
+      <label>Gender</label>
+      <select name="gender">
+        <option value="">Select</option>
+        {% for g in ('Male', 'Female', 'Other') %}<option value="{{ g }}" {{ 'selected' if form_data.get('gender') == g else '' }}>{{ g }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label>{{ cfg.CLASS_LABEL }}</label>
+      <select name="school_class">{% for c in class_options %}<option value="{{ c }}" {{ 'selected' if form_data.get('school_class') == c else '' }}>{{ c }}</option>{% endfor %}</select>
+    </div>
+    <div class="as-field">
+      <label>{{ cfg.GROUP_LABEL }}</label>
+      <select name="batch">{% for b in batch_options %}<option value="{{ b }}" {{ 'selected' if form_data.get('batch') == b else '' }}>{{ b }}</option>{% endfor %}</select>
+    </div>
+  </div>
+
+  <!-- Live Contact OTP Verification Widget (Always Active Input + Red-Locked Submit Until Verified) -->
+  {% set otp_required = settings.get('require_reg_otp') %}
+  <div style="margin-top:14px;padding:12px 14px;background:var(--primary-soft);border:1.5px solid #bae6fd;border-radius:10px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+      <div>
+        <strong style="font-size:0.86rem;color:#0c4a6e;">📱 Contact OTP Verification {% if otp_required %}<span class="as-badge as-badge-danger">Required</span>{% else %}<span class="as-badge as-badge-info">Active</span>{% endif %}</strong>
+        <span id="asRegOtpStatus" style="margin-left:8px;font-size:0.8rem;color:var(--as-muted);">OTP field is active now &mdash; click Send OTP and verify your 6-digit code.</span>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="as-btn as-btn-outline as-btn-sm" id="asRegSendOtpBtn">Send OTP</button>
+        <input id="asRegOtpInput" data-otp-input="1" placeholder="6-digit OTP" maxlength="6" style="width:130px;padding:6px 8px;border:1px solid var(--border-subtle);border-radius:8px;font-size:0.84rem;" />
+        <button type="button" class="as-btn as-btn-otp-locked as-btn-sm" id="asRegVerifyOtpBtn" disabled>🔒 Verify OTP</button>
+      </div>
+    </div>
+  </div>
+
+  <button
+    type="submit"
+    id="asRegStep1SubmitBtn"
+    class="as-btn {{ 'as-btn-otp-locked' if otp_required else 'as-btn-primary' }}"
+    style="margin-top:14px;"
+    {{ 'disabled' if otp_required else '' }}
+  >{{ '🔒 Verify OTP to Continue →' if otp_required else 'Next: Postal Address & Aadhaar →' }}</button>
+</form>
+
+<script>
+(function(){
+  const requireOtp = {{ 'true' if settings.get('require_reg_otp') else 'false' }};
+  let otpVerified = false;
+  let otpLockActive = requireOtp;
+  const sendBtn = document.getElementById("asRegSendOtpBtn");
+  const verBtn = document.getElementById("asRegVerifyOtpBtn");
+  const otpInp = document.getElementById("asRegOtpInput");
+  const submitBtn = document.getElementById("asRegStep1SubmitBtn");
+  const statusEl = document.getElementById("asRegOtpStatus");
+  if (!sendBtn || !verBtn || !otpInp || !submitBtn) return;
+
+  function syncVerifyBtn() {
+    const val = (otpInp.value || "").trim();
+    if (/^\d{6}$/.test(val)) {
+      verBtn.disabled = false;
+      verBtn.classList.remove("as-btn-otp-locked");
+      verBtn.classList.add("as-btn-secondary");
+      verBtn.textContent = "✅ Verify OTP";
+    } else {
+      verBtn.disabled = true;
+      verBtn.classList.remove("as-btn-secondary");
+      verBtn.classList.add("as-btn-otp-locked");
+      verBtn.textContent = "🔒 Verify OTP";
+    }
+  }
+
+  function syncSubmitBtn() {
+    if (otpLockActive && !otpVerified) {
+      submitBtn.disabled = true;
+      submitBtn.classList.remove("as-btn-primary");
+      submitBtn.classList.add("as-btn-otp-locked");
+      submitBtn.textContent = "🔒 Verify OTP to Continue →";
+    } else {
+      submitBtn.disabled = false;
+      submitBtn.classList.remove("as-btn-otp-locked");
+      submitBtn.classList.add("as-btn-primary");
+      submitBtn.textContent = "Next: Postal Address & Aadhaar →";
+    }
+  }
+
+  otpInp.addEventListener("input", syncVerifyBtn);
+  syncVerifyBtn();
+  syncSubmitBtn();
+
+  sendBtn.addEventListener("click", async () => {
+    const target = (document.getElementById("asRegStuPhone")?.value || document.getElementById("asRegStuEmail")?.value || "").trim();
+    if (!target) { statusEl.textContent = "Enter phone or email first."; return; }
+    otpLockActive = true;
+    otpVerified = false;
+    syncSubmitBtn();
+    const res = await fetch("{{ url_for('public.send_reg_otp') }}", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({target})
+    });
+    const d = await res.json();
+    statusEl.textContent = d.ok ? d.message : (d.error || "Failed to send OTP");
+    if (d.ok) otpInp.focus();
+  });
+
+  verBtn.addEventListener("click", async () => {
+    const target = (document.getElementById("asRegStuPhone")?.value || document.getElementById("asRegStuEmail")?.value || "").trim();
+    const otp = (otpInp.value || "").trim();
+    if (!/^\d{6}$/.test(otp)) {
+      statusEl.textContent = "❌ Please enter the exact 6-digit numeric OTP (cannot be blank).";
+      otpInp.focus();
+      return;
+    }
+    const res = await fetch("{{ url_for('public.verify_reg_otp') }}", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({target, otp})
+    });
+    const d = await res.json();
+    if (d.ok) {
+      otpVerified = true;
+      statusEl.textContent = "✅ " + d.message;
+      syncSubmitBtn();
+    } else {
+      otpVerified = false;
+      statusEl.textContent = "❌ " + (d.error || "Invalid OTP");
+      syncSubmitBtn();
+    }
+  });
+})();
+</script>
+{% endblock %}

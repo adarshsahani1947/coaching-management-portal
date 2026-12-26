@@ -1,0 +1,176 @@
+/* Coaching Management Portal — Collapsible Sidebar SaaS Dashboard Shell (v1.0.0) */
+.as-shell {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  min-height: calc(100vh - 64px);
+  gap: 0;
+  transition: grid-template-columns 0.2s ease;
+}
+.as-shell.is-collapsed {
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+.as-sidebar {
+  background: var(--as-surface, #ffffff);
+  border-right: 1px solid var(--as-border, #e2e8f0);
+  padding: 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  position: sticky;
+  top: 0;
+  max-height: 100vh;
+  overflow-y: auto;
+}
+.as-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 12px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--as-border, #e2e8f0);
+  font-weight: 700;
+  font-size: 0.92rem;
+}
+.as-sidebar-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  color: var(--as-text, #1e293b);
+  text-decoration: none;
+  font-size: 0.9rem;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.as-sidebar-link:hover,
+.as-sidebar-link.is-active {
+  background: var(--as-primary-soft, #e0f2fe);
+  color: var(--as-primary, #0284c7);
+}
+.as-shell.is-collapsed .as-sidebar-label,
+.as-shell.is-collapsed .as-sidebar-brand-text {
+  display: none;
+}
+.as-shell-main {
+  padding: 20px 24px 88px;
+  min-width: 0;
+}
+.as-shell-main .as-input,
+.as-shell-main textarea.as-input,
+.as-shell-main select.as-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--as-border, #cbd5e1);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 0.9rem;
+  background: var(--as-surface, #ffffff);
+  color: var(--as-text, #0f172a);
+}
+.as-shell-main .saas-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 18px;
+}
+.as-shell-main .as-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px 12px;
+}
+.as-shell-topbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.as-shell-topbar h1 {
+  margin: 0;
+  font-size: 1.45rem;
+}
+.as-shell-subtitle {
+  margin: 4px 0 0;
+  font-size: 0.88rem;
+  color: var(--as-muted, #64748b);
+}
+.as-shell-badge {
+  font-size: 0.75rem;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--as-primary-soft, #e0f2fe);
+  color: var(--as-primary, #0284c7);
+  font-weight: 600;
+}
+.as-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.as-kpi-card {
+  background: var(--as-surface, #ffffff);
+  border: 1px solid var(--as-border, #e2e8f0);
+  border-radius: 14px;
+  padding: 16px 18px;
+}
+.as-kpi-card small {
+  color: var(--as-muted, #64748b);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.as-kpi-card strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 1.55rem;
+  line-height: 1.2;
+}
+.as-mini-bar {
+  height: 7px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+.as-mini-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--as-primary, #0284c7);
+}
+@media (max-width: 900px) {
+  .as-shell,
+  .as-shell.is-collapsed {
+    grid-template-columns: 1fr;
+  }
+  .as-sidebar {
+    position: static;
+    max-height: none;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+    border-right: none;
+    border-bottom: 1px solid var(--as-border, #e2e8f0);
+    padding: 8px 10px;
+  }
+  .as-sidebar-link {
+    flex: 0 0 auto;
+    overflow: visible;
+    padding: 7px 11px;
+  }
+  .as-shell.is-collapsed .as-sidebar-label {
+    display: inline;
+  }
+  .as-sidebar-head {
+    display: none;
+  }
+  .as-shell-main {
+    padding: 14px 12px 28px;
+  }
+}

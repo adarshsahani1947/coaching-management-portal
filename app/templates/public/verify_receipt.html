@@ -1,0 +1,31 @@
+{% extends "layout/base.html" %}
+{% block title %}Fee Receipt Verification — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-card" style="max-width:640px;margin:0 auto;">
+  {% if receipt %}
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
+      <h1 style="margin:0;font-size:1.3rem;">✅ Verified Fee Receipt</h1>
+      <span class="as-badge as-badge-success">{{ receipt.status }}</span>
+    </div>
+    <p class="as-page-sub" style="margin-bottom:16px;">Privacy-safe public verification record from {{ cfg.INSTITUTE_FULL_NAME }}.</p>
+    <table class="as-table">
+      <tr><th>Receipt No</th><td><strong>{{ receipt.receipt_no }}</strong></td></tr>
+      <tr><th>Student Name</th><td>{{ receipt.student_name }}</td></tr>
+      <tr><th>Admission No</th><td>{{ receipt.admission_number or '-' }}</td></tr>
+      <tr><th>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</th><td>{{ receipt.school_class or '-' }} / {{ receipt.batch or '-' }}</td></tr>
+      <tr><th>Fee Period</th><td>{{ receipt.month_year }}</td></tr>
+      <tr><th>Amount Paid</th><td><strong>{{ currency_symbol }}{{ "%.2f"|format(receipt.amount) }}</strong> ({{ receipt.payment_mode }})</td></tr>
+      <tr><th>Payment Date</th><td>{{ receipt.payment_date }}</td></tr>
+      <tr><th>Recorded By</th><td>{{ receipt.updated_by or 'Administration' }}</td></tr>
+    </table>
+    {% set _vr_msg = '✅ Verified Fee Receipt — ' ~ cfg.INSTITUTE_FULL_NAME ~ '\nReceipt No: ' ~ receipt.receipt_no ~ '\nStudent: ' ~ receipt.student_name ~ ' (Adm #' ~ (receipt.admission_number or '-') ~ ')\nPeriod: ' ~ receipt.month_year ~ '\nAmount: ' ~ currency_symbol ~ ('%.2f'|format(receipt.amount)) ~ ' (' ~ receipt.payment_mode ~ ')\nVerify Link: ' ~ request.url %}
+    <div class="as-no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;">
+      <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="window.print()">🖨️ Print Verification</button>
+      <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" data-wa-text="{{ _vr_msg }}" onclick="CMPUI.shareWhatsApp({text:this.dataset.waText})">💬 Share on WhatsApp</button>
+    </div>
+  {% else %}
+    <h1>❌ Receipt Not Found</h1>
+    <p>No valid fee receipt matches verification token <code>{{ token }}</code>.</p>
+  {% endif %}
+</div>
+{% endblock %}

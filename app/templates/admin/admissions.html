@@ -1,0 +1,287 @@
+{% extends "layout/base.html" %}
+{% block title %}Admissions & Approvals Queue — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>📥 Admissions &amp; Profile Edit Approvals</h1>
+    <p class="as-page-sub">Queues stay collapsed until expanded (15/page). Every item opens a full <strong>Preview</strong> of all filled fields or highlighted changes before you approve or reject.</p>
+  </div>
+</div>
+
+<!-- Collapsed Lazy-Expand Queue Cards -->
+<div class="as-grid as-grid-4" style="margin-bottom:18px;">
+  {% set queues = [
+    ('students', '👨‍🎓 Student Applications', counts.students, 'New student admission forms waiting for review.'),
+    ('faculty', '👨‍🏫 Faculty Applications', counts.faculty, 'New faculty sign-ups (assign Class/Subject Teacher in preview).'),
+    ('student_edits', '✏️ Student Profile Edits', counts.student_edits, 'Core student field edits with current vs requested diff.'),
+    ('teacher_edits', '📝 Faculty Profile Edits', counts.teacher_edits, 'Faculty core profile change requests.')
+  ] %}
+  {% for qkey, qtitle, qcnt, qdesc in queues %}
+  <div class="as-hub-card" style="{{ 'border:2px solid #0284c7;background:var(--primary-soft);' if expand == qkey else '' }}">
+    <div>
+      <div class="as-hub-card-head">
+        <div class="as-hub-card-title">{{ qtitle }}</div>
+        <span class="as-hub-count-pill">{{ qcnt }}</span>
+      </div>
+      <p style="font-size:0.8rem;color:var(--as-muted);margin:6px 0 0;">{{ qdesc }}</p>
+    </div>
+    <div class="as-hub-actions">
+      {% if expand == qkey %}
+      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_admissions') }}">✕ Collapse</a>
+      {% else %}
+      <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_admissions', expand=qkey) }}">📂 Expand ({{ qcnt }})</a>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+{% if not expand %}
+<div class="as-card" style="text-align:center;padding:28px 16px;background:var(--bg-surface-alt);border:1px dashed #94a3b8;">
+  <div style="font-size:1.05rem;font-weight:800;color:#0c4a6e;margin-bottom:4px;">📂 Click <strong>Expand</strong> on any queue above to inspect pending items</div>
+  <div style="font-size:0.84rem;color:var(--text-secondary);">Pending lists are loaded on demand (15 per page) and require Preview inspection before approval.</div>
+</div>
+{% endif %}
+
+{% if expand == 'students' %}
+<div class="as-card">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+    <h2 style="margin:0;">👨‍🎓 Pending Student Applications ({{ counts.students }})</h2>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_admissions') }}">✕ Collapse</a>
+  </div>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Applicant</th><th>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</th><th>Post Office</th><th>Mobile</th><th>Submitted</th><th>Review</th></tr></thead>
+      <tbody>
+        {% for r in pending_students %}
+        <tr>
+          <td><strong>{{ r.name }}</strong><br><small style="color:var(--as-muted);">{{ r.gender or '-' }} &bull; @{{ r.username }}</small></td>
+          <td>{{ r.school_class }} / {{ r.batch }}</td>
+          <td>{{ r.post_office or '-' }}</td>
+          <td>{{ r.phone|priv_phone(r) or '-' }}</td>
+          <td><small>{{ r.submitted_at or '-' }}</small></td>
+          <td>
+            <button type="button" class="as-btn as-btn-primary as-btn-sm" data-preview='{{ r.preview|tojson|forceescape }}' onclick="asOpenApprovalPreview(this)">👁️ Preview &amp; Decide</button>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" style="color:var(--as-muted);text-align:center;">No pending student applications.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "layout/_pagination.html" %}
+</div>
+{% endif %}
+
+{% if expand == 'faculty' %}
+<div class="as-card" style="border-top:4px solid var(--as-primary);">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+    <h2 style="margin:0;">👨‍🏫 Pending Faculty Applications ({{ counts.faculty }})</h2>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_admissions') }}">✕ Collapse</a>
+  </div>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Applicant</th><th>Applied Subject</th><th>Contact</th><th>Review</th></tr></thead>
+      <tbody>
+        {% for t in pending_teachers %}
+        <tr>
+          <td><strong>{{ t.full_name }}</strong><br><small>@{{ t.username }}</small></td>
+          <td>{{ t.subject or 'General' }}<br><small>{{ t.qualification or '-' }}</small></td>
+          <td>📱 {{ t.phone|format_mobile10 or '-' }}<br><small>{{ t.email or '-' }}</small></td>
+          <td>
+            <button type="button" class="as-btn as-btn-primary as-btn-sm" data-preview='{{ t.preview|tojson|forceescape }}' onclick="asOpenApprovalPreview(this)">👁️ Preview &amp; Decide</button>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" style="color:var(--as-muted);text-align:center;">No pending faculty applications.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "layout/_pagination.html" %}
+</div>
+{% endif %}
+
+{% if expand == 'student_edits' %}
+<div class="as-card">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+    <h2 style="margin:0;">✏️ Pending Student Core Profile Edit Requests ({{ counts.student_edits }})</h2>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_admissions') }}">✕ Collapse</a>
+  </div>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Current Student</th><th>Fields Requested</th><th>Requested At</th><th>Review</th></tr></thead>
+      <tbody>
+        {% for e in pending_edits %}
+        <tr>
+          <td><strong>{{ e.cur_name }}</strong><br><small>@{{ e.username }} &bull; Adm #{{ e.cur_admission_number or '-' }}</small></td>
+          <td>
+            {% for ch in e.preview.changes %}
+            <span class="as-badge as-badge-warning" style="margin:2px;">{{ ch.label }}</span>
+            {% endfor %}
+            {% if e.proof_doc %}<span class="as-badge as-badge-sky">Proof Uploaded</span>{% endif %}
+          </td>
+          <td><small>{{ e.requested_at }}</small></td>
+          <td>
+            <button type="button" class="as-btn as-btn-primary as-btn-sm" data-preview='{{ e.preview|tojson|forceescape }}' onclick="asOpenApprovalPreview(this)">👁️ Preview &amp; Decide</button>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" style="color:var(--as-muted);text-align:center;">No pending student profile edit requests.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "layout/_pagination.html" %}
+</div>
+{% endif %}
+
+{% if expand == 'teacher_edits' %}
+<div class="as-card">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+    <h2 style="margin:0;">📝 Pending Faculty Profile Edit Requests ({{ counts.teacher_edits }})</h2>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_admissions') }}">✕ Collapse</a>
+  </div>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Current Faculty</th><th>Fields Requested</th><th>Requested At</th><th>Review</th></tr></thead>
+      <tbody>
+        {% for te in pending_teacher_edits %}
+        <tr>
+          <td><strong>{{ te.cur_full_name }}</strong><br><small>@{{ te.username }}</small></td>
+          <td>
+            {% for ch in te.preview.changes %}
+            <span class="as-badge as-badge-warning" style="margin:2px;">{{ ch.label }}</span>
+            {% endfor %}
+          </td>
+          <td><small>{{ te.requested_at }}</small></td>
+          <td>
+            <button type="button" class="as-btn as-btn-primary as-btn-sm" data-preview='{{ te.preview|tojson|forceescape }}' onclick="asOpenApprovalPreview(this)">👁️ Preview &amp; Decide</button>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" style="color:var(--as-muted);text-align:center;">No pending faculty edit requests.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "layout/_pagination.html" %}
+</div>
+{% endif %}
+
+<!-- Full Application & Diff Preview Modal (Approve/Reject ONLY Inside Preview) -->
+<div id="asApprovalPreviewModal" class="as-modal-backdrop" onclick="if(event.target===this) ASUI.closeModal('asApprovalPreviewModal')">
+  <div class="as-modal-box" role="dialog" aria-modal="true" style="max-width:740px;max-height:90vh;overflow-y:auto;">
+    <button type="button" class="as-modal-close" onclick="ASUI.closeModal('asApprovalPreviewModal')">✕ Close</button>
+    <h2 id="asPrevTitle" style="margin-top:0;padding-right:70px;">Application Preview</h2>
+    <p id="asPrevSub" class="as-page-sub" style="margin-bottom:12px;"></p>
+
+    <div id="asPrevChangesWrap" style="display:none;margin-bottom:14px;background:#fefce8;border:2px solid #f59e0b;border-radius:10px;padding:12px;">
+      <div style="font-weight:900;color:#92400e;margin-bottom:8px;">✨ Highlighted Requested Updates (Current &rarr; Requested)</div>
+      <div id="asPrevChangesBody"></div>
+    </div>
+
+    <div id="asPrevDocsWrap" style="display:none;margin-bottom:12px;display:flex;gap:10px;flex-wrap:wrap;"></div>
+
+    <div style="font-weight:800;color:#0c4a6e;margin-bottom:6px;">📋 Complete Filled Application / Full Profile Details</div>
+    <div class="as-table-wrap" style="margin-bottom:14px;">
+      <table class="as-table"><tbody id="asPrevFieldsBody"></tbody></table>
+    </div>
+
+    <form method="POST" id="asPrevDecisionForm" style="border-top:2px solid #e2e8f0;padding-top:12px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="item_type" id="asPrevItemType" />
+      <input type="hidden" name="item_id" id="asPrevItemId" />
+      <input type="hidden" name="return_expand" value="{{ expand }}" />
+
+      <!-- Optional Role Assignment shown ONLY for Pending Faculty Applications -->
+      <div id="asPrevFacultyAssign" style="display:none;background:var(--primary-soft);border:1px solid #bae6fd;border-radius:10px;padding:12px;margin-bottom:12px;">
+        <div style="font-weight:800;font-size:0.86rem;color:#0c4a6e;margin-bottom:8px;">🏫 Optional Role Assignment on Approval (pulled automatically by Active Exams)</div>
+        <div class="as-form-grid">
+          <div class="as-field">
+            <label>Subject Teacher (Stored Subject / Add New)</label>
+            {% with sp_name='assign_subject', sp_id='asPrevFacultySubjectWrap', sp_value='', sp_required=false, sp_empty_label='-- Select Stored Subject --', sp_can_add_api=true %}
+            {% include "layout/_subject_picker.html" %}
+            {% endwith %}
+          </div>
+          <div class="as-field">
+            <label>Class Teacher {{ cfg.CLASS_LABEL }} (Optional)</label>
+            <select name="assign_class_teacher_class">
+              <option value="">Not Assigned</option>
+              {% for c in class_options %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="as-field">
+            <label>Class Teacher {{ cfg.GROUP_LABEL }} (Optional)</label>
+            <select name="assign_class_teacher_batch">
+              <option value="">All Batches</option>
+              {% for b in batch_options %}<option value="{{ b }}">{{ b }}</option>{% endfor %}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+        <button type="button" class="as-btn as-btn-outline" onclick="ASUI.closeModal('asApprovalPreviewModal')">Cancel</button>
+        <button type="submit" name="decision" value="reject" class="as-btn as-btn-danger">✕ Reject</button>
+        <button type="submit" name="decision" value="approve" class="as-btn as-btn-success">✅ Confirm &amp; Approve</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function asOpenApprovalPreview(btn) {
+  var data = JSON.parse(btn.getAttribute("data-preview") || "{}");
+  var esc = function(v){ return window.ASUI ? ASUI.escapeHtml(v) : String(v || ""); };
+  document.getElementById("asPrevTitle").textContent = "👁️ Preview: " + (data.title || "");
+  document.getElementById("asPrevSub").textContent = (data.subtitle || "") + (data.submitted_at ? (" • Submitted: " + data.submitted_at) : "");
+  document.getElementById("asPrevItemType").value = data.kind || "";
+  document.getElementById("asPrevItemId").value = data.id || "";
+
+  var chWrap = document.getElementById("asPrevChangesWrap");
+  var chBody = document.getElementById("asPrevChangesBody");
+  if (data.changes && data.changes.length) {
+    chWrap.style.display = "block";
+    chBody.innerHTML = data.changes.map(function(c){
+      return '<div style="padding:6px 8px;background:var(--bg-surface);border:1px solid #fde68a;border-radius:8px;margin-bottom:6px;font-size:0.86rem;">' +
+        '<strong>' + esc(c.label) + ':</strong> ' +
+        '<span style="text-decoration:line-through;color:#64748b;">' + esc(c.old) + '</span> ' +
+        '<span style="font-weight:900;color:#0284c7;">&rarr;</span> ' +
+        '<span style="background:#dcfce7;color:#166534;font-weight:800;padding:2px 6px;border-radius:6px;">' + esc(c.new) + '</span>' +
+      '</div>';
+    }).join("");
+  } else {
+    chWrap.style.display = "none";
+    chBody.innerHTML = "";
+  }
+
+  var docsWrap = document.getElementById("asPrevDocsWrap");
+  var docHtml = "";
+  var mediaBase = "{{ url_for('public.serve_private_media', filename='__F__') }}";
+  if (data.photo) docHtml += '<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="' + mediaBase.replace("__F__", encodeURIComponent(data.photo)) + '">🖼️ View Uploaded Photo</a>';
+  if (data.id_doc) docHtml += '<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="' + mediaBase.replace("__F__", encodeURIComponent(data.id_doc)) + '">📄 View ID Document</a>';
+  if (data.proof_doc) docHtml += '<a class="as-btn as-btn-secondary as-btn-sm" target="_blank" href="' + mediaBase.replace("__F__", encodeURIComponent(data.proof_doc)) + '">📎 View Supporting Proof</a>';
+  docsWrap.innerHTML = docHtml;
+  docsWrap.style.display = docHtml ? "flex" : "none";
+
+  var tb = document.getElementById("asPrevFieldsBody");
+  tb.innerHTML = (data.fields || []).map(function(f){
+    return '<tr><th style="width:36%;">' + esc(f.label) + '</th><td>' + esc(f.value) + '</td></tr>';
+  }).join("");
+
+  var facWrap = document.getElementById("asPrevFacultyAssign");
+  if (data.kind === "teacher_reg") {
+    facWrap.style.display = "block";
+    if (window.ASUI && ASUI.setSubjectPickerValue) {
+      ASUI.setSubjectPickerValue(document.getElementById("asPrevFacultySubjectWrap"), data.applied_subject || "");
+    }
+  } else {
+    facWrap.style.display = "none";
+  }
+
+  ASUI.openModal("asApprovalPreviewModal");
+}
+</script>
+{% endblock %}

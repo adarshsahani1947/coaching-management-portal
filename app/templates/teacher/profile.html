@@ -1,0 +1,87 @@
+{% extends "layout/base.html" %}
+{% block title %}Faculty Profile — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head"><div><h1>👤 My Faculty Profile</h1></div></div>
+
+<div class="as-grid as-grid-2">
+  <form method="POST" class="as-card">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="update_profile" />
+    <h2>Address &amp; Password</h2>
+    <p><strong>{{ teacher.full_name }}</strong> (@{{ teacher.username }}) &bull; Subject: {{ teacher.subject }} &bull; Status: <span class="as-badge as-badge-info">{{ teacher.status }}</span></p>
+    {% if class_assignments %}
+    <p style="font-size:0.84rem;"><strong>Class Teacher For:</strong> {% for ca in class_assignments %}<span class="as-badge as-badge-sky">{{ ca.school_class }}{% if ca.batch %} ({{ ca.batch }}){% endif %}</span> {% endfor %}</p>
+    {% endif %}
+    <div class="as-field">
+      <label>Change Password (optional)</label>
+      <div class="as-pw-wrap">
+        <input id="asTchrProfPw" name="new_password" type="password" placeholder="Min 6 characters" />
+        <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asTchrProfPw', this)">👁️</button>
+      </div>
+    </div>
+    <h3 style="margin-top:14px;">Postal Address</h3>
+    {% set addr_obj = teacher %}
+    {% include "layout/_address_fields.html" %}
+    <button type="submit" class="as-btn as-btn-primary" style="margin-top:12px;">💾 Update Address &amp; Password</button>
+  </form>
+
+  <div class="as-card">
+    <h2>📝 Request Core Profile Update (Admin Approval)</h2>
+    <p class="as-page-sub" style="margin-bottom:10px;">Changes to name, phone, email, subject, or qualification are reviewed by your Administrator.</p>
+    <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="request_core_edit" />
+      <div class="as-form-grid">
+        <div class="as-field"><label>New Full Name</label><input name="full_name" placeholder="{{ teacher.full_name }}" /></div>
+        <div class="as-field"><label>New Subject</label><input name="subject" placeholder="{{ teacher.subject }}" /></div>
+        <div class="as-field"><label>New Qualification</label><input name="qualification" placeholder="{{ teacher.qualification or 'e.g. M.Sc' }}" /></div>
+        <div class="as-field"><label>New Mobile (Accepts +91 / 0 / 10 digits)</label><input name="phone" data-mobile-input placeholder="{{ teacher.phone|format_mobile10 if teacher.phone else '' }}" /></div>
+        <div class="as-field"><label>New Email</label><input name="email" type="email" placeholder="{{ teacher.email }}" /></div>
+      </div>
+      <button type="submit" class="as-btn as-btn-secondary" style="margin-top:8px;">📨 Submit Edit Request</button>
+    </form>
+
+    {% if edit_requests %}
+    <h3 style="margin-top:18px;">My Recent Edit Requests</h3>
+    <table class="as-table">
+      <thead><tr><th>Requested</th><th>Status</th><th>Date</th></tr></thead>
+      <tbody>
+        {% for er in edit_requests %}
+        <tr>
+          <td>{{ er.full_name or er.subject or er.phone or er.email or er.qualification or '-' }}</td>
+          <td><span class="as-badge as-badge-{{ 'success' if er.status == 'Approved' else ('danger' if er.status == 'Rejected' else 'warning') }}">{{ er.status }}</span></td>
+          <td>{{ er.requested_at }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+
+    <div style="margin-top:20px;padding-top:16px;border-top:2px solid #bae6fd;">
+      <h3 style="margin-top:0;">✍️ My Fee Collector Signature (Fee Receipts Only)</h3>
+      <p class="as-page-sub" style="margin-bottom:10px;">Optional signature embedded <strong>ONLY on Fee Receipts that you submit</strong>. If not uploaded, receipts leave a clean blank line for manual signing.</p>
+      <div style="border:2px dashed #bae6fd;border-radius:10px;background:var(--bg-surface-alt);padding:14px;text-align:center;margin-bottom:10px;">
+        {% if teacher.signature_path %}
+        <img src="{{ url_for('public.serve_private_media', filename=teacher.signature_path) }}" alt="Faculty Signature" style="max-height:64px;max-width:220px;object-fit:contain;display:block;margin:0 auto 6px;background:var(--bg-surface);padding:5px 10px;border:1px solid var(--border-subtle);border-radius:8px;" />
+        <div style="font-size:0.76rem;color:#15803d;font-weight:700;">✅ Active Signature ({{ teacher.signature_path }})</div>
+        {% else %}
+        <div style="font-size:0.84rem;color:#64748b;">No signature uploaded yet — Fee Receipts you submit will show a blank signature line.</div>
+        {% endif %}
+      </div>
+      <form method="POST" enctype="multipart/form-data" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="upload_signature" />
+        <input type="file" name="teacher_signature" accept="image/png,image/jpeg,image/webp" required style="flex:1;min-width:180px;" />
+        <button type="submit" class="as-btn as-btn-primary as-btn-sm">⬆️ Upload Signature</button>
+      </form>
+      {% if teacher.signature_path %}
+      <form method="POST" style="margin-top:8px;" onsubmit="return confirm('Remove your Fee Collector Signature?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="remove_signature" />
+        <button type="submit" class="as-btn as-btn-danger as-btn-sm">🗑️ Remove Signature</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,334 @@
+{% extends "layout/base.html" %}
+{% block title %}{{ cfg.INSTITUTE_FULL_NAME }} — Portal Login{% endblock %}
+
+{% block content %}
+<div class="auth-hero-grid">
+  <!-- Left Hero Showcase (Vibrant Electric Indigo Gradient matching Screenshot #15) -->
+  <section class="auth-hero-card">
+    <div style="display:flex;align-items:center;gap:14px;margin-bottom:18px;">
+      <div class="cmp-brand-badge" style="width:62px;height:62px;font-size:1.4rem;">
+        {% if cfg.LOGO_PATH %}
+          <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.remove();" />
+        {% else %}
+          {{ (cfg.INSTITUTE_NAME or 'C')[:1]|upper }}
+        {% endif %}
+      </div>
+      <div>
+        <div style="font-size:0.74rem;text-transform:uppercase;letter-spacing:0.08em;color:rgba(255,255,255,0.78);font-weight:700;">
+          {{ cfg.INSTITUTE_TYPE }} &bull; Session {{ default_academic_session }}
+        </div>
+        <h1 style="margin:2px 0 0;font-size:1.65rem;">{{ cfg.INSTITUTE_FULL_NAME }}</h1>
+        <div style="color:rgba(255,255,255,0.88);font-size:0.88rem;font-weight:600;">{{ cfg.INSTITUTE_TAGLINE }}</div>
+      </div>
+    </div>
+
+    {% if cfg.ABOUT_TEXT %}
+      <p style="margin:0 0 16px;">{{ cfg.ABOUT_TEXT }}</p>
+    {% endif %}
+
+    <div class="auth-feature-list">
+      <div class="auth-feature-chip">🎯 Bilingual CBT Exams</div>
+      <div class="auth-feature-chip">🪪 5-Digit Admission IDs</div>
+      <div class="auth-feature-chip">📷 QR Verified Admit Cards</div>
+      <div class="auth-feature-chip">🔒 Role-Isolated Security</div>
+    </div>
+
+    <!-- Prominent Guest Examination Portal CTA -->
+    <div class="auth-guest-banner">
+      <div>
+        <div style="font-weight:800;font-size:0.98rem;">📝 Guest Examination Portal</div>
+        <div style="font-size:0.82rem;color:rgba(255,255,255,0.85);">Attempt CBT mock tests using your 5-digit Admission No &amp; DOB — or as a Walk-In Guest!</div>
+      </div>
+      <a class="cmp-btn cmp-btn-mint" href="{{ url_for('mocktest.guest_exam_entry') }}">Enter Exam Portal →</a>
+    </div>
+
+    <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:18px;">
+      {% if modules.module_admissions and settings.student_registration_open %}
+        <a class="cmp-btn" style="background:#ffffff;color:#4722c9;" href="{{ url_for('public.student_register_step1') }}">🎓 New Student Admission</a>
+      {% endif %}
+      {% if modules.module_admissions and settings.teacher_registration_open %}
+        <a class="cmp-btn" style="background:rgba(255,255,255,0.18);color:#fff;border-color:rgba(255,255,255,0.35);" href="{{ url_for('public.teacher_self_register') }}">👨‍🏫 Faculty Registration</a>
+      {% endif %}
+      <a class="cmp-btn" style="background:rgba(255,255,255,0.18);color:#fff;border-color:rgba(255,255,255,0.35);" href="{{ url_for('mocktest.public_catalog') }}">Browse Mock Tests</a>
+    </div>
+
+    {% if public_notices %}
+    <div style="margin-top:22px;padding-top:16px;border-top:1px solid rgba(255,255,255,0.18);">
+      <div style="font-size:0.78rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:8px;color:rgba(255,255,255,0.82);">📢 Latest Announcements</div>
+      {% for n in public_notices[:3] %}
+      <div style="padding:10px 12px;border-radius:var(--radius-sm);background:rgba(255,255,255,0.12);margin-bottom:8px;">
+        <div style="font-weight:700;font-size:0.87rem;">{{ n.title }}</div>
+        <div style="font-size:0.8rem;color:rgba(255,255,255,0.82);">{{ n.message }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+
+  <!-- Right Sign-In Card -->
+  <section class="auth-login-card">
+    <h2 style="margin:0 0 4px;font-size:1.35rem;">Sign In to {{ cfg.INSTITUTE_NAME }}</h2>
+    <p style="margin:0 0 16px;color:var(--text-secondary);font-size:0.85rem;">
+      Select your workspace role. Sessions auto-sign-out after {{ inactivity_timeout_sec // 60 }} mins of inactivity.
+    </p>
+
+    <div class="as-role-tabs" role="tablist">
+      <button type="button" class="as-role-tab {{ 'is-active' if selected_role == 'student' else '' }}" data-role-tab="student">Student</button>
+      <button type="button" class="as-role-tab {{ 'is-active' if selected_role == 'teacher' else '' }}" data-role-tab="teacher">Faculty</button>
+      <button type="button" class="as-role-tab {{ 'is-active' if selected_role == 'admin' else '' }}" data-role-tab="admin">Admin</button>
+    </div>
+
+    {% if lockout_remaining_sec and lockout_remaining_sec > 0 %}
+    <div class="as-alert as-alert-warning"
+         data-lockout-seconds="{{ lockout_remaining_sec }}"
+         data-lockout-form="asLoginForm"
+         style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+      <span>⏳ Too many attempts. Please wait:</span>
+      <strong class="tabular-nums" data-lockout-timer style="font-size:1.05rem;">{{ "%02d:%02d"|format(lockout_remaining_sec // 60, lockout_remaining_sec % 60) }}</strong>
+    </div>
+    {% endif %}
+
+    <form method="POST" action="{{ url_for('public.portal_home') }}" id="asLoginForm">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="role" id="asLoginRole" value="{{ selected_role }}" />
+      {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}" />{% endif %}
+
+      <div class="cmp-field">
+        <label for="loginUsername">Username / Email / Mobile / Admission No</label>
+        <input id="loginUsername" name="username" type="text" class="cmp-input" required autocomplete="username" placeholder="e.g., 26351 or username" />
+      </div>
+
+      <div class="cmp-field">
+        <label for="loginPassword">Password</label>
+        <div class="as-pw-wrap">
+          <input id="loginPassword" name="password" type="password" class="cmp-input" required autocomplete="current-password" placeholder="Enter your password" />
+          <button type="button" class="as-pw-eye" onclick="CMPUI.togglePassword('loginPassword', this)" aria-label="Toggle password visibility">👁</button>
+        </div>
+      </div>
+
+      <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-lg" style="width:100%;margin-top:8px;">Sign In →</button>
+    </form>
+
+    <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border-subtle);">
+      <div style="font-size:0.76rem;font-weight:700;color:var(--text-muted);margin-bottom:10px;">Account Recovery &amp; Tools</div>
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" data-open-modal="asRecoverIdModal">Recover User ID</button>
+        <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" data-open-modal="asResetPwModal">Reset Password</button>
+        <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ url_for('developer.developer_login') }}">Developer</a>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- 1. Recover Login ID Modal -->
+<div id="asRecoverIdModal" class="cmp-modal-backdrop" aria-hidden="true">
+  <div class="cmp-modal-box" role="dialog" aria-modal="true">
+    <button type="button" class="cmp-modal-close" data-close-modal="asRecoverIdModal">✕ Close</button>
+    <h2 style="margin:0 0 6px;">Recover User ID / Username</h2>
+    <p style="font-size:0.84rem;color:var(--text-secondary);margin:0 0 12px;">Verify ownership via 6-digit OTP to recover your account username.</p>
+    <div class="cmp-field">
+      <label for="recRole">Account Role</label>
+      <select id="recRole" class="cmp-select">
+        <option value="student">Student</option>
+        <option value="teacher">Faculty / Teacher</option>
+        <option value="admin">Administrator</option>
+      </select>
+    </div>
+    <div class="cmp-field">
+      <label for="recQuery">Registered Email, 10-Digit Mobile, or Admission No</label>
+      <input id="recQuery" type="text" class="cmp-input" placeholder="e.g., email@example.com or 00001" />
+    </div>
+    <div class="cmp-field">
+      <label for="recChannel">OTP Channel</label>
+      <select id="recChannel" class="cmp-select">
+        <option value="">Auto (Registered Contact)</option>
+        <option value="email">Registered Email</option>
+        <option value="sms">Registered Mobile SMS</option>
+      </select>
+    </div>
+    <button type="button" class="cmp-btn cmp-btn-primary" id="recSendOtpBtn">Send 6-Digit OTP</button>
+
+    <div id="recStep2" style="display:none;margin-top:14px;padding-top:12px;border-top:1px solid var(--border-subtle);">
+      <div id="recInfo" class="as-alert as-alert-info"></div>
+      <div class="cmp-field">
+        <label for="recOtp">Enter 6-Digit OTP</label>
+        <input id="recOtp" type="text" maxlength="6" class="cmp-input" placeholder="6-digit OTP" />
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" id="recVerifyBtn" class="cmp-btn cmp-btn-mint" disabled>Verify &amp; Reveal Username</button>
+        <button type="button" id="recResendBtn" class="cmp-btn cmp-btn-outline cmp-btn-sm">Resend OTP</button>
+      </div>
+    </div>
+    <div id="recResult" style="margin-top:12px;"></div>
+  </div>
+</div>
+
+<!-- 2. Reset Password Modal -->
+<div id="asResetPwModal" class="cmp-modal-backdrop" aria-hidden="true">
+  <div class="cmp-modal-box" role="dialog" aria-modal="true">
+    <button type="button" class="cmp-modal-close" data-close-modal="asResetPwModal">✕ Close</button>
+    <h2 style="margin:0 0 6px;">Reset Account Password</h2>
+    <p style="font-size:0.84rem;color:var(--text-secondary);margin:0 0 12px;">Verify ownership via 6-digit OTP to set a new password.</p>
+    <div id="rstStep1">
+      <div class="cmp-field">
+        <label for="rstRole">Account Role</label>
+        <select id="rstRole" class="cmp-select">
+          <option value="student">Student</option>
+          <option value="teacher">Faculty / Teacher</option>
+          <option value="admin">Administrator</option>
+        </select>
+      </div>
+      <div class="cmp-field">
+        <label for="rstIdent">Username / Email / Mobile / Admission No</label>
+        <input id="rstIdent" type="text" class="cmp-input" placeholder="Enter your username or registered contact" />
+      </div>
+      <div class="cmp-field">
+        <label for="rstChannel">OTP Channel</label>
+        <select id="rstChannel" class="cmp-select">
+          <option value="">Auto (Registered Contact)</option>
+          <option value="email">Email</option>
+          <option value="sms">Mobile SMS</option>
+        </select>
+      </div>
+      <button type="button" class="cmp-btn cmp-btn-primary" id="btnRstStart">Send Reset OTP</button>
+    </div>
+    <div id="rstStep2" style="display:none;margin-top:14px;padding-top:12px;border-top:1px solid var(--border-subtle);">
+      <div id="rstInfo" class="as-alert as-alert-info"></div>
+      <div class="cmp-field">
+        <label for="rstOtp">Enter 6-Digit OTP</label>
+        <input id="rstOtp" type="text" maxlength="6" class="cmp-input" placeholder="6-digit OTP" />
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" id="rstVerifyBtn" class="cmp-btn cmp-btn-mint" disabled>Verify OTP</button>
+        <button type="button" id="rstResendBtn" class="cmp-btn cmp-btn-outline cmp-btn-sm">Resend OTP</button>
+      </div>
+    </div>
+    <div id="rstStep3" style="display:none;margin-top:14px;padding-top:12px;border-top:1px solid var(--border-subtle);">
+      <div class="cmp-field">
+        <label for="rstNewPw">New Password (min 6 chars)</label>
+        <input id="rstNewPw" type="password" class="cmp-input" />
+      </div>
+      <div class="cmp-field">
+        <label for="rstConfirmPw">Confirm New Password</label>
+        <input id="rstConfirmPw" type="password" class="cmp-input" />
+      </div>
+      <button type="button" id="rstConfirmBtn" class="cmp-btn cmp-btn-primary">Update Password</button>
+    </div>
+    <div id="rstResult" style="margin-top:12px;"></div>
+  </div>
+</div>
+
+{% if pending_takeover %}
+<div id="asTakeoverModal" class="cmp-modal-backdrop is-open" aria-hidden="false">
+  <div class="cmp-modal-box" role="dialog" aria-modal="true">
+    <h2 style="margin:0 0 8px;">⚠ Account Already Active Elsewhere</h2>
+    <p style="color:var(--text-secondary);">{{ pending_takeover.message }}</p>
+    <form method="POST" action="{{ url_for('public.confirm_session_takeover') }}" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="takeover_token" value="{{ pending_takeover.token }}" />
+      <button type="submit" name="takeover_action" value="confirm" class="cmp-btn cmp-btn-primary">Confirm &amp; Sign In Here</button>
+      <button type="submit" name="takeover_action" value="cancel" class="cmp-btn cmp-btn-secondary">Cancel</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script nonce="{{ csp_nonce }}">
+(function () {
+  var esc = function (v) { return String(v || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
+  document.querySelectorAll('[data-role-tab]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.querySelectorAll('[data-role-tab]').forEach(function (b) { b.classList.remove('is-active'); });
+      btn.classList.add('is-active');
+      var r = btn.dataset.roleTab;
+      document.getElementById('asLoginRole').value = r;
+      document.getElementById('recRole').value = r;
+      document.getElementById('rstRole').value = r;
+    });
+  });
+  function bindOtpBtn(inpId, btnId) {
+    var inp = document.getElementById(inpId), btn = document.getElementById(btnId);
+    if (!inp || !btn) return;
+    var sync = function () { btn.disabled = !/^\d{6}$/.test((inp.value || '').trim()); };
+    inp.addEventListener('input', sync); sync();
+  }
+  bindOtpBtn('recOtp', 'recVerifyBtn');
+  bindOtpBtn('rstOtp', 'rstVerifyBtn');
+
+  document.getElementById('recSendOtpBtn').addEventListener('click', function () {
+    var out = document.getElementById('recResult'); out.innerHTML = '';
+    fetch("{{ url_for('public.recover_id_search') }}", {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: document.getElementById('recRole').value, method: 'auto', query: document.getElementById('recQuery').value.trim(), channel: document.getElementById('recChannel').value })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d.ok) { out.innerHTML = '<div class="as-alert as-alert-danger">' + esc(d.error) + '</div>'; return; }
+      document.getElementById('recInfo').textContent = d.delivery_message || 'If an account matches, a 6-digit OTP has been sent.';
+      document.getElementById('recStep2').style.display = 'block';
+    });
+  });
+  document.getElementById('recResendBtn').addEventListener('click', function () {
+    fetch("{{ url_for('public.recover_id_resend') }}", {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: document.getElementById('recChannel').value })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      document.getElementById('recInfo').textContent = d.delivery_message || d.error || 'OTP resent.';
+    });
+  });
+  document.getElementById('recVerifyBtn').addEventListener('click', function () {
+    var out = document.getElementById('recResult');
+    fetch("{{ url_for('public.recover_id_verify') }}", {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ otp: document.getElementById('recOtp').value.trim() })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d.ok) { out.innerHTML = '<div class="as-alert as-alert-danger">' + esc(d.error) + '</div>'; return; }
+      out.innerHTML = '<div class="as-alert as-alert-success"><div><strong>Username:</strong> <code>' + esc(d.username) + '</code></div></div>';
+      document.getElementById('loginUsername').value = d.username || '';
+    });
+  });
+  document.getElementById('btnRstStart').addEventListener('click', function () {
+    var out = document.getElementById('rstResult'); out.innerHTML = '';
+    fetch("{{ url_for('public.reset_password_search') }}", {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: document.getElementById('rstRole').value, identifier: document.getElementById('rstIdent').value.trim(), method: 'otp', channel: document.getElementById('rstChannel').value })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d.ok) { out.innerHTML = '<div class="as-alert as-alert-danger">' + esc(d.error) + '</div>'; return; }
+      document.getElementById('rstInfo').textContent = d.delivery_message || 'If an account matches, a reset OTP has been sent.';
+      document.getElementById('rstStep2').style.display = 'block';
+    });
+  });
+  document.getElementById('rstResendBtn').addEventListener('click', function () {
+    fetch("{{ url_for('public.reset_password_resend') }}", {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: document.getElementById('rstChannel').value })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      document.getElementById('rstInfo').textContent = d.delivery_message || d.error || 'OTP resent.';
+    });
+  });
+  document.getElementById('rstVerifyBtn').addEventListener('click', function () {
+    var out = document.getElementById('rstResult');
+    fetch("{{ url_for('public.reset_password_verify_otp') }}", {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ otp: document.getElementById('rstOtp').value.trim() })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d.ok) { out.innerHTML = '<div class="as-alert as-alert-danger">' + esc(d.error) + '</div>'; return; }
+      document.getElementById('rstStep3').style.display = 'block';
+      out.innerHTML = '<div class="as-alert as-alert-success">' + esc(d.message) + '</div>';
+    });
+  });
+  document.getElementById('rstConfirmBtn').addEventListener('click', function () {
+    var out = document.getElementById('rstResult');
+    fetch("{{ url_for('public.reset_password_confirm') }}", {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ new_password: document.getElementById('rstNewPw').value, confirm_password: document.getElementById('rstConfirmPw').value })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d.ok) { out.innerHTML = '<div class="as-alert as-alert-danger">' + esc(d.error) + '</div>'; return; }
+      out.innerHTML = '<div class="as-alert as-alert-success">' + esc(d.message) + '</div>';
+      document.getElementById('rstStep2').style.display = 'none';
+      document.getElementById('rstStep3').style.display = 'none';
+    });
+  });
+})();
+</script>
+{% endblock %}

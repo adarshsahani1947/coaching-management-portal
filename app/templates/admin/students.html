@@ -1,0 +1,111 @@
+{% extends "layout/base.html" %}
+{% block title %}Students Directory — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>👨‍🎓 Students Directory ({{ pager.total }})</h1>
+    <p class="as-page-sub">Paginated 15/page cached directory. Select rows to print an unpaginated list or dense A4 ID cards. Female contacts are masked for privacy.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_student_hub') }}">&larr; Student Hub</a>
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_students_print_list', scope=('class' if cls_filter else 'all'), school_class=cls_filter, batch=batch_filter, status=status_filter) }}" target="_blank">🖨️ Print All ({{ pager.total }})</a>
+    <a class="as-btn as-btn-secondary" href="{{ url_for('admin.admin_id_cards_batch_print', scope=('class' if cls_filter else 'all'), school_class=cls_filter, batch=batch_filter) }}" target="_blank">🪪 Print ID Cards</a>
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_students_export_csv') }}">⬇️ Export CSV</a>
+    <a class="as-btn as-btn-primary" href="{{ url_for('admin.admin_student_form') }}">➕ Enroll Student</a>
+  </div>
+</div>
+
+<div class="as-card">
+  <form method="GET" class="as-form-grid" style="margin-bottom:14px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));align-items:end;">
+    <div class="as-field"><label>Search (5-Min Cached Typo Search)</label><input name="q" value="{{ search_q }}" placeholder="Name, admission no, roll, phone..." /></div>
+    <div class="as-field">
+      <label>{{ cfg.CLASS_LABEL }}</label>
+      <select name="school_class">
+        <option value="">All Classes</option>
+        {% for c in class_options %}<option value="{{ c }}" {{ 'selected' if cls_filter == c else '' }}>{{ c }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label>{{ cfg.GROUP_LABEL }}</label>
+      <select name="batch">
+        <option value="">All Batches</option>
+        {% for b in batch_options %}<option value="{{ b }}" {{ 'selected' if batch_filter == b else '' }}>{{ b }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label>Status</label>
+      <select name="status">
+        {% for st in ('Active', 'Inactive', 'Pending', 'All') %}<option value="{{ st }}" {{ 'selected' if status_filter == st else '' }}>{{ st }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="as-field" style="justify-content:end;"><button type="submit" class="as-btn as-btn-primary">Filter</button></div>
+  </form>
+
+  <div id="asStuSelBar" style="display:none;margin-bottom:12px;padding:8px 12px;background:var(--primary-soft);border:1px solid #bae6fd;border-radius:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+    <span style="font-size:0.84rem;font-weight:700;color:#0c4a6e;"><span id="asStuSelCount">0</span> student(s) selected</span>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="asPrintSelectedStudents('roster')">🖨️ Print Selected List</button>
+      <button type="button" class="as-btn as-btn-secondary as-btn-sm" onclick="asPrintSelectedStudents('idcards')">🪪 Print Selected ID Cards</button>
+    </div>
+  </div>
+
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead>
+        <tr>
+          <th style="width:32px;"><input type="checkbox" id="asStuSelAll" title="Select All on Page" onchange="asToggleAllStuSel(this.checked)" /></th>
+          <th>Adm No</th>
+          <th>Name</th>
+          <th>{{ cfg.CLASS_LABEL }}/{{ cfg.GROUP_LABEL }}</th>
+          <th>Roll</th>
+          <th>Mobile / Aadhaar</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in students %}
+        <tr>
+          <td><input type="checkbox" class="as-stu-cb" value="{{ s.id }}" onchange="asUpdateStuSelBar()" /></td>
+          <td><strong>{{ s.admission_number }}</strong></td>
+          <td>{{ s.name }}<br><small style="color:var(--as-muted);">{% if s.gender %}{{ s.gender }} &bull; {% endif %}@{{ s.username }}</small></td>
+          <td>{{ s.school_class }} / {{ s.batch }}</td>
+          <td>{{ s.roll_number }}</td>
+          <td>📱 {{ s.phone|priv_phone(s) or '-' }}{% if s.national_id %}<br><small>🪪 <code>{{ s.national_id|priv_aadhaar(s) }}</code></small>{% endif %}</td>
+          <td><span class="as-badge as-badge-{{ 'success' if s.status == 'Active' else 'warning' }}">{{ s.status }}</span></td>
+          <td style="white-space:nowrap;">
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_student_dossier', student_id=s.id) }}">Dossier</a>
+            <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_student_id_card', student_id=s.id) }}" target="_blank">🪪 ID</a>
+            <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_student_form', student_id=s.id) }}">Edit</a>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" style="text-align:center;color:var(--as-muted);">No students found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% include "layout/_pagination.html" %}
+</div>
+
+<script>
+function asToggleAllStuSel(checked) {
+  document.querySelectorAll(".as-stu-cb").forEach(function(cb){ cb.checked = checked; });
+  asUpdateStuSelBar();
+}
+function asUpdateStuSelBar() {
+  var cbs = Array.prototype.slice.call(document.querySelectorAll(".as-stu-cb:checked"));
+  var bar = document.getElementById("asStuSelBar");
+  var cnt = document.getElementById("asStuSelCount");
+  if (cnt) cnt.textContent = String(cbs.length);
+  if (bar) bar.style.display = cbs.length ? "flex" : "none";
+}
+function asPrintSelectedStudents(mode) {
+  var ids = Array.prototype.slice.call(document.querySelectorAll(".as-stu-cb:checked")).map(function(cb){ return cb.value; });
+  if (!ids.length) return;
+  var base = (mode === "idcards") ? "{{ url_for('admin.admin_id_cards_batch_print') }}" : "{{ url_for('admin.admin_students_print_list') }}";
+  window.open(base + "?scope=selected&ids=" + encodeURIComponent(ids.join(",")), "_blank");
+}
+</script>
+{% endblock %}

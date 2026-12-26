@@ -1,0 +1,142 @@
+{% extends "layout/base.html" %}
+{% block title %}Admit Cards — {{ exam.name }}{% endblock %}
+{% block extra_head %}
+<style>
+  {% set pp = per_page|default(1)|int %}
+  @media print {
+    @page { size: A4 portrait; margin: {{ '10mm' if pp == 1 else ('7mm' if pp == 2 else '5mm') }}; }
+    .as-container { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
+    .as-ac-sheet { page-break-after: always; }
+    .as-ac-sheet:last-child { page-break-after: auto; }
+  }
+  .as-ac-card {
+    page-break-inside: avoid; break-inside: avoid;
+    border: 2px solid #0284c7; border-radius: 10px;
+    padding: 0; overflow: hidden; background: #fff;
+    margin-bottom: {{ '18px' if pp == 1 else ('10px' if pp == 2 else '7px') }};
+  }
+  {% if pp == 2 %}
+  .as-ac-card .ac-hdr { padding: 8px 12px !important; }
+  .as-ac-card .ac-bar { padding: 6px 12px !important; }
+  .as-ac-card .ac-body { padding: 8px 12px !important; font-size: 0.78rem !important; }
+  .as-ac-card .as-table th, .as-ac-card .as-table td { padding: 3px 6px !important; font-size: 0.74rem !important; }
+  .as-ac-card .ac-photo { width: 58px !important; height: 68px !important; }
+  {% elif pp == 3 %}
+  .as-ac-card .ac-hdr { padding: 6px 10px !important; }
+  .as-ac-card .ac-hdr-title { font-size: 0.92rem !important; }
+  .as-ac-card .ac-bar { padding: 4px 10px !important; font-size: 0.74rem !important; }
+  .as-ac-card .ac-body { padding: 6px 10px !important; font-size: 0.7rem !important; }
+  .as-ac-card .as-table th, .as-ac-card .as-table td { padding: 2px 5px !important; font-size: 0.66rem !important; }
+  .as-ac-card .ac-photo { width: 46px !important; height: 54px !important; }
+  {% endif %}
+</style>
+{% endblock %}
+{% block content %}
+{% set pp = per_page|default(1)|int %}
+<div class="as-no-print as-page-head">
+  <div>
+    <h1>🪪 Print Exam Admit Cards &mdash; {{ exam.name }}</h1>
+    <p class="as-page-sub">{{ cards|length }} Admit Card(s) &bull; {{ pp }} per A4 page &bull; Session {{ exam.academic_session }} &bull; Zero usernames printed</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+    {% if not is_self %}
+    <span style="font-size:0.8rem;font-weight:700;color:#0c4a6e;">Cards / A4 Page:</span>
+    {% for opt in (1, 2, 3) %}
+    {% set args_d = request.args.to_dict() %}
+    {% set _ = args_d.update({'per_page': opt}) %}
+    <a class="as-btn as-btn-sm {{ 'as-btn-primary' if pp == opt else 'as-btn-outline' }}" href="{{ url_for(request.endpoint, **args_d) }}">{{ opt }}/Page</a>
+    {% endfor %}
+    {% endif %}
+    <button type="button" class="as-btn as-btn-secondary" onclick="window.print()">🖨️ Print A4 Admit Cards</button>
+    <button type="button" class="as-btn as-btn-outline" onclick="window.history.back()">&larr; Back</button>
+  </div>
+</div>
+
+{% for chunk in cards|batch(pp) %}
+<div class="as-ac-sheet">
+  {% for item in chunk %}
+  <div class="as-ac-card">
+    <div class="ac-hdr" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:{{ '40px' if pp == 1 else '28px' }};height:{{ '40px' if pp == 1 else '28px' }};border-radius:6px;background:#fff;padding:2px;object-fit:cover;" onerror="this.style.display='none'" />
+        <div>
+          <div class="ac-hdr-title" style="font-size:1.1rem;font-weight:900;letter-spacing:0.2px;">{{ cfg.INSTITUTE_FULL_NAME }}</div>
+          {% if cfg.INSTITUTE_ADDRESS and pp == 1 %}<div style="font-size:0.78rem;opacity:0.92;">{{ cfg.INSTITUTE_ADDRESS }}</div>{% endif %}
+          <div style="font-size:0.84rem;font-weight:800;color:#e0f2fe;margin-top:2px;">OFFICIAL EXAM ADMIT CARD &mdash; {{ exam.name }} ({{ exam.academic_session }})</div>
+        </div>
+      </div>
+      <div style="background:#fff;padding:3px;border-radius:7px;flex-shrink:0;">{{ item.qr_svg|safe }}</div>
+    </div>
+
+    <div class="ac-bar" style="background:#f0f9ff;border-bottom:1.5px solid #bae6fd;padding:8px 16px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;align-items:center;">
+      <div>
+        <span style="font-size:0.7rem;color:#0369a1;font-weight:800;text-transform:uppercase;">Exam Roll No</span><br>
+        <span style="font-size:{{ '1.16rem' if pp == 1 else '0.96rem' }};font-weight:900;color:#0c4a6e;">{{ item.admit.exam_roll_number }}</span>
+      </div>
+      <div>
+        <span style="font-size:0.7rem;color:#0369a1;font-weight:800;text-transform:uppercase;">Room</span><br>
+        <span style="font-weight:800;color:#0f172a;">{{ item.admit.room_no or 'TBA' }}</span>
+      </div>
+      <div>
+        <span style="font-size:0.7rem;color:#0369a1;font-weight:800;text-transform:uppercase;">Seat</span><br>
+        <span style="font-weight:800;color:#0f172a;">{{ item.admit.seat_no or '-' }}</span>
+      </div>
+      <div>
+        <span style="font-size:0.7rem;color:#0369a1;font-weight:800;text-transform:uppercase;">{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</span><br>
+        <span style="font-weight:800;color:#0f172a;">{{ item.student.school_class or '-' }} ({{ item.student.batch or '-' }})</span>
+      </div>
+    </div>
+
+    <div class="ac-body" style="padding:14px 16px;">
+      <div style="display:flex;gap:14px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
+        <div class="ac-photo" style="width:72px;height:84px;border-radius:8px;border:1.5px solid #bae6fd;background:#f0f9ff;display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;">
+          {% if item.student.photo %}
+          <img src="{{ url_for('public.serve_private_media', filename=item.student.photo) }}" alt="{{ item.student.name }}" style="width:100%;height:100%;object-fit:cover;" />
+          {% else %}
+          <span style="font-size:1.5rem;font-weight:900;color:#0284c7;">{{ (item.student.name or 'S')[:1] }}</span>
+          {% endif %}
+        </div>
+        <div class="as-grid as-grid-2" style="flex:1;font-size:0.84rem;gap:4px 12px;">
+          <div>
+            <div><strong>Candidate Name:</strong> {{ item.student.name }}</div>
+            <div><strong>Father / Guardian:</strong> {{ item.student.father_name or '-' }}</div>
+            <div><strong>Gender:</strong> {{ item.student.gender or '-' }}</div>
+          </div>
+          <div>
+            <div><strong>Admission No:</strong> {{ item.student.admission_number or '-' }}</div>
+            <div><strong>Class Roll No:</strong> {{ item.student.roll_number or '-' }}</div>
+            <div><strong>Mobile:</strong> {{ item.student.phone|priv_phone(item.student, is_self|default(false)) if item.student.phone else '-' }}</div>
+          </div>
+        </div>
+      </div>
+
+      <table class="as-table">
+        <thead><tr><th>Subject</th><th>Exam Date</th><th>Timing</th><th>Room</th><th>Invigilator Sign</th></tr></thead>
+        <tbody>
+          {% for s in item.subjects %}
+          <tr>
+            <td><strong>{{ s.subject_name }}</strong></td>
+            <td>{{ s.exam_date or 'TBA' }}</td>
+            <td>{{ s.start_time }}{% if s.end_time %} – {{ s.end_time }}{% endif %}</td>
+            <td>{{ item.admit.room_no or s.room_no or '-' }}</td>
+            <td style="width:95px;"></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:{{ '14px' if pp == 1 else '8px' }};padding-top:8px;border-top:1px dashed #cbd5e1;font-size:0.72rem;color:var(--as-muted);">
+        <span>Carry this Admit Card to the exam hall.</span>
+        <div style="text-align:center;">
+          {% if principal_signature_path %}
+          <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" style="max-height:{{ '36px' if pp == 1 else '24px' }};display:block;margin:0 auto 2px;" />
+          {% endif %}
+          <span style="font-weight:800;color:#0c4a6e;">Principal / Controller of Examinations</span>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endfor %}
+{% endblock %}

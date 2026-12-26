@@ -1,0 +1,488 @@
+{% extends "layout/base.html" %}
+{% block title %}Fee Collection, 12-Month Matrix & A4 Receipts — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>💳 Fee Collection, Ledger Snapshot &amp; Receipts</h1>
+    <p class="as-page-sub">Search-first 5-min cached student picker (15/page), current-month/session snapshot, Apply-to-load 12-month ledger &amp; A4 batch PDFs.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_fees_export_csv') }}">⬇️ Export CSV</a>
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_fee_receipts_batch', layout='1up') }}" target="_blank">🖨️ Batch 1-up</a>
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_fee_receipts_batch', layout='2up') }}" target="_blank">🖨️ Batch 2-up</a>
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_fee_receipts_batch', layout='3up') }}" target="_blank">🖨️ Batch 3-up</a>
+    <a class="as-btn as-btn-secondary" href="{{ url_for('admin.admin_office_archive_zip') }}">📦 Office Archive ZIP</a>
+  </div>
+</div>
+
+<div class="as-grid as-grid-2">
+  <!-- Search-First Cached Fee Collection (Form Expands ONLY After Selecting a Student!) -->
+  <form method="POST" class="as-card" id="asAdminFeeForm">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action_type" id="asFeeActionType" value="save" />
+    <input type="hidden" name="student_id" id="asFeeStudentId" value="" required />
+    <h2>💳 Collect Fee / Update Period Status</h2>
+
+    <div class="as-field">
+      <label>⚡ Step 1: Search &amp; Select Student (5-Min Cached Typo Search, 15/Page) *</label>
+      <input type="text" id="asFeePickerInput" value="{{ search_q }}" placeholder="Type student name (typo-tolerant), admission no, roll, or mobile..." autocomplete="off" />
+      <div id="asFeePickerSelected" class="as-picker-selected" style="display:none;"></div>
+      <div id="asFeePickerResults" class="as-suggest-list" style="display:none;"></div>
+    </div>
+
+    <div id="asFeePickerHint" style="padding:12px;background:var(--bg-surface-alt);border:1px dashed #94a3b8;border-radius:10px;font-size:0.84rem;color:var(--text-secondary);margin-top:8px;">
+      🔍 Start typing a student's name, roll number, or admission number above. Selecting a student expands the fee collection form pre-filled with their tuition &amp; transport fees.
+    </div>
+
+    <!-- Expanded ONLY after selecting a student -->
+    <div id="asAdminFeeDetailsWrap" style="display:none;margin-top:12px;padding-top:12px;border-top:2px solid #bae6fd;">
+      <div class="as-form-grid">
+        <div class="as-field">
+          <label>Primary Year *</label>
+          <input name="fee_year" id="asAdminFeeYearInput" type="number" min="2020" max="2040" value="{{ current_year }}" required oninput="asSyncAdminFeeYears()" />
+        </div>
+        <div class="as-field">
+          <label>Amount Entry Mode *</label>
+          <select name="amount_mode" id="asAdminAmountMode" onchange="asUpdateAdminFeePreview()">
+            <option value="combined">Combined Total (Single Lump Sum for All Checked Months)</option>
+            <option value="per_month" selected>Per-Month Amount (Multiplied by Checked Months)</option>
+          </select>
+        </div>
+        <div class="as-field">
+          <label id="asAdminTuitionLbl">Tuition Fee ({{ currency_symbol }})</label>
+          <input name="tuition_fee" id="asFeeTuitionInput" type="number" step="0.01" placeholder="e.g. 1500" oninput="asUpdateAdminFeePreview()" />
+        </div>
+        <div class="as-field">
+          <label id="asAdminBusLbl">Transport Fee ({{ currency_symbol }})</label>
+          <input name="bus_fee" id="asFeeBusInput" type="number" step="0.01" value="0" oninput="asUpdateAdminFeePreview()" />
+        </div>
+        <div class="as-field">
+          <label>Payment Mode</label>
+          <select name="payment_mode"><option>Cash</option><option>UPI</option><option>Bank Transfer</option><option>Card</option></select>
+        </div>
+        <div class="as-field">
+          <label>Payment Date</label>
+          <input name="payment_date" type="date" value="{{ today_iso }}" />
+        </div>
+      </div>
+
+      <div class="as-field" style="margin-top:6px;">
+        <label>Select Month(s) — Single Receipt Covers Multiple &amp; Cross-Year Months (e.g. Dec {{ current_year }} + Jan {{ next_year }})</label>
+        <div style="background:var(--primary-soft);padding:10px;border:1px solid #bae6fd;border-radius:10px;">
+          <div style="font-size:0.74rem;font-weight:800;color:#0369a1;margin-bottom:5px;">Calendar Year <span id="asAdminYr1Label">{{ current_year }}</span></div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:6px;margin-bottom:10px;">
+            {% for m in months %}
+            <label style="display:flex;align-items:center;gap:5px;font-weight:600;font-size:0.78rem;cursor:pointer;">
+              <input type="checkbox" class="as-admin-m-chk" data-yr-slot="1" data-mname="{{ m }}" name="months[]" value="{{ m }} {{ current_year }}" {{ 'checked' if m == current_month else '' }} onchange="asUpdateAdminFeePreview()" />
+              {{ m[:3] }} <span class="as-yr1-short">{{ current_year[-2:] }}</span>
+            </label>
+            {% endfor %}
+          </div>
+          <details id="asAdminNextYearBox">
+            <summary style="font-size:0.76rem;font-weight:800;color:#0284c7;cursor:pointer;">➕ Cross-Year Months: Calendar Year <span id="asAdminYr2Label">{{ next_year }}</span> (click to pick Jan {{ next_year }}, etc.)</summary>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:6px;margin-top:7px;padding-top:7px;border-top:1px dashed #7dd3fc;">
+              {% for m in months %}
+              <label style="display:flex;align-items:center;gap:5px;font-weight:600;font-size:0.78rem;cursor:pointer;">
+                <input type="checkbox" class="as-admin-m-chk" data-yr-slot="2" data-mname="{{ m }}" name="months[]" value="{{ m }} {{ next_year }}" onchange="asUpdateAdminFeePreview()" />
+                {{ m[:3] }} <span class="as-yr2-short">{{ next_year[-2:] }}</span>
+              </label>
+              {% endfor %}
+            </div>
+          </details>
+        </div>
+        <div id="asAdminFeePreview" style="margin-top:6px;padding:7px 10px;border-radius:8px;background:#ecfeff;border:1px solid #a5f3fc;font-size:0.79rem;color:#0e7490;font-weight:700;">
+          Selected: 1 month &bull; Single Receipt Total: {{ currency_symbol }}0.00
+        </div>
+      </div>
+
+      <div class="as-field"><label>Notes / Break Reason</label><input name="notes" placeholder="Optional note or Break/Leave reason" /></div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+        <button type="submit" class="as-btn as-btn-primary" onclick="document.getElementById('asFeeActionType').value='save'">💳 Collect Fee &amp; Generate Receipt</button>
+        <button type="submit" class="as-btn as-btn-outline" onclick="document.getElementById('asFeeActionType').value='toggle_break'">⏸️ Mark Break</button>
+        <button type="submit" class="as-btn as-btn-danger as-btn-sm" onclick="document.getElementById('asFeeActionType').value='clear_unpaid'">🗑️ Clear Unpaid</button>
+      </div>
+    </div>
+  </form>
+
+  <!-- Right Column: Current-Month Default Snapshot + Office ZIP -->
+  <div class="as-card">
+    <h2 style="margin-top:0;">📊 Ledger Snapshot ({{ snapshot.label }})</h2>
+    <div class="as-hub-metrics" style="margin-bottom:12px;">
+      <span class="as-hub-metric" style="background:#dcfce7;border-color:#86efac;color:#166534;">Collected: <strong>{{ currency_symbol }}{{ "%.0f"|format(snapshot.collected) }}</strong></span>
+      <span class="as-hub-metric" style="background:#e0f2fe;border-color:#7dd3fc;color:#0c4a6e;">Paid Students: <strong>{{ snapshot.paid_students }}</strong></span>
+      <span class="as-hub-metric" style="background:#fee2e2;border-color:#fca5a5;color:#991b1b;">Due Students: <strong>{{ snapshot.due_students }}</strong></span>
+    </div>
+
+    <form method="GET" style="display:flex;gap:6px;flex-wrap:wrap;align-items:end;padding:10px;background:var(--primary-soft);border:1px solid #bae6fd;border-radius:10px;margin-bottom:16px;">
+      <div class="as-field" style="margin:0;">
+        <label style="font-size:0.74rem;">Snapshot Scope</label>
+        <select name="snap_mode" id="asSnapModeSel" onchange="asSyncSnapInputs()" style="padding:6px 8px;border:1px solid var(--border-subtle);border-radius:8px;font-size:0.82rem;">
+          <option value="month" {{ 'selected' if snapshot.mode == 'month' else '' }}>Specific Month (Default Current)</option>
+          <option value="session" {{ 'selected' if snapshot.mode == 'session' else '' }}>Academic Session (e.g. 2026-27)</option>
+          <option value="year" {{ 'selected' if snapshot.mode == 'year' else '' }}>Whole Calendar Year</option>
+        </select>
+      </div>
+      <div class="as-field" id="asSnapMonthWrap" style="margin:0;{{ 'display:none;' if snapshot.mode != 'month' else '' }}">
+        <label style="font-size:0.74rem;">Month</label>
+        <select name="snap_month" style="padding:6px 8px;border:1px solid var(--border-subtle);border-radius:8px;font-size:0.82rem;">
+          {% for m in months %}<option value="{{ m }}" {{ 'selected' if snapshot.month_name == m else '' }}>{{ m }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="as-field" id="asSnapYearWrap" style="margin:0;{{ 'display:none;' if snapshot.mode == 'session' else '' }}">
+        <label style="font-size:0.74rem;">Year</label>
+        <select name="snap_year" style="padding:6px 8px;border:1px solid var(--border-subtle);border-radius:8px;font-size:0.82rem;">
+          {% for yr in year_options %}<option value="{{ yr }}" {{ 'selected' if snapshot.year == yr else '' }}>{{ yr }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="as-field" id="asSnapSessWrap" style="margin:0;{{ 'display:none;' if snapshot.mode != 'session' else '' }}">
+        <label style="font-size:0.74rem;">Session</label>
+        <select name="snap_session" style="padding:6px 8px;border:1px solid var(--border-subtle);border-radius:8px;font-size:0.82rem;">
+          {% for sopt in session_options %}<option value="{{ sopt }}" {{ 'selected' if snapshot.academic_session == sopt else '' }}>{{ sopt }}</option>{% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="as-btn as-btn-primary as-btn-sm">Update Snapshot</button>
+    </form>
+
+    <form method="GET" action="{{ url_for('admin.admin_office_archive_zip') }}" style="padding-top:12px;border-top:1px solid var(--border-subtle);">
+      <h3 style="margin:0 0 8px;">📦 Bulk Office Copy Archive (ZIP)</h3>
+      <div class="as-form-grid" style="grid-template-columns:repeat(auto-fit,minmax(145px,1fr));">
+        <div class="as-field"><label>From Date</label><input name="from" type="date" /></div>
+        <div class="as-field"><label>To Date</label><input name="to" type="date" /></div>
+        <div class="as-field"><label>Period Filter</label><input name="period" placeholder="e.g. April 2026" /></div>
+      </div>
+      <button type="submit" class="as-btn as-btn-secondary as-btn-sm" style="margin-top:6px;">⬇️ Download Office Archive ZIP</button>
+    </form>
+  </div>
+</div>
+
+<!-- 12-Month Fee Matrix & Defaulter Ledger (APPLY-TO-LOAD: Backend sends ZERO rows until Apply!) -->
+<div class="as-card">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+    <h2 style="margin:0;">📅 12-Month Fee Matrix &amp; Defaulter Ledger ({{ matrix.year }} &mdash; {{ matrix.month_mode }})</h2>
+    <div style="font-size:0.76rem;display:flex;gap:6px;flex-wrap:wrap;">
+      <span class="as-badge as-badge-success">Paid</span>
+      <span class="as-badge as-badge-danger">Due</span>
+      <span class="as-badge as-badge-warning">Break</span>
+      <span class="as-badge as-badge-muted">Pre / Upc</span>
+    </div>
+  </div>
+
+  <form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
+    <input type="hidden" name="apply" value="1" />
+    <input type="hidden" name="snap_mode" value="{{ snapshot.mode }}" />
+    <input type="hidden" name="snap_month" value="{{ snapshot.month_name }}" />
+    <input type="hidden" name="snap_year" value="{{ snapshot.year }}" />
+    <input type="hidden" name="snap_session" value="{{ snapshot.academic_session }}" />
+    <input name="q" value="{{ search_q }}" placeholder="🔍 Typo-search student..." style="padding:7px 10px;border:1px solid var(--border-subtle);border-radius:8px;min-width:170px;" />
+    <select name="ledger_year" style="padding:7px 10px;border:1px solid var(--border-subtle);border-radius:8px;">
+      {% for yr in year_options %}<option value="{{ yr }}" {{ 'selected' if yr == matrix.year else '' }}>{{ yr }}</option>{% endfor %}
+    </select>
+    <select name="ledger_month" style="padding:7px 10px;border:1px solid var(--border-subtle);border-radius:8px;">
+      <option value="Whole Year" {{ 'selected' if matrix.month_mode == 'Whole Year' else '' }}>Whole Year (12-Month Matrix)</option>
+      {% for m in months %}<option value="{{ m }}" {{ 'selected' if matrix.month_mode == m else '' }}>{{ m }}</option>{% endfor %}
+    </select>
+    <select name="school_class" style="padding:7px 10px;border:1px solid var(--border-subtle);border-radius:8px;">
+      <option value="">All Classes</option>
+      {% for c in class_options %}<option value="{{ c }}" {{ 'selected' if cls_filter == c else '' }}>{{ c }}</option>{% endfor %}
+    </select>
+    <select name="batch" style="padding:7px 10px;border:1px solid var(--border-subtle);border-radius:8px;">
+      <option value="">All Batches</option>
+      {% for b in batch_options %}<option value="{{ b }}" {{ 'selected' if batch_filter == b else '' }}>{{ b }}</option>{% endfor %}
+    </select>
+    <select name="gender" style="padding:7px 10px;border:1px solid var(--border-subtle);border-radius:8px;">
+      {% for g in ('Both', 'Male', 'Female') %}<option value="{{ g }}" {{ 'selected' if gender_filter == g else '' }}>Gender: {{ g }}</option>{% endfor %}
+    </select>
+    <select name="status" style="padding:7px 10px;border:1px solid var(--border-subtle);border-radius:8px;">
+      {% for st in ('All', 'Paid', 'Unpaid') %}<option value="{{ st }}" {{ 'selected' if status_filter == st else '' }}>Status: {{ st }}</option>{% endfor %}
+    </select>
+    <button type="submit" class="as-btn as-btn-primary as-btn-sm">Apply</button>
+    {% if matrix_applied %}<a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_fees') }}">Reset</a>{% endif %}
+  </form>
+
+  {% if not matrix_applied %}
+  <div style="text-align:center;padding:24px 14px;background:var(--bg-surface-alt);border:1px dashed #94a3b8;border-radius:10px;color:var(--text-secondary);">
+    <div style="font-size:1rem;font-weight:800;color:var(--primary);">📅 Click <strong>Apply</strong> above to load the 12-Month Fee Matrix &amp; Defaulter Ledger</div>
+    <div style="font-size:0.84rem;margin-top:4px;">Zero ledger rows are fetched until you apply your filters (paginated 15 per page with 5-minute caching).</div>
+  </div>
+  {% else %}
+  <div class="as-table-wrap">
+    {% if matrix.month_mode == 'Whole Year' %}
+    <table class="as-table">
+      <thead>
+        <tr>
+          <th>Student</th>
+          <th>{{ cfg.CLASS_LABEL }}</th>
+          {% for m in months %}<th>{{ m[:3] }}</th>{% endfor %}
+          <th>Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in matrix_rows %}
+        <tr>
+          <td><strong>{{ row.name }}</strong><br><small>#{{ row.admission_number }}</small></td>
+          <td>{{ row.school_class }}</td>
+          {% for c in row.cells %}
+          <td>
+            {% if c.code == 'Paid' %}
+              <a class="as-badge as-badge-success" style="text-decoration:none;" href="{{ url_for('admin.admin_fee_receipt', fee_id=c.fee_id, layout=default_layout) }}" target="_blank" title="Receipt {{ c.receipt_no }} ({{ currency_symbol }}{{ c.amount }})">✓</a>
+            {% elif c.code == 'Break' %}
+              <span class="as-badge as-badge-warning" title="{{ c.notes }}">BRK</span>
+            {% elif c.code == 'Unpaid' %}
+              <span class="as-badge as-badge-danger">Due</span>
+            {% elif c.code == 'BeforeAdmission' %}
+              <span class="as-badge as-badge-muted">Pre</span>
+            {% else %}
+              <span class="as-badge as-badge-muted">Upc</span>
+            {% endif %}
+          </td>
+          {% endfor %}
+          <td><strong>{{ currency_symbol }}{{ "%.0f"|format(row.year_total) }}</strong></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="15" style="text-align:center;color:var(--as-muted);">No students matched the selected filter.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <table class="as-table">
+      <thead><tr><th>Student</th><th>{{ cfg.CLASS_LABEL }}/{{ cfg.GROUP_LABEL }}</th><th>Status ({{ matrix.month_mode }} {{ matrix.year }})</th><th>Amount</th><th>Receipt</th></tr></thead>
+      <tbody>
+        {% for row in matrix_rows %}
+        {% set c = row.cell %}
+        <tr>
+          <td><strong>{{ row.name }}</strong> <small>(#{{ row.admission_number }})</small></td>
+          <td>{{ row.school_class }} / {{ row.batch }}</td>
+          <td>
+            {% if c.code == 'Paid' %}<span class="as-badge as-badge-success">Paid ({{ c.payment_mode }})</span>
+            {% elif c.code == 'Break' %}<span class="as-badge as-badge-warning">Break</span>
+            {% elif c.code == 'Unpaid' %}<span class="as-badge as-badge-danger">Unpaid</span>
+            {% else %}<span class="as-badge as-badge-muted">{{ c.code }}</span>{% endif %}
+          </td>
+          <td>{{ currency_symbol }}{{ "%.2f"|format(c.amount) }}</td>
+          <td>
+            {% if c.fee_id and c.code == 'Paid' %}
+              <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=c.fee_id, layout=default_layout) }}" target="_blank">Student Copy</a>
+              <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=c.fee_id, copy='both') }}" target="_blank">Both (1 A4)</a>
+              <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=c.fee_id, copy='office') }}" target="_blank">Office Copy</a>
+              {% set _mwa_url = url_for('public.verify_receipt', token=c.verify_token, _external=True) if c.verify_token else '' %}
+              {% set _mwa_msg = '✅ Fee Receipt - ' ~ cfg.INSTITUTE_NAME ~ '\nReceipt No: ' ~ (c.receipt_no or c.fee_id) ~ '\nStudent: ' ~ row.name ~ ' (Adm #' ~ (row.admission_number or '-') ~ ')\nAmount: ' ~ currency_symbol ~ ('%.2f'|format(c.amount)) ~ ' (' ~ c.payment_mode ~ ')' ~ ('\nVerify QR: ' ~ _mwa_url if _mwa_url else '') %}
+              <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" data-wa-phone="{{ row.phone or '' }}" data-wa-text="{{ _mwa_msg }}" onclick="CMPUI.shareWhatsApp({phone:this.dataset.waPhone,text:this.dataset.waText})">💬 WhatsApp</button>
+            {% else %}-{% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" style="text-align:center;color:var(--as-muted);">No students matched the selected filter.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+  {% with pager=matrix_pager, page_param='page' %}{% include "layout/_pagination.html" %}{% endwith %}
+  {% endif %}
+</div>
+
+<!-- Recent Fee Receipts (On-Demand Load + Multi-Receipt Batch Print) -->
+<div class="as-card">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+    <h2 style="margin:0;">🧾 Recent Fee Receipts ({{ total_receipts_count }} Total)</h2>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+      {% if not receipts_loaded %}
+      <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_fees', show_receipts=1, snap_mode=snapshot.mode, snap_month=snapshot.month_name, snap_year=snapshot.year, snap_session=snapshot.academic_session) }}">📂 Load Recent Receipts (15/pg)</a>
+      {% else %}
+      <span style="font-size:0.78rem;color:var(--as-muted);font-weight:700;">Print Selected:</span>
+      <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="asPrintSelectedReceipts('1up')">🖨️ 1-up</button>
+      <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="asPrintSelectedReceipts('2up')">🖨️ 2-up A4</button>
+      <button type="button" class="as-btn as-btn-secondary as-btn-sm" onclick="asPrintSelectedReceipts('3up')">🖨️ 3-up A4</button>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if not receipts_loaded %}
+  <p style="color:var(--as-muted);margin:0;font-size:0.84rem;">Click <strong>Load Recent Receipts</strong> (or Apply the ledger above) to browse &amp; batch-print paid receipts.</p>
+  {% else %}
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead>
+        <tr>
+          <th style="width:32px;"><input type="checkbox" onclick="document.querySelectorAll('.as-rcpt-chk').forEach(c=>c.checked=this.checked)" /></th>
+          <th>Receipt / Status</th>
+          <th>Student</th>
+          <th>Period</th>
+          <th>Amount</th>
+          <th>Mode</th>
+          <th>Student Copy (A4)</th>
+          <th>Combined / Office Copy (On-Demand)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in fees %}
+        <tr>
+          <td>{% if f.status == 'Paid' %}<input type="checkbox" class="as-rcpt-chk" value="{{ f.id }}" />{% endif %}</td>
+          <td>
+            {% if f.status == 'Paid' %}<strong>{{ f.receipt_no }}</strong>{% else %}<span class="as-badge as-badge-warning">{{ f.status }}</span>{% endif %}
+            <br><small>{{ f.payment_date }}</small>
+          </td>
+          <td>{{ f.name }} <small>(#{{ f.admission_number }})</small></td>
+          <td>{{ f.month_year }}</td>
+          <td><strong>{{ currency_symbol }}{{ "%.2f"|format(f.amount) }}</strong></td>
+          <td>{{ f.payment_mode }}</td>
+          <td>
+            {% if f.status == 'Paid' %}
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=f.id, layout='1up') }}" target="_blank">1-up</a>
+            <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=f.id, layout='2up') }}" target="_blank">2-up</a>
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=f.id, layout='3up') }}" target="_blank">3-up</a>
+            {% else %}-{% endif %}
+          </td>
+          <td style="display:flex;gap:5px;flex-wrap:wrap;">
+            {% if f.status == 'Paid' %}
+            <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=f.id, copy='both') }}" target="_blank">📄 Student+Office</a>
+            <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=f.id, copy='office') }}" target="_blank">🏢 Office Only</a>
+            {% if f.verify_token %}
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('public.verify_receipt', token=f.verify_token) }}" target="_blank">QR Verify</a>
+            {% endif %}
+            {% set _wa_url = url_for('public.verify_receipt', token=f.verify_token, _external=True) if f.verify_token else '' %}
+            {% set _wa_msg = '✅ Fee Receipt - ' ~ cfg.INSTITUTE_NAME ~ '\nReceipt No: ' ~ (f.receipt_no or f.id) ~ '\nStudent: ' ~ f.name ~ ' (Adm #' ~ (f.admission_number or '-') ~ ')\nPeriod: ' ~ f.month_year ~ '\nAmount: ' ~ currency_symbol ~ ('%.2f'|format(f.amount)) ~ ' (' ~ f.payment_mode ~ ')\nDate: ' ~ f.payment_date ~ ('\nVerify QR: ' ~ _wa_url if _wa_url else '') %}
+            <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" data-wa-phone="{{ f.phone or '' }}" data-wa-text="{{ _wa_msg }}" onclick="CMPUI.shareWhatsApp({phone:this.dataset.waPhone,text:this.dataset.waText})">💬 WhatsApp</button>
+            {% else %}<small>{{ f.notes }}</small>{% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" style="text-align:center;color:var(--as-muted);">No fee records yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% with pager=fees_pager, page_param='rec_page' %}{% include "layout/_pagination.html" %}{% endwith %}
+  {% endif %}
+</div>
+
+{% if just_paid_receipt %}
+{% set jp = just_paid_receipt %}
+{% set jp_amt = jp.combined_total if (jp.combined_total and jp.combined_total > 0) else jp.amount %}
+{% set jp_period = jp.covered_months or jp.month_year %}
+{% set jp_vurl = url_for('public.verify_receipt', token=jp.verify_token, _external=True) if jp.verify_token else '' %}
+{% set jp_msg = '✅ Fee Payment Confirmed — ' ~ cfg.INSTITUTE_FULL_NAME ~ '\nReceipt No: ' ~ (jp.receipt_no or jp.id) ~ '\nStudent: ' ~ jp.name ~ ' (Adm #' ~ (jp.admission_number or '-') ~ ')\nClass: ' ~ (jp.school_class or '-') ~ '\nPeriod: ' ~ jp_period ~ '\nAmount Paid: ' ~ currency_symbol ~ ('%.2f'|format(jp_amt)) ~ ' (' ~ jp.payment_mode ~ ')\nDate: ' ~ jp.payment_date ~ ('\nVerify Receipt: ' ~ jp_vurl if jp_vurl else '') %}
+<div id="asFeeSuccessModal" class="cmp-modal-backdrop is-open" aria-hidden="false">
+  <div class="cmp-modal-box" role="dialog" aria-modal="true" style="max-width:540px;">
+    <button type="button" class="cmp-modal-close" data-close-modal="asFeeSuccessModal">✕ Close</button>
+    <div style="text-align:center;margin-bottom:12px;">
+      <div style="font-size:2.1rem;line-height:1;">✅</div>
+      <h2 style="margin:6px 0 2px;color:var(--mint-dark);">Fee Updated Successfully!</h2>
+      <p style="margin:0;font-size:0.84rem;color:var(--text-secondary);">Print receipt immediately or share directly on WhatsApp.</p>
+    </div>
+    <div style="background:var(--bg-surface-alt);border:1px solid var(--border-subtle);border-radius:12px;padding:12px 14px;font-size:0.86rem;margin-bottom:14px;">
+      <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;"><span>Receipt No</span><strong>{{ jp.receipt_no or jp.id }}</strong></div>
+      <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;"><span>Student</span><strong>{{ jp.name }} (#{{ jp.admission_number or '-' }})</strong></div>
+      <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;"><span>Period</span><strong>{{ jp_period }}</strong></div>
+      <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;"><span>Amount Paid</span><strong style="color:var(--mint-dark);">{{ currency_symbol }}{{ "%.2f"|format(jp_amt) }} ({{ jp.payment_mode }})</strong></div>
+      <div style="display:flex;justify-content:space-between;gap:8px;"><span>Date</span><strong>{{ jp.payment_date }}</strong></div>
+    </div>
+    <div style="font-size:0.76rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px;">Print Receipt Copy</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+      <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=jp.id, layout='1up') }}" target="_blank">🖨️ 1-up</a>
+      <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=jp.id, layout='2up') }}" target="_blank">🖨️ 2-up A4</a>
+      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=jp.id, layout='3up') }}" target="_blank">🖨️ 3-up A4</a>
+      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=jp.id, copy='both') }}" target="_blank">📄 Both (Student+Office)</a>
+    </div>
+    <div style="font-size:0.76rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px;">Share Directly on WhatsApp</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="as-btn as-btn-whatsapp" style="flex:1;" data-wa-phone="{{ jp.phone or '' }}" data-wa-text="{{ jp_msg }}" onclick="CMPUI.shareWhatsApp({phone:this.dataset.waPhone,text:this.dataset.waText})">💬 Send to Student WhatsApp</button>
+      <button type="button" class="as-btn as-btn-outline" data-wa-text="{{ jp_msg }}" onclick="CMPUI.shareWhatsApp({text:this.dataset.waText})">📤 Share Any Contact</button>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<script>
+function asSyncSnapInputs() {
+  var m = document.getElementById("asSnapModeSel").value;
+  document.getElementById("asSnapMonthWrap").style.display = (m === "month") ? "flex" : "none";
+  document.getElementById("asSnapYearWrap").style.display = (m === "session") ? "none" : "flex";
+  document.getElementById("asSnapSessWrap").style.display = (m === "session") ? "flex" : "none";
+}
+
+function asSyncAdminFeeYears() {
+  var y1 = parseInt(document.getElementById("asAdminFeeYearInput").value || "{{ current_year }}", 10);
+  if (isNaN(y1) || y1 < 2000) return;
+  var y2 = y1 + 1;
+  var l1 = document.getElementById("asAdminYr1Label");
+  var l2 = document.getElementById("asAdminYr2Label");
+  if (l1) l1.textContent = String(y1);
+  if (l2) l2.textContent = String(y2);
+  document.querySelectorAll(".as-yr1-short").forEach(function(el){ el.textContent = String(y1).slice(-2); });
+  document.querySelectorAll(".as-yr2-short").forEach(function(el){ el.textContent = String(y2).slice(-2); });
+  document.querySelectorAll(".as-admin-m-chk").forEach(function(cb){
+    var m = cb.getAttribute("data-mname") || "";
+    var yr = cb.getAttribute("data-yr-slot") === "2" ? y2 : y1;
+    cb.value = m + " " + yr;
+  });
+  asUpdateAdminFeePreview();
+}
+
+function asUpdateAdminFeePreview() {
+  var checked = Array.from(document.querySelectorAll(".as-admin-m-chk:checked"));
+  var cnt = checked.length;
+  var mode = (document.getElementById("asAdminAmountMode") || {}).value || "per_month";
+  var t = parseFloat((document.getElementById("asFeeTuitionInput") || {}).value || "0") || 0;
+  var b = parseFloat((document.getElementById("asFeeBusInput") || {}).value || "0") || 0;
+  var total = mode === "combined" ? (t + b) : ((t + b) * Math.max(cnt, 1));
+  var tLbl = document.getElementById("asAdminTuitionLbl");
+  var bLbl = document.getElementById("asAdminBusLbl");
+  if (tLbl) tLbl.textContent = (mode === "combined" ? "Combined Tuition Total" : "Tuition Fee / Month") + " ({{ currency_symbol }})";
+  if (bLbl) bLbl.textContent = (mode === "combined" ? "Combined Transport Total" : "Transport Fee / Month") + " ({{ currency_symbol }})";
+  var box = document.getElementById("asAdminFeePreview");
+  if (box) {
+    var names = checked.map(function(c){ return c.value; }).join(", ") || "None";
+    box.textContent = "Selected (" + cnt + " mo): " + names + " • Single Receipt Total: {{ currency_symbol }}" + total.toFixed(2);
+  }
+}
+
+document.addEventListener("DOMContentLoaded", function(){
+  var detailsWrap = document.getElementById("asAdminFeeDetailsWrap");
+  var hintWrap = document.getElementById("asFeePickerHint");
+  if (window.ASUI && ASUI.initStudentPicker) {
+    ASUI.initStudentPicker({
+      inputId: "asFeePickerInput",
+      resultsId: "asFeePickerResults",
+      hiddenInputId: "asFeeStudentId",
+      selectedDisplayId: "asFeePickerSelected",
+      endpoint: "{{ url_for('public.api_cached_student_search') }}",
+      onSelect: function(s) {
+        var tInp = document.getElementById("asFeeTuitionInput");
+        var bInp = document.getElementById("asFeeBusInput");
+        if (tInp && s.monthly_fee > 0) tInp.value = s.monthly_fee;
+        if (bInp) bInp.value = s.bus_monthly_fee || 0;
+        if (detailsWrap) detailsWrap.style.display = "block";
+        if (hintWrap) hintWrap.style.display = "none";
+        asUpdateAdminFeePreview();
+      },
+      onClear: function() {
+        if (detailsWrap) detailsWrap.style.display = "none";
+        if (hintWrap) hintWrap.style.display = "block";
+      }
+    });
+  }
+  asUpdateAdminFeePreview();
+  var form = document.getElementById("asAdminFeeForm");
+  if (form) {
+    form.addEventListener("submit", function(e){
+      if (!document.getElementById("asFeeStudentId").value) {
+        e.preventDefault();
+        alert("Please search and select a student from the picker first.");
+        document.getElementById("asFeePickerInput").focus();
+      }
+    });
+  }
+});
+
+function asPrintSelectedReceipts(layout) {
+  var ids = Array.from(document.querySelectorAll(".as-rcpt-chk:checked")).map(function(c){ return c.value; });
+  if (!ids.length) {
+    alert("Select at least one paid receipt checkbox below to print together on A4 sheets.");
+    return;
+  }
+  window.open("{{ url_for('admin.admin_fee_receipts_batch') }}?layout=" + encodeURIComponent(layout) + "&ids=" + encodeURIComponent(ids.join(",")), "_blank");
+}
+</script>
+{% endblock %}

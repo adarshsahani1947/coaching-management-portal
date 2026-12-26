@@ -1,0 +1,161 @@
+{% extends "layout/base.html" %}
+{% block title %}Pending Admissions & Edits — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>📥 Pending Student Admissions &amp; Profile Edits</h1>
+    <p class="as-page-sub">Expand a queue (15/page) and preview the full form or highlighted edit changes before approving.</p>
+  </div>
+</div>
+
+<div class="as-grid as-grid-2" style="margin-bottom:18px;">
+  <div class="as-hub-card" style="{{ 'border:2px solid #0284c7;background:var(--primary-soft);' if expand == 'students' else '' }}">
+    <div>
+      <div class="as-hub-card-head">
+        <div class="as-hub-card-title">👨‍🎓 Student Applications</div>
+        <span class="as-hub-count-pill">{{ counts.students }}</span>
+      </div>
+      <p style="font-size:0.82rem;color:var(--as-muted);margin:6px 0 0;">Review full student applications before activating accounts.</p>
+    </div>
+    <div class="as-hub-actions">
+      {% if expand == 'students' %}
+      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_admissions') }}">✕ Collapse</a>
+      {% else %}
+      <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('teacher.teacher_admissions', expand='students') }}">📂 Expand ({{ counts.students }})</a>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="as-hub-card" style="{{ 'border:2px solid #0284c7;background:var(--primary-soft);' if expand == 'student_edits' else '' }}">
+    <div>
+      <div class="as-hub-card-head">
+        <div class="as-hub-card-title">✏️ Student Profile Edits</div>
+        <span class="as-hub-count-pill">{{ counts.student_edits }}</span>
+      </div>
+      <p style="font-size:0.82rem;color:var(--as-muted);margin:6px 0 0;">Inspect highlighted profile changes &amp; supporting proof before deciding.</p>
+    </div>
+    <div class="as-hub-actions">
+      {% if expand == 'student_edits' %}
+      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_admissions') }}">✕ Collapse</a>
+      {% else %}
+      <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('teacher.teacher_admissions', expand='student_edits') }}">📂 Expand ({{ counts.student_edits }})</a>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% if not expand %}
+<div class="as-card" style="text-align:center;padding:24px 14px;background:var(--bg-surface-alt);border:1px dashed #94a3b8;">
+  <div style="font-weight:800;color:#0c4a6e;">📂 Click <strong>Expand</strong> on a queue above to view pending items (15/page).</div>
+</div>
+{% endif %}
+
+{% if expand == 'students' %}
+<div class="as-card">
+  <h2>Pending Student Applications ({{ counts.students }})</h2>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Name</th><th>{{ cfg.CLASS_LABEL }}/{{ cfg.GROUP_LABEL }}</th><th>Post Office</th><th>Mobile</th><th>Review</th></tr></thead>
+      <tbody>
+        {% for r in pending_students %}
+        <tr>
+          <td><strong>{{ r.name }}</strong><br><small>{{ r.gender or '-' }} &bull; @{{ r.username }}</small></td>
+          <td>{{ r.school_class }} / {{ r.batch }}</td>
+          <td>{{ r.post_office or '-' }}</td>
+          <td>{{ r.phone|priv_phone(r) or '-' }}</td>
+          <td>
+            <button type="button" class="as-btn as-btn-primary as-btn-sm" data-preview='{{ r.preview|tojson|forceescape }}' onclick="asOpenTeacherPreview(this)">👁️ Preview &amp; Decide</button>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" style="color:var(--as-muted);text-align:center;">No pending student applications.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "layout/_pagination.html" %}
+</div>
+{% endif %}
+
+{% if expand == 'student_edits' %}
+<div class="as-card">
+  <h2>Pending Student Profile Edit Requests ({{ counts.student_edits }})</h2>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Student</th><th>Fields Requested</th><th>Requested At</th><th>Review</th></tr></thead>
+      <tbody>
+        {% for e in pending_edits %}
+        <tr>
+          <td><strong>{{ e.cur_name }}</strong> (@{{ e.username }})</td>
+          <td>
+            {% for ch in e.preview.changes %}<span class="as-badge as-badge-warning" style="margin:2px;">{{ ch.label }}</span>{% endfor %}
+          </td>
+          <td><small>{{ e.requested_at }}</small></td>
+          <td>
+            <button type="button" class="as-btn as-btn-primary as-btn-sm" data-preview='{{ e.preview|tojson|forceescape }}' onclick="asOpenTeacherPreview(this)">👁️ Preview &amp; Decide</button>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" style="color:var(--as-muted);text-align:center;">No pending student edit requests.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "layout/_pagination.html" %}
+</div>
+{% endif %}
+
+<div id="asTchrPrevModal" class="as-modal-backdrop" onclick="if(event.target===this) ASUI.closeModal('asTchrPrevModal')">
+  <div class="as-modal-box" role="dialog" aria-modal="true" style="max-width:700px;max-height:90vh;overflow-y:auto;">
+    <button type="button" class="as-modal-close" onclick="ASUI.closeModal('asTchrPrevModal')">✕ Close</button>
+    <h2 id="asTPTitle" style="margin-top:0;padding-right:70px;">Application Preview</h2>
+    <p id="asTPSub" class="as-page-sub" style="margin-bottom:12px;"></p>
+    <div id="asTPChangesWrap" style="display:none;margin-bottom:14px;background:#fefce8;border:2px solid #f59e0b;border-radius:10px;padding:12px;">
+      <div style="font-weight:900;color:#92400e;margin-bottom:8px;">✨ Requested Updates</div>
+      <div id="asTPChangesBody"></div>
+    </div>
+    <div id="asTPDocsWrap" style="display:none;margin-bottom:12px;gap:8px;flex-wrap:wrap;"></div>
+    <div class="as-table-wrap" style="margin-bottom:14px;"><table class="as-table"><tbody id="asTPFieldsBody"></tbody></table></div>
+    <form method="POST" style="display:flex;justify-content:flex-end;gap:10px;border-top:2px solid #e2e8f0;padding-top:12px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="item_type" id="asTPItemType" />
+      <input type="hidden" name="item_id" id="asTPItemId" />
+      <input type="hidden" name="return_expand" value="{{ expand }}" />
+      <button type="button" class="as-btn as-btn-outline" onclick="ASUI.closeModal('asTchrPrevModal')">Cancel</button>
+      <button type="submit" name="decision" value="reject" class="as-btn as-btn-danger">✕ Reject</button>
+      <button type="submit" name="decision" value="approve" class="as-btn as-btn-success">✅ Confirm &amp; Approve</button>
+    </form>
+  </div>
+</div>
+
+<script>
+function asOpenTeacherPreview(btn) {
+  var data = JSON.parse(btn.getAttribute("data-preview") || "{}");
+  var esc = function(v){ return window.ASUI ? ASUI.escapeHtml(v) : String(v || ""); };
+  document.getElementById("asTPTitle").textContent = "👁️ Preview: " + (data.title || "");
+  document.getElementById("asTPSub").textContent = (data.subtitle || "") + (data.submitted_at ? (" • " + data.submitted_at) : "");
+  document.getElementById("asTPItemType").value = data.kind || "";
+  document.getElementById("asTPItemId").value = data.id || "";
+  var chWrap = document.getElementById("asTPChangesWrap");
+  var chBody = document.getElementById("asTPChangesBody");
+  if (data.changes && data.changes.length) {
+    chWrap.style.display = "block";
+    chBody.innerHTML = data.changes.map(function(c){
+      return '<div style="padding:6px 8px;background:var(--bg-surface);border:1px solid #fde68a;border-radius:8px;margin-bottom:6px;font-size:0.86rem;"><strong>' + esc(c.label) + ':</strong> <span style="text-decoration:line-through;color:#64748b;">' + esc(c.old) + '</span> &rarr; <span style="background:#dcfce7;color:#166534;font-weight:800;padding:2px 6px;border-radius:6px;">' + esc(c.new) + '</span></div>';
+    }).join("");
+  } else { chWrap.style.display = "none"; chBody.innerHTML = ""; }
+  var docsWrap = document.getElementById("asTPDocsWrap");
+  var mediaBase = "{{ url_for('public.serve_private_media', filename='__F__') }}";
+  var docHtml = "";
+  if (data.photo) docHtml += '<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="' + mediaBase.replace("__F__", encodeURIComponent(data.photo)) + '">🖼️ Photo</a>';
+  if (data.id_doc) docHtml += '<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="' + mediaBase.replace("__F__", encodeURIComponent(data.id_doc)) + '">📄 ID Doc</a>';
+  if (data.proof_doc) docHtml += '<a class="as-btn as-btn-secondary as-btn-sm" target="_blank" href="' + mediaBase.replace("__F__", encodeURIComponent(data.proof_doc)) + '">📎 Proof</a>';
+  docsWrap.innerHTML = docHtml;
+  docsWrap.style.display = docHtml ? "flex" : "none";
+  document.getElementById("asTPFieldsBody").innerHTML = (data.fields || []).map(function(f){
+    return '<tr><th style="width:36%;">' + esc(f.label) + '</th><td>' + esc(f.value) + '</td></tr>';
+  }).join("");
+  ASUI.openModal("asTchrPrevModal");
+}
+</script>
+{% endblock %}

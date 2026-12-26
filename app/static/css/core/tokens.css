@@ -1,0 +1,176 @@
+/* ============================================================================
+   Coaching Management Portal — Design System Tokens (v2.0)
+   Derived from Primary SaaS Reference (Electric Indigo + Soft Canvas + Mint)
+   Supports complete Light Mode (default) and Dark Mode ([data-theme="dark"]).
+   ============================================================================ */
+
+:root {
+  color-scheme: light;
+  /* Core Surfaces */
+  --bg-canvas: #f4f6fc;
+  --bg-surface: #ffffff;
+  --bg-surface-alt: #eef1fa;
+  --bg-surface-hover: #f8f9fe;
+  --bg-input: #f7f8fd;
+
+  /* Sidebar (Vibrant Electric Indigo Gradient) */
+  --sidebar-from: #5e35f2;
+  --sidebar-to: #6d42ff;
+  --sidebar-active: #4722c9;
+  --sidebar-text: rgba(255, 255, 255, 0.86);
+  --sidebar-text-active: #ffffff;
+  --sidebar-muted: rgba(255, 255, 255, 0.58);
+  --sidebar-divider: rgba(255, 255, 255, 0.14);
+  --sidebar-card: rgba(255, 255, 255, 0.12);
+  --sidebar-width: 256px;
+  --sidebar-collapsed: 72px;
+  --topbar-height: 68px;
+
+  /* Brand & Accent Palette */
+  --primary: #5e35f2;
+  --primary-hover: #4b25d9;
+  --primary-soft: rgba(94, 53, 242, 0.10);
+  --primary-rgb: 94, 53, 242;
+
+  --mint: #3ed598;
+  --mint-dark: #10b981;
+  --mint-soft: rgba(62, 213, 152, 0.14);
+
+  --pink: #ff5c8d;
+  --pink-soft: rgba(255, 92, 141, 0.14);
+
+  --lavender: #b983ff;
+  --lavender-soft: rgba(185, 131, 255, 0.16);
+
+  --yellow: #f5d018;
+  --yellow-soft: rgba(245, 208, 24, 0.18);
+
+  --info: #0ea5e9;
+  --info-soft: rgba(14, 165, 233, 0.12);
+
+  --danger: #ef4444;
+  --danger-soft: rgba(239, 68, 68, 0.12);
+
+  /* Typography Ink */
+  --text-primary: #1f2441;
+  --text-secondary: #5b6280;
+  --text-muted: #8a92b2;
+  --text-on-accent: #ffffff;
+
+  /* Borders & Elevation */
+  --border-subtle: rgba(94, 53, 242, 0.10);
+  --border-strong: rgba(94, 53, 242, 0.22);
+  --shadow-card: 0 10px 28px rgba(94, 53, 242, 0.065), 0 2px 6px rgba(31, 36, 65, 0.03);
+  --shadow-card-hover: 0 14px 36px rgba(94, 53, 242, 0.12), 0 4px 10px rgba(31, 36, 65, 0.05);
+  --shadow-dropdown: 0 16px 40px rgba(31, 36, 65, 0.14);
+  --shadow-focus: 0 0 0 3px rgba(94, 53, 242, 0.22);
+
+  /* Radii & Spacing */
+  --radius-xs: 8px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 22px;
+  --radius-pill: 999px;
+
+  --font-sans: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans Devanagari', sans-serif;
+  --transition-fast: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --transition-med: 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Legacy `--as-*` & `--saas-*` Variable Bridge (instant theme parity across all templates) */
+  --as-primary: var(--primary);
+  --as-primary-dark: var(--primary-hover);
+  --as-secondary: var(--mint-dark);
+  --as-accent: var(--pink);
+  --as-bg: var(--bg-canvas);
+  --as-surface: var(--bg-surface);
+  --as-text: var(--text-primary);
+  --as-muted: var(--text-secondary);
+  --as-border: var(--border-subtle);
+  --as-radius: var(--radius-lg);
+  --as-shadow: var(--shadow-card);
+  --as-navy-top: var(--sidebar-from);
+  --as-navy-bot: var(--sidebar-to);
+  --as-banner-text: #ffffff;
+  --saas-font: var(--font-sans);
+}
+
+/* Complete Dark Mode Token Palette */
+html[data-theme="dark"],
+html[data-as-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #0f1222;
+  --bg-surface: #181c33;
+  --bg-surface-alt: #212645;
+  --bg-surface-hover: #252b4f;
+  --bg-input: #13172b;
+
+  --sidebar-from: #2b1875;
+  --sidebar-to: #1b1240;
+  --sidebar-active: #5e35f2;
+  --sidebar-text: rgba(235, 240, 255, 0.82);
+  --sidebar-text-active: #ffffff;
+  --sidebar-muted: rgba(200, 208, 240, 0.56);
+  --sidebar-divider: rgba(255, 255, 255, 0.12);
+  --sidebar-card: rgba(255, 255, 255, 0.08);
+
+  --primary: #8463ff;
+  --primary-hover: #9a7dff;
+  --primary-soft: rgba(132, 99, 255, 0.18);
+  --primary-rgb: 132, 99, 255;
+
+  --mint: #34d399;
+  --mint-dark: #10b981;
+  --mint-soft: rgba(52, 211, 153, 0.16);
+
+  --pink: #fb7185;
+  --pink-soft: rgba(251, 113, 133, 0.16);
+
+  --lavender: #c4b5fd;
+  --lavender-soft: rgba(196, 181, 253, 0.16);
+
+  --yellow: #facc15;
+  --yellow-soft: rgba(250, 204, 21, 0.18);
+
+  --info: #38bdf8;
+  --info-soft: rgba(56, 189, 248, 0.16);
+
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.16);
+
+  --text-primary: #f1f5ff;
+  --text-secondary: #b4bcd8;
+  --text-muted: #7c86a8;
+  --text-on-accent: #ffffff;
+
+  --border-subtle: rgba(180, 188, 216, 0.14);
+  --border-strong: rgba(180, 188, 216, 0.28);
+  --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.36);
+  --shadow-card-hover: 0 16px 40px rgba(0, 0, 0, 0.48);
+  --shadow-dropdown: 0 20px 44px rgba(0, 0, 0, 0.55);
+  --shadow-focus: 0 0 0 3px rgba(132, 99, 255, 0.32);
+
+  --as-bg: var(--bg-canvas);
+  --as-surface: var(--bg-surface);
+  --as-text: var(--text-primary);
+  --as-muted: var(--text-secondary);
+  --as-border: var(--border-subtle);
+  --as-shadow: var(--shadow-card);
+}
+
+/* Preset Color Hooks */
+html[data-as-preset="sky"] { --sidebar-from: #0284c7; --sidebar-to: #0369a1; --sidebar-active: #075985; --primary: #0284c7; --primary-hover: #0369a1; --primary-rgb: 2, 132, 199; }
+html[data-as-preset="emerald"] { --sidebar-from: #059669; --sidebar-to: #047857; --sidebar-active: #065f46; --primary: #059669; --primary-hover: #047857; --primary-rgb: 5, 150, 105; }
+html[data-as-preset="slate"] { --sidebar-from: #1e293b; --sidebar-to: #334155; --sidebar-active: #0f172a; --primary: #334155; --primary-hover: #1e293b; --primary-rgb: 51, 65, 85; }
+html[data-as-preset="amber"] { --sidebar-from: #b45309; --sidebar-to: #92400e; --sidebar-active: #78350f; --primary: #b45309; --primary-hover: #92400e; --primary-rgb: 180, 83, 9; }
+html[data-as-preset="rose"] { --sidebar-from: #be123c; --sidebar-to: #9f1239; --sidebar-active: #881337; --primary: #be123c; --primary-hover: #9f1239; --primary-rgb: 190, 18, 60; }
+
+/* Dark mode overrides presets subtly so contrast stays crisp */
+html[data-theme="dark"][data-as-preset] { --sidebar-from: #2b1875; --sidebar-to: #1b1240; --sidebar-active: #5e35f2; }
+
+/* Font Scale & Spacing Preferences */
+html[data-as-font="serif"] { --font-sans: Georgia, 'Times New Roman', serif; }
+html[data-as-spacing="compact"] .cmp-card,
+html[data-as-spacing="compact"] .as-card { padding: 14px; }
+html[data-a11y-scale="large"] { font-size: 112%; }
+html[data-a11y-contrast="high"] { --border-subtle: #1f2441; }

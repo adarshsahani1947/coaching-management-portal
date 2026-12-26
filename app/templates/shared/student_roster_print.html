@@ -1,0 +1,84 @@
+{% extends "layout/base.html" %}
+{% block title %}Student Roster Print — {{ scope_label }}{% endblock %}
+{% block extra_head %}
+<style>
+  @media print {
+    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    @page { size: A4 portrait; margin: 10mm; }
+    .as-container { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
+    .as-card { box-shadow: none !important; border: none !important; padding: 0 !important; }
+  }
+  .as-roster-hdr {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    background: linear-gradient(135deg, #0284c7, #0369a1); color: #fff;
+    padding: 14px 18px; border-radius: 12px; margin-bottom: 14px;
+  }
+  .as-roster-tbl { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  .as-roster-tbl th { background: #0c4a6e; color: #fff; padding: 8px 8px; text-align: left; font-size: 0.78rem; text-transform: uppercase; }
+  .as-roster-tbl td { padding: 7px 8px; border-bottom: 1px solid #cbd5e1; }
+  .as-roster-tbl tbody tr:nth-child(even) { background: #e8f4fd; }
+  .as-roster-tbl tbody tr:nth-child(odd) { background: #ffffff; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="as-no-print as-page-head">
+  <div>
+    <h1>🖨️ Printable Student Roster (All {{ students|length }} Records — Unpaginated)</h1>
+    <p class="as-page-sub">Scope: <strong>{{ scope_label }}</strong> &bull; Female contacts masked &bull; Usernames omitted.</p>
+  </div>
+  <div style="display:flex;gap:8px;">
+    <button type="button" class="as-btn as-btn-primary" onclick="window.print()">🖨️ Print Full Roster</button>
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_student_hub') }}">&larr; Student Hub</a>
+  </div>
+</div>
+
+<div class="as-card">
+  <div class="as-roster-hdr">
+    <div style="display:flex;align-items:center;gap:12px;">
+      <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:48px;height:48px;border-radius:8px;background:#fff;padding:2px;object-fit:cover;" onerror="this.style.display='none'" />
+      <div>
+        <div style="font-size:1.15rem;font-weight:900;">{{ cfg.INSTITUTE_FULL_NAME }}</div>
+        <div style="font-size:0.78rem;color:#e0f2fe;">{{ cfg.INSTITUTE_TAGLINE }}{% if cfg.INSTITUTE_ADDRESS %} &bull; {{ cfg.INSTITUTE_ADDRESS }}{% endif %}</div>
+      </div>
+    </div>
+    <div style="text-align:right;font-size:0.78rem;">
+      <div><strong>STUDENT ROSTER</strong></div>
+      <div>{{ scope_label }}</div>
+      <div>Total: {{ students|length }} &bull; {{ generated_at }}</div>
+    </div>
+  </div>
+
+  <table class="as-roster-tbl">
+    <thead>
+      <tr>
+        <th style="width:52px;">Roll</th>
+        <th style="width:92px;">Adm No</th>
+        <th>Student Name</th>
+        <th>Father Name</th>
+        <th style="width:68px;">Gender</th>
+        <th>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</th>
+        <th style="width:110px;">Mobile</th>
+        <th>Post Office / District</th>
+        <th style="width:70px;">Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in students %}
+      <tr>
+        <td><strong>{{ s.roll_number or '-' }}</strong></td>
+        <td>{{ s.admission_number or '-' }}</td>
+        <td><strong>{{ s.name }}</strong></td>
+        <td>{{ s.father_name or '-' }}</td>
+        <td>{{ s.gender or '-' }}</td>
+        <td>{{ s.school_class or '-' }}{% if s.batch %} / {{ s.batch }}{% endif %}</td>
+        <td>{{ s.phone|priv_phone(s) or '-' }}</td>
+        <td>{{ s.post_office or s.address_line or '-' }}{% if s.district %}, {{ s.district }}{% endif %}</td>
+        <td>{{ s.status or 'Active' }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="9" style="text-align:center;color:var(--as-muted);padding:16px;">No students matched the selected filter.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

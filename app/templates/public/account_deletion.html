@@ -1,0 +1,38 @@
+{% extends "layout/base.html" %}
+{% block title %}Account Deletion Request — {{ cfg.INSTITUTE_FULL_NAME }}{% endblock %}
+{% block content %}
+<div class="as-card" style="max-width:640px;margin:0 auto;">
+  <h1>Account &amp; Data Deletion Request</h1>
+  <p class="as-page-sub">Submit a verified request to delete your portal account and associated mobile sessions at {{ cfg.INSTITUTE_FULL_NAME }}.</p>
+  <p style="font-size:0.86rem;color:var(--as-muted);">{{ cfg.DATA_RETENTION_POLICY }}</p>
+
+  {% if submitted %}
+  <div class="as-alert as-alert-success">Your deletion request has been recorded. Our Data Protection Officer ({{ cfg.SUPPORT_EMAIL }}) will process it within 7 business days.</div>
+  {% endif %}
+
+  <form method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <div class="as-field">
+      <label for="delRole">Account Role</label>
+      <select id="delRole" name="user_role">
+        <option value="student">Student</option>
+        <option value="teacher">Faculty / Teacher</option>
+        <option value="admin">Administrator</option>
+      </select>
+    </div>
+    <div class="as-field">
+      <label for="delIdent">Username / Admission No / Phone *</label>
+      <input id="delIdent" name="identifier" type="text" required placeholder="e.g. username or admission number" />
+    </div>
+    <div class="as-field">
+      <label for="delEmail">Contact Email</label>
+      <input id="delEmail" name="email" type="email" placeholder="you@example.com" />
+    </div>
+    <div class="as-field">
+      <label for="delReason">Reason (optional)</label>
+      <textarea id="delReason" name="reason" rows="3" placeholder="Optional details"></textarea>
+    </div>
+    <button type="submit" class="as-btn as-btn-danger">Submit Deletion Request</button>
+  </form>
+</div>
+{% endblock %}

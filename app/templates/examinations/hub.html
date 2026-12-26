@@ -1,0 +1,90 @@
+{% extends "layout/dashboard_shell.html" %}
+{% block title %}{{ t('exam_database') }} — {{ cfg.SUITE_NAME }}{% endblock %}
+{% block page_title %}{{ t('exam_database') }}{% endblock %}
+{% block page_subtitle %}Dedicated independent examination database with configurable competitive exam categories.{% endblock %}
+{% block page_actions %}
+<a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('exams_hub.ai_paper_import') }}">🤖 {{ t('ai_import') }}</a>
+{% endblock %}
+
+{% block dashboard_content %}
+<div class="saas-grid-2" style="gap:18px;">
+  <div class="as-card">
+    <h2 style="margin-top:0;font-size:1.05rem;">Create Configurable Exam Category</h2>
+    <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="create_category" />
+      <div class="as-form-grid">
+        <div class="as-field"><label>Code *</label><input name="code" required placeholder="e.g. BPSC_TRE" /></div>
+        <div class="as-field"><label>Name (English) *</label><input name="name_en" required placeholder="e.g. BPSC TRE" /></div>
+        <div class="as-field"><label>Name (Hindi)</label><input name="name_hi" placeholder="e.g. बीपीएससी शिक्षक भर्ती" /></div>
+      </div>
+      <div class="as-field"><label>Description</label><input name="description" placeholder="Optional notes" /></div>
+      <button type="submit" class="as-btn as-btn-primary" style="margin-top:8px;">Add Category</button>
+    </form>
+  </div>
+
+  <div class="as-card">
+    <h2 style="margin-top:0;font-size:1.05rem;">Create Examination Definition</h2>
+    <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="create_exam" />
+      <div class="as-form-grid">
+        <div class="as-field"><label>Title *</label><input name="title" required placeholder="e.g. Bihar Daroga Full Mock 1" /></div>
+        <div class="as-field"><label>Category</label>
+          <select name="category_id">
+            {% for cat in categories %}<option value="{{ cat.id }}">{{ cat.name_en }}{% if cat.name_hi %} ({{ cat.name_hi }}){% endif %}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="as-field"><label>Language</label>
+          <select name="language"><option value="both">Bilingual (HI+EN)</option><option value="hi">Hindi Only</option><option value="en">English Only</option></select>
+        </div>
+        <div class="as-field"><label>Duration (min)</label><input name="duration_minutes" type="number" min="1" value="120" /></div>
+        <div class="as-field"><label>Total Marks</label><input name="total_marks" type="number" step="0.5" value="200" /></div>
+        <div class="as-field"><label>Passing Marks</label><input name="passing_marks" type="number" step="0.5" value="66" /></div>
+        <div class="as-field"><label>Marks / Q</label><input name="default_pos_marks" type="number" step="0.25" value="2" /></div>
+        <div class="as-field"><label>Negative / Wrong</label><input name="default_neg_marks" type="number" step="0.05" value="0.2" /></div>
+      </div>
+      <button type="submit" class="as-btn as-btn-primary" style="margin-top:8px;">Create Exam</button>
+    </form>
+  </div>
+</div>
+
+<div class="as-card" style="margin-top:18px;">
+  <h2 style="margin-top:0;font-size:1.05rem;">Categories ({{ categories|length }})</h2>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    {% for cat in categories %}
+    <span class="as-badge">{{ cat.code }} — {{ cat.name_en }}{% if cat.name_hi %} / {{ cat.name_hi }}{% endif %}</span>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="as-card" style="margin-top:18px;">
+  <h2 style="margin-top:0;font-size:1.05rem;">Examinations in Separate Exam DB ({{ exams|length }})</h2>
+  <div style="overflow-x:auto;">
+    <table class="as-table">
+      <thead><tr><th>ID</th><th>Title</th><th>Category</th><th>Lang</th><th>Duration</th><th>Marks</th><th>Questions</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>
+        {% for e in exams %}
+        <tr>
+          <td>#{{ e.id }}</td>
+          <td><strong>{{ e.title }}</strong><br><small><code>{{ e.code }}</code></small></td>
+          <td>{{ e.category_name or '-' }}</td>
+          <td>{{ e.language|upper }}</td>
+          <td>{{ e.duration_minutes }} min</td>
+          <td>{{ e.total_marks }}</td>
+          <td>{{ e.question_count }}</td>
+          <td><span class="as-badge">{{ e.status }}</span></td>
+          <td style="display:flex;gap:6px;flex-wrap:wrap;">
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('exams_hub.paper_preview', exam_id=e.id) }}">Preview</a>
+            <a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=e.id, lang='both', cols='auto') }}">PDF</a>
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('exams_hub.export_json', exam_id=e.id) }}">JSON</a>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9">{{ t('no_records') }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

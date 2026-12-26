@@ -1,0 +1,5 @@
+-r base.txt
+pytest>=9.0.3,<10.0.0
+bandit>=1.8.0,<2.0.0
+pip-audit>=2.7.0,<3.0.0
+playwright>=1.48.0,<2.0.0

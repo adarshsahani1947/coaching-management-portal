@@ -1,0 +1,17 @@
+{% extends "layout/base.html" %}
+{% block extra_head %}{% block shell_extra_css %}{% endblock %}{% endblock %}
+
+{% block content %}
+<div class="cmp-page-head">
+  <div>
+    <h1>{% block page_title %}{{ t('dashboard') }}{% endblock %}</h1>
+    <p class="cmp-page-sub">{% block page_subtitle %}{% endblock %}</p>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+    <span class="cmp-badge cmp-badge-primary">v{{ app_version }}</span>
+    <span class="cmp-badge">{{ default_academic_session }}</span>
+    {% block page_actions %}{% endblock %}
+  </div>
+</div>
+{% block dashboard_content %}{% endblock %}
+{% endblock %}

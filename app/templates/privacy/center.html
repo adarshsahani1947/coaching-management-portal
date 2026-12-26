@@ -1,0 +1,85 @@
+{% extends "layout/base.html" %}
+{% block title %}{{ t('privacy') }} — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🛡️ {{ t('privacy') }} (DPDP Act 2023)</h1>
+    <p class="as-page-sub">Active Policy: <strong>{{ policy.version or '2.0.0-DPDP' }}</strong> &bull; Account Role: <strong>{{ actor.role|title }}</strong></p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('privacy.privacy_export_data', fmt='pdf') }}">📄 Export My Data (PDF)</a>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('privacy.privacy_export_data', fmt='json') }}">⬇️ Export JSON</a>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('privacy.privacy_policy_versioned') }}">Read Full Policy</a>
+  </div>
+</div>
+
+<section class="as-card" style="margin-bottom:16px;">
+  <h2 style="margin-top:0;">Purpose-Specific Consent Preferences</h2>
+  <p class="as-page-sub">Core educational service processing relies on legitimate service delivery; optional processing can be granted or withdrawn anytime.</p>
+  <table class="as-table">
+    <thead><tr><th>Purpose</th><th>Legal Basis</th><th>Status</th><th>Action</th></tr></thead>
+    <tbody>
+      {% for pkey, plabel, pbasis in purposes %}
+      {% set cur = latest_consents.get(pkey) %}
+      {% set status = cur.status if cur else 'not_set' %}
+      <tr>
+        <td><strong>{{ plabel }}</strong><br><small class="as-page-sub"><code>{{ pkey }}</code></small></td>
+        <td><code>{{ pbasis }}</code></td>
+        <td><span class="as-badge {{ 'as-badge-success' if status == 'granted' else ('as-badge-warning' if status == 'withdrawn' else 'as-badge-info') }}">{{ status|title }}</span></td>
+        <td>
+          <form method="POST" style="display:inline-flex;gap:6px;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+            <input type="hidden" name="action" value="update_consent" />
+            <input type="hidden" name="purpose_key" value="{{ pkey }}" />
+            <button type="submit" name="status" value="granted" class="as-btn as-btn-outline as-btn-sm">Grant</button>
+            <button type="submit" name="status" value="withdrawn" class="as-btn as-btn-outline as-btn-sm">Withdraw</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<div class="as-grid as-grid-2">
+  <section class="as-card">
+    <h2 style="margin-top:0;">Submit Privacy / Grievance Request</h2>
+    <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="submit_request" />
+      <div class="as-field">
+        <label>Request Type</label>
+        <select name="request_type">
+          <option value="access">Access My Personal Data</option>
+          <option value="correction">Correction / Rectification</option>
+          <option value="erasure">Erasure / Deletion Request</option>
+          <option value="portability">Data Portability Export</option>
+          <option value="grievance">Privacy Grievance / Complaint</option>
+        </select>
+      </div>
+      <div class="as-field"><label>Subject *</label><input name="subject" required maxlength="160" placeholder="Brief description of request" /></div>
+      <div class="as-field"><label>Details</label><textarea name="details" rows="3" placeholder="Provide details (do NOT enter passwords or full Aadhaar numbers)"></textarea></div>
+      <button type="submit" class="as-btn as-btn-primary">Submit Request</button>
+    </form>
+  </section>
+
+  <section class="as-card">
+    <h2 style="margin-top:0;">My Request History</h2>
+    <table class="as-table">
+      <thead><tr><th>Ref</th><th>Type</th><th>Subject</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for r in my_requests %}
+        <tr>
+          <td><code>{{ r.request_uid }}</code></td>
+          <td>{{ r.request_type|title }}</td>
+          <td>{{ r.subject }}</td>
+          <td><span class="as-badge {{ 'as-badge-success' if r.status == 'resolved' else 'as-badge-info' }}">{{ r.status|title }}</span></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4">No privacy requests submitted yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+{% endblock %}

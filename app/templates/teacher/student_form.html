@@ -1,0 +1,105 @@
+{% extends "layout/base.html" %}
+{% block title %}Enroll Student — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head"><div><h1>➕ Enroll New Student</h1></div></div>
+<form method="POST" class="as-card" data-autosave-key="teacher_enroll_student">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <div class="as-form-grid">
+    <div class="as-field"><label>Full Name *</label><input name="name" required value="{{ form_data.get('name', '') }}" /></div>
+    <div class="as-field"><label>Username *</label><input name="username" required value="{{ form_data.get('username', '') }}" /></div>
+    <div class="as-field">
+      <label>Password *</label>
+      <div class="as-pw-wrap">
+        <input id="asTchrEnrollPw" name="password" type="password" value="" placeholder="Leave blank for random temp password" required />
+        <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asTchrEnrollPw', this)">👁️</button>
+      </div>
+    </div>
+    <div class="as-field"><label>Father's Name</label><input name="father_name" value="{{ form_data.get('father_name', '') }}" /></div>
+    <div class="as-field"><label>{{ cfg.CLASS_LABEL }}</label><select id="asTchrCls" name="school_class">{% for c in class_options %}<option value="{{ c }}" {{ 'selected' if form_data.get('school_class') == c else '' }}>{{ c }}</option>{% endfor %}</select></div>
+    <div class="as-field"><label>{{ cfg.GROUP_LABEL }}</label><select id="asTchrBch" name="batch">{% for b in batch_options %}<option value="{{ b }}" {{ 'selected' if form_data.get('batch') == b else '' }}>{{ b }}</option>{% endfor %}</select></div>
+    <div class="as-field">
+      <label>Admission No (Auto-assigned uniquely &mdash; Locked)</label>
+      <input id="asTchrAdmPreview" value="" placeholder="Auto-fetching..." readonly style="background:var(--bg-surface-alt);color:#0369a1;font-weight:700;" />
+    </div>
+    <div class="as-field">
+      <label>Class Roll No (Auto-fetched &mdash; Must be unique)</label>
+      <input id="asTchrRollInp" name="roll_number" value="{{ form_data.get('roll_number', '') }}" placeholder="Auto-fetched" />
+      <div id="asTchrRollHint" class="as-field-helper" style="display:none;"></div>
+    </div>
+    <div class="as-field">
+      <label>Gender</label>
+      <select name="gender"><option value="">Select</option><option>Male</option><option>Female</option><option>Other</option></select>
+    </div>
+    <div class="as-field"><label>Mobile Number (Accepts +91 / 0 / 10 digits)</label><input name="phone" data-mobile-input value="{{ form_data.get('phone', '') }}" /></div>
+    <div class="as-field"><label>Email</label><input name="email" type="email" value="{{ form_data.get('email', '') }}" /></div>
+    <div class="as-field">
+      <label>Identity Document Type (Optional — Aadhaar NOT Mandatory)</label>
+      <select name="id_type">
+        {% for opt in id_types %}
+        <option value="{{ opt.value }}" {{ 'selected' if form_data.get('id_type','none') == opt.value else '' }}>{{ opt.label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="as-field"><label>Optional ID Number (Leave Blank to Skip)</label><input name="national_id" value="{{ form_data.get('national_id', '') }}" placeholder="Optional — leave blank to skip" /></div>
+  </div>
+  <div style="margin:6px 0 10px;">
+    <button type="button" class="as-btn as-btn-outline as-btn-sm" id="asTchrPreviewNumsBtn">🔢 Preview Next Admission &amp; Roll No</button>
+    <span id="asTchrNextHint" style="margin-left:8px;font-size:0.82rem;color:#0f766e;font-weight:700;"></span>
+  </div>
+  <h2 style="margin-top:16px;">Postal Address</h2>
+  {% set addr_obj = form_data %}
+  {% include "layout/_address_fields.html" %}
+  <button type="submit" class="as-btn as-btn-primary" style="margin-top:12px;">💾 Enroll Student</button>
+</form>
+<script>
+(function(){
+  const btn = document.getElementById("asTchrPreviewNumsBtn");
+  const hint = document.getElementById("asTchrNextHint");
+  const clsEl = document.getElementById("asTchrCls");
+  const bchEl = document.getElementById("asTchrBch");
+  const admEl = document.getElementById("asTchrAdmPreview");
+  const rollEl = document.getElementById("asTchrRollInp");
+  const rollHint = document.getElementById("asTchrRollHint");
+
+  async function fetchNext(force) {
+    const cls = encodeURIComponent(clsEl?.value || "");
+    const bch = encodeURIComponent(bchEl?.value || "");
+    try {
+      const r = await fetch(`{{ url_for('public.api_student_next_numbers') }}?school_class=${cls}&batch=${bch}`);
+      const d = await r.json();
+      if (d.ok) {
+        if (admEl) admEl.value = d.admission_number || "";
+        if (rollEl && (force || !rollEl.dataset.userEdited)) rollEl.value = d.roll_number || "";
+        if (hint) hint.textContent = `Auto-fetched → Admission #${d.admission_number} | Next Roll #${d.roll_number || 'Select Class'}`;
+      }
+    } catch (_) {}
+  }
+
+  async function checkRoll() {
+    const roll = rollEl ? rollEl.value.trim() : "";
+    const cls = clsEl ? clsEl.value.trim() : "";
+    const bch = bchEl ? bchEl.value.trim() : "";
+    if (!roll || !cls) return;
+    try {
+      const r = await fetch(`{{ url_for('public.api_student_check_availability') }}?roll_number=${encodeURIComponent(roll)}&school_class=${encodeURIComponent(cls)}&batch=${encodeURIComponent(bch)}`);
+      const d = await r.json();
+      if (d.ok && rollHint && typeof d.roll_available === "boolean") {
+        rollHint.style.display = "inline-flex";
+        rollHint.className = "as-field-helper as-mobile-preview" + (d.roll_available ? "" : " is-error");
+        rollHint.textContent = (d.roll_available ? "✓ " : "⚠ ") + d.roll_message;
+        rollEl.setCustomValidity(d.roll_available ? "" : d.roll_message);
+      }
+    } catch (_) {}
+  }
+
+  if (btn) btn.addEventListener("click", () => fetchNext(true));
+  if (clsEl) clsEl.addEventListener("change", () => fetchNext(false));
+  if (bchEl) bchEl.addEventListener("change", () => fetchNext(false));
+  if (rollEl) {
+    rollEl.addEventListener("input", () => { rollEl.dataset.userEdited = "1"; rollEl.setCustomValidity(""); });
+    rollEl.addEventListener("blur", checkRoll);
+  }
+  fetchNext(false);
+})();
+</script>
+{% endblock %}

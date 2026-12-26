@@ -1,0 +1,88 @@
+/* ==========================================================================
+   Coaching Management Portal — Theme System Base Tokens (`static/css/themes/base.css`)
+   Preserves the original Sky-Blue visual identity as default.
+   All design tokens are centralized as CSS custom properties.
+   ========================================================================== */
+
+:root {
+  /* Original Sky-Blue Brand Identity (Default) */
+  --as-primary: #0284c7;
+  --as-primary-dark: #0369a1;
+  --as-primary-deep: #0c4a6e;
+  --as-secondary: #0f766e;
+  --as-accent: #38bdf8;
+  --as-navy-top: #e0f2fe;
+  --as-navy-bot: #38bdf8;
+  --as-banner-text: #0c4a6e;
+
+  /* Surfaces & Typography */
+  --as-bg: #f0f9ff;
+  --as-bg-grad-end: #f8fafc;
+  --as-surface: #ffffff;
+  --as-surface-alt: #f8fafc;
+  --as-sidebar-bg: #e0f2fe;
+  --as-sidebar-text: #0c4a6e;
+  --as-border: #bae6fd;
+  --as-border-subtle: #e2e8f0;
+  --as-text: #0f172a;
+  --as-muted: #475569;
+
+  /* Semantic Status */
+  --as-success: #16a34a;
+  --as-success-bg: #dcfce7;
+  --as-warning: #d97706;
+  --as-warning-bg: #fef3c7;
+  --as-danger: #dc2626;
+  --as-danger-bg: #fee2e2;
+  --as-info: #0284c7;
+  --as-info-bg: #e0f2fe;
+
+  /* Spacing, Radius & Elevation */
+  --as-radius: 14px;
+  --as-radius-sm: 8px;
+  --as-radius-lg: 20px;
+  --as-space-xs: 6px;
+  --as-space-sm: 10px;
+  --as-space-md: 16px;
+  --as-space-lg: 24px;
+  --as-card-pad: 18px;
+  --as-shadow: 0 6px 24px rgba(2, 132, 199, 0.08);
+  --as-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06);
+
+  /* Typography */
+  --as-font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --as-font-size: 15px;
+  --as-line-height: 1.5;
+
+  /* Layout */
+  --as-container-max: 1340px;
+  --as-sidebar-width: 240px;
+}
+
+/* Font Choices (Admin Allowlist) */
+html[data-as-font="system"] {
+  --as-font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+html[data-as-font="inter"] {
+  --as-font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+html[data-as-font="poppins"] {
+  --as-font-family: "Poppins", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+html[data-as-font="serif"] {
+  --as-font-family: Georgia, "Times New Roman", serif;
+}
+
+/* Spacing Modes (Admin / User Allowlist) */
+html[data-as-spacing="compact"] {
+  --as-space-md: 12px;
+  --as-space-lg: 16px;
+  --as-card-pad: 12px;
+  --as-font-size: 14px;
+}
+html[data-as-spacing="comfortable"] {
+  --as-space-md: 16px;
+  --as-space-lg: 24px;
+  --as-card-pad: 18px;
+  --as-font-size: 15px;
+}

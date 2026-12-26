@@ -1,0 +1,30 @@
+{% extends "layout/base.html" %}
+{% block title %}Admin MFA Setup — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<section class="as-card" style="max-width:600px;margin:24px auto;">
+  <h1 style="margin-top:0;">🔐 Two-Factor Authentication (TOTP MFA)</h1>
+  {% if recovery_codes %}
+    <div class="as-alert as-alert-success">{{ msg }}</div>
+    <p><strong>Store these single-use recovery codes securely — they will NOT be shown again:</strong></p>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0;">
+      {% for rc in recovery_codes %}
+      <code style="padding:8px;background:var(--as-bg);border:1px solid var(--as-border-subtle);border-radius:8px;text-align:center;font-weight:700;">{{ rc }}</code>
+      {% endfor %}
+    </div>
+    <a class="as-btn as-btn-primary" href="{{ url_for('control_center.admin_control_center') }}">Done — Return to Control Center</a>
+  {% elif setup %}
+    <p>Add this secret key manually in Google Authenticator, Microsoft Authenticator, or Authy (6 digits, 30 seconds):</p>
+    <div style="padding:12px;background:var(--as-bg);border:1px solid var(--as-border-subtle);border-radius:10px;text-align:center;font-size:1.1rem;margin:12px 0;">
+      <code>{{ setup.secret }}</code>
+    </div>
+    <p class="as-page-sub" style="word-break:break-all;font-size:0.75rem;">URI: {{ setup.provisioning_uri }}</p>
+    <form method="POST" action="{{ url_for('control_center.admin_control_center') }}" style="margin-top:16px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="mfa_confirm" />
+      <div class="as-field"><label>Enter 6-digit Authenticator Code *</label><input name="totp_code" required maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" /></div>
+      <button type="submit" class="as-btn as-btn-primary">Verify &amp; Activate MFA</button>
+      <a class="as-btn as-btn-outline" href="{{ url_for('control_center.admin_control_center') }}">Cancel</a>
+    </form>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,21 @@
+{% extends "layout/base.html" %}
+{% block title %}Privacy Policy — {{ cfg.INSTITUTE_FULL_NAME }}{% endblock %}
+{% block content %}
+<article class="as-card" style="max-width:860px;margin:0 auto;">
+  <h1>Privacy Policy — {{ cfg.INSTITUTE_FULL_NAME }}</h1>
+  <p class="as-page-sub">Platform: {{ cfg.SUITE_NAME }} by {{ cfg.AUTHOR_NAME }} &bull; Effective {{ current_year }}</p>
+  <h2>1. Information We Collect</h2>
+  <p>{{ cfg.INSTITUTE_FULL_NAME }} collects student, guardian contact, and faculty identity details (name, admission number, class/batch, contact number, email, postal address), academic records (attendance, exam schedules, marks), and fee payment records solely to deliver educational administration services.</p>
+  <h2>2. Browser Permissions &amp; Notifications</h2>
+  <ul>
+    <li><strong>Camera:</strong> Used strictly in the browser when scanning Exam Admit Card QR codes or optionally selecting a profile photo.</li>
+    <li><strong>Notifications:</strong> Used to deliver institute notices, exam schedules, and fee receipts via the web portal and configured email/SMS alerts.</li>
+  </ul>
+  <h2>3. Data Retention</h2>
+  <p>{{ cfg.DATA_RETENTION_POLICY }}</p>
+  <h2>4. Security &amp; Session Management</h2>
+  <p>Passwords are stored with salted PBKDF2-SHA256 hashes. Browser sessions automatically expire after {{ inactivity_timeout_sec // 60 }} minutes of inactivity and enforce single-active-session controls.</p>
+  <h2>5. Contact &amp; Data Deletion</h2>
+  <p>Privacy Officer: <strong>{{ cfg.PRIVACY_CONTACT_NAME }}</strong> ({{ cfg.SUPPORT_EMAIL }}). You may request account deletion at any time via <a href="{{ url_for('public.account_deletion') }}">Account Deletion</a>.</p>
+</article>
+{% endblock %}

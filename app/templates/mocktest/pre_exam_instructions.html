@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="{{ lang or 'en' }}" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>General Instructions — {{ test.title }}</title>
+  <link rel="stylesheet" href="{{ static_v('css/core/tokens.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/core/base.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/core/layout.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/components/ui.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/pages/cbt.css') }}" />
+</head>
+<body>
+  <div class="cbt-gate-shell">
+    <header class="cbt-gate-header">
+      <span class="cmp-brand-badge" style="width:36px;height:36px;font-size:0.9rem;">{{ (cfg.INSTITUTE_NAME or 'C')[:1]|upper }}</span>
+      <div style="min-width:0;flex:1;">
+        <div style="font-weight:800;font-size:0.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ cfg.INSTITUTE_NAME }} &bull; {{ test.title }}</div>
+        <div style="font-size:0.74rem;color:var(--text-muted);">Step 1 of 2 — General Instructions</div>
+      </div>
+      <button type="button" class="cmp-icon-btn" id="cmpThemeToggleBtn" title="Toggle Dark Mode">🌙</button>
+    </header>
+
+    <div class="cbt-gate-body">
+      <main class="cbt-gate-main">
+        <h2 style="margin:0 0 12px;font-size:1.28rem;">General Instructions:</h2>
+        <ol style="line-height:1.78;color:var(--text-primary);font-size:0.93rem;padding-left:20px;">
+          <li>The clock will be set at the <strong>server</strong>. The countdown timer at the top right corner displays the remaining time available for you to complete the examination. When the timer reaches zero, the examination will end by itself.</li>
+          <li>
+            The <strong>Question Palette</strong> displayed on the right side of the screen shows the status of each question using one of the following symbols:
+            <ul class="cbt-pal-legend">
+              <li><span class="cbt-sym">1</span><span>You have <strong>not visited</strong> the question yet.</span></li>
+              <li><span class="cbt-sym cbt-sym-not-answered">2</span><span>You have <strong>not answered</strong> the question.</span></li>
+              <li><span class="cbt-sym cbt-sym-answered">3</span><span>You have <strong>answered</strong> the question.</span></li>
+              <li><span class="cbt-sym cbt-sym-marked">4</span><span>You have <strong>NOT answered</strong> the question, but have marked it for review.</span></li>
+              <li><span class="cbt-sym cbt-sym-answered-marked">5</span><span>You have <strong>answered</strong> the question, and marked it for review. <em>(Considered for evaluation!)</em></span></li>
+            </ul>
+          </li>
+          <li>The <strong>Mark for Review</strong> status simply indicates you would like to look at that question again. If a question is answered and marked for review, that answer <strong>will be evaluated</strong> unless modified.</li>
+          <li>
+            <strong>Navigating to a Question:</strong>
+            <ul style="margin-top:6px;">
+              <li>Click any question number in the Question Palette to jump directly to it.</li>
+              <li>Click <strong>Save &amp; Next</strong> to save your answer for the current question and move to the next question.</li>
+              <li>Click <strong>Mark for Review &amp; Next</strong> to save your answer, mark it for review, and move forward.</li>
+              <li>Click <strong>Clear Response</strong> to remove your currently selected option.</li>
+            </ul>
+          </li>
+          <li>Your answers are automatically saved to the server as you respond. Do not open multiple conflicting tabs during an active attempt.</li>
+        </ol>
+      </main>
+
+      <aside class="cbt-gate-profile">
+        <div class="cbt-avatar-lg">{{ (actor.name or 'C')[:1]|upper }}</div>
+        <div style="font-size:1.1rem;font-weight:800;color:var(--text-primary);">{{ actor.name }}</div>
+        {% if actor.get('admission_number') %}
+          <div style="font-size:0.82rem;color:var(--text-secondary);margin-top:4px;">Admission No: <strong class="tabular-nums">{{ actor.admission_number }}</strong></div>
+        {% endif %}
+        <div style="margin-top:12px;">
+          <span class="cmp-badge cmp-badge-primary">{{ 'Guest Candidate' if actor.get('is_guest') else actor.role|title }}</span>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="cbt-gate-footer">
+      <a href="{{ back_url }}" class="cmp-btn cmp-btn-secondary">← Go to Tests</a>
+      <a href="{{ url_for('mocktest.pre_exam_ready', test_id=test.id) }}" class="cmp-btn cmp-btn-primary">Next →</a>
+    </footer>
+  </div>
+  <script src="{{ static_v('js/core/app.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,49 @@
+{% extends "layout/base.html" %}
+{% block title %}Privacy Notice (v{{ policy.version or '2.0.0-DPDP' }}) — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🛡️ {{ policy.title or 'Privacy Notice & Data Protection Policy' }}</h1>
+    <p class="as-page-sub">Version: <strong>{{ policy.version or '2.0.0-DPDP' }}</strong> &bull; Effective: {{ policy.effective_date or '2026-12-24' }}</p>
+  </div>
+  {% if is_logged_in %}
+  <a class="as-btn as-btn-primary" href="{{ url_for('privacy.privacy_center') }}">Manage My Consents &amp; Data</a>
+  {% endif %}
+</div>
+
+<article class="as-card" style="margin-bottom:16px;">
+  <h2>English Summary &amp; Full Policy</h2>
+  <p><strong>{{ policy.summary_en }}</strong></p>
+  <p>{{ policy.full_text_en }}</p>
+  <hr style="margin:18px 0;border:none;border-top:1px solid var(--as-border-subtle);" />
+  <h2>हिंदी सारांश एवं नीति (Hindi)</h2>
+  <p><strong>{{ policy.summary_hi }}</strong></p>
+  <p>{{ policy.full_text_hi }}</p>
+</article>
+
+<div class="as-grid as-grid-2">
+  <section class="as-card">
+    <h3 style="margin-top:0;">Key Legal Readiness Milestones (India)</h3>
+    <ul style="font-size:0.88rem;line-height:1.7;">
+      <li><strong>DPDP Rules, 2025 (G.S.R. 846(E))</strong> notified 13 Nov 2025.</li>
+      <li><strong>Phase 1 (13 Nov 2025):</strong> Data Protection Board &amp; definitions commenced.</li>
+      <li><strong>Phase 2 (13 Nov 2026):</strong> Consent Manager framework commenced.</li>
+      <li><strong>Phase 3 (13 May 2027):</strong> Core substantive fiduciary duties, breach notice, children's data &amp; erasure rights commence; legacy SPDI Rules 2011 continue transitionally until then.</li>
+      <li><strong>Aadhaar Act, 2016:</strong> Aadhaar is strictly optional for ordinary coaching admission &amp; registration.</li>
+      <li><strong>CERT-In Directions (2022):</strong> Security logs retained minimum 365 days.</li>
+    </ul>
+  </section>
+  <section class="as-card">
+    <h3 style="margin-top:0;">Privacy &amp; Grievance Contact</h3>
+    <p><strong>{{ dpo_name }}</strong></p>
+    <p>Email: <a href="mailto:{{ dpo_email }}">{{ dpo_email }}</a></p>
+    <p class="as-page-sub">Response target for access, correction, erasure, and grievance requests: within 30 calendar days.</p>
+    <h4>Policy Version History</h4>
+    <ul>
+      {% for v in versions %}
+      <li><code>{{ v.version }}</code> — {{ v.title }} ({{ v.effective_date }}) {% if v.is_active %}<span class="as-badge as-badge-success">Active</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

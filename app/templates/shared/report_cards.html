@@ -1,0 +1,152 @@
+{% extends "layout/base.html" %}
+{% block title %}Report Cards — {{ dataset.exam.name }}{% endblock %}
+{% block extra_head %}
+<style>
+  {% set pp = per_page|default(1)|int %}
+  @media print {
+    @page { size: A4 portrait; margin: {{ '10mm' if pp == 1 else ('7mm' if pp == 2 else '5mm') }}; }
+    .as-container { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
+    .as-rc-sheet { page-break-after: always; }
+    .as-rc-sheet:last-child { page-break-after: auto; }
+  }
+  .as-rc-card {
+    page-break-inside: avoid; break-inside: avoid;
+    border: 2px solid #0284c7; border-radius: 10px;
+    background: #fff; padding: {{ '18px' if pp == 1 else ('11px 13px' if pp == 2 else '8px 10px') }};
+    margin-bottom: {{ '20px' if pp == 1 else ('10px' if pp == 2 else '6px') }};
+  }
+  {% if pp == 2 %}
+  .as-rc-card { font-size: 0.78rem; }
+  .as-rc-card .as-table th, .as-rc-card .as-table td { padding: 3px 6px !important; font-size: 0.74rem !important; }
+  {% elif pp == 3 %}
+  .as-rc-card { font-size: 0.68rem; }
+  .as-rc-card .as-table th, .as-rc-card .as-table td { padding: 2px 5px !important; font-size: 0.65rem !important; }
+  {% endif %}
+</style>
+{% endblock %}
+{% block content %}
+{% set pp = per_page|default(1)|int %}
+<div class="as-no-print as-page-head">
+  <div>
+    <h1>📜 Exam Report Cards &mdash; {{ dataset.exam.name }}</h1>
+    <p class="as-page-sub">Session {{ dataset.exam.academic_session }} &bull; {{ dataset.entries|length }} student(s) &bull; {{ pp }} per A4 page &bull; Zero usernames printed</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+    <span style="font-size:0.8rem;font-weight:700;color:#0c4a6e;">Results / A4 Page:</span>
+    {% for opt in (1, 2, 3) %}
+    {% set args_d = request.args.to_dict() %}
+    {% set _ = args_d.update({'per_page': opt}) %}
+    <a class="as-btn as-btn-sm {{ 'as-btn-primary' if pp == opt else 'as-btn-outline' }}" href="{{ url_for(request.endpoint, exam_id=dataset.exam.id, **args_d) }}">{{ opt }}/Page</a>
+    {% endfor %}
+    <button type="button" class="as-btn as-btn-secondary" onclick="window.print()">🖨️ Print A4 Report Cards</button>
+    <button type="button" class="as-btn as-btn-outline" onclick="window.history.back()">&larr; Back</button>
+  </div>
+</div>
+
+{% if not dataset.entries %}
+<div class="as-card"><p style="color:var(--as-muted);">No students matched for this exam.</p></div>
+{% endif %}
+
+{% for chunk in dataset.entries|batch(pp) %}
+<div class="as-rc-sheet">
+  {% for item in chunk %}
+  {% set st = item.student %}
+  {% set sm = item.summary %}
+  <div class="as-rc-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0284c7;padding-bottom:{{ '10px' if pp == 1 else '6px' }};margin-bottom:{{ '10px' if pp == 1 else '6px' }};gap:10px;">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:{{ '40px' if pp == 1 else '28px' }};height:{{ '40px' if pp == 1 else '28px' }};border-radius:6px;object-fit:cover;" onerror="this.style.display='none'" />
+        <div>
+          <div style="font-size:{{ '1.15rem' if pp == 1 else ('0.98rem' if pp == 2 else '0.86rem') }};font-weight:800;color:#0c4a6e;">{{ cfg.INSTITUTE_FULL_NAME }}</div>
+          {% if cfg.INSTITUTE_ADDRESS and pp == 1 %}<div style="font-size:0.8rem;color:var(--as-muted);">{{ cfg.INSTITUTE_ADDRESS }}</div>{% endif %}
+          <div style="font-size:{{ '0.9rem' if pp == 1 else '0.76rem' }};font-weight:800;color:#0369a1;">PROGRESS REPORT CARD &mdash; {{ dataset.exam.name }} ({{ dataset.exam.academic_session }})</div>
+        </div>
+      </div>
+      <div style="text-align:right;flex-shrink:0;">
+        {% if sm.status == 'Pass' %}
+          <span class="as-badge as-badge-success" style="font-size:{{ '0.84rem' if pp == 1 else '0.72rem' }};padding:4px 10px;">PASSED</span>
+        {% elif sm.status == 'Fail' %}
+          <span class="as-badge as-badge-danger" style="font-size:{{ '0.84rem' if pp == 1 else '0.72rem' }};padding:4px 10px;">NEEDS IMPROVEMENT</span>
+        {% else %}
+          <span class="as-badge as-badge-muted" style="font-size:{{ '0.84rem' if pp == 1 else '0.72rem' }};padding:4px 10px;">{{ sm.status }}</span>
+        {% endif %}
+        {% if cfg.SHOW_RANK %}
+        <div style="margin-top:4px;font-weight:800;font-size:{{ '0.86rem' if pp == 1 else '0.74rem' }};color:#0c4a6e;">Rank: #{{ item.rank }}</div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="as-grid as-grid-2" style="margin-bottom:{{ '10px' if pp == 1 else '6px' }};font-size:{{ '0.86rem' if pp == 1 else '0.74rem' }};gap:4px 12px;">
+      <div>
+        <div><strong>Student Name:</strong> {{ st.name }}</div>
+        <div><strong>Father / Guardian:</strong> {{ st.father_name or '-' }}</div>
+        <div><strong>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}:</strong> {{ st.school_class or '-' }} / {{ st.batch or '-' }}</div>
+      </div>
+      <div>
+        <div><strong>Exam Roll No:</strong> <span style="font-family:monospace;font-weight:900;color:#0369a1;">{{ item.exam_roll_number or st.roll_number or '-' }}</span></div>
+        <div><strong>Admission No:</strong> {{ st.admission_number or '-' }} &bull; <strong>Class Roll:</strong> {{ st.roll_number or '-' }}</div>
+        <div><strong>Exam Type:</strong> {{ dataset.exam.exam_type }}</div>
+      </div>
+    </div>
+
+    <div class="as-table-wrap">
+      <table class="as-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Subject</th>
+            <th>Max Marks</th>
+            <th>Pass Marks</th>
+            <th>Obtained</th>
+            <th>Result</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for sub in item.subjects %}
+          <tr>
+            <td>{{ loop.index }}</td>
+            <td><strong>{{ sub.subject_name }}</strong></td>
+            <td>{{ sub.max_marks }}</td>
+            <td>{{ sub.pass_marks }}</td>
+            <td>
+              {% if sub.is_absent %}
+                <span class="as-badge as-badge-danger">ABSENT</span>
+              {% elif sub.marks_obtained is not none %}
+                <strong>{{ sub.marks_obtained }}</strong>
+              {% else %}-{% endif %}
+            </td>
+            <td>
+              {% if sub.status == 'Pass' %}<span class="as-badge as-badge-success">Pass</span>
+              {% elif sub.status in ('Fail', 'Absent') %}<span class="as-badge as-badge-danger">{{ sub.status }}</span>
+              {% else %}<span class="as-badge as-badge-muted">{{ sub.status }}</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr style="background:#f0f9ff;font-weight:800;color:#0c4a6e;">
+            <td colspan="2">Grand Total</td>
+            <td>{{ sm.total_max }}</td>
+            <td>{{ dataset.exam.pass_percentage }}%</td>
+            <td>{{ sm.total_obtained }}</td>
+            <td>{{ sm.percentage }}% &bull; Grade {{ sm.grade }}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:{{ '20px' if pp == 1 else '10px' }};padding-top:8px;border-top:1px dashed #cbd5e1;font-size:{{ '0.78rem' if pp == 1 else '0.68rem' }};color:var(--as-muted);">
+      <div>Class Teacher Signature</div>
+      <div>Parent / Guardian Signature</div>
+      <div style="text-align:center;">
+        {% if principal_signature_path %}
+        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" style="max-height:{{ '38px' if pp == 1 else '24px' }};display:block;margin:0 auto 2px;" />
+        {% endif %}
+        <div style="font-weight:800;color:#0c4a6e;">Principal / Director Signature</div>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endfor %}
+{% endblock %}

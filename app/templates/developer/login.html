@@ -1,0 +1,32 @@
+{% extends "layout/base.html" %}
+{% block title %}Developer Login — {{ cfg.SUITE_NAME }}{% endblock %}
+{% block content %}
+<div class="auth-center-wrap">
+  <div class="auth-login-card">
+    <div style="text-align:center;margin-bottom:20px;">
+      <div class="cmp-brand-badge" style="width:54px;height:54px;margin:0 auto 10px;font-size:1.3rem;">🛠</div>
+      <h1 style="margin:0 0 4px;font-size:1.35rem;">Developer / Coder Console</h1>
+      <p style="margin:0;color:var(--text-secondary);font-size:0.84rem;">Restricted diagnostic &amp; runtime health access.</p>
+    </div>
+    {% if error %}<div class="as-alert as-alert-danger">{{ error }}</div>{% endif %}
+    <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <div class="cmp-field">
+        <label for="devUser">Developer Username</label>
+        <input id="devUser" name="username" class="cmp-input" required autocomplete="username" />
+      </div>
+      <div class="cmp-field">
+        <label for="devPass">Password</label>
+        <div class="as-pw-wrap">
+          <input id="devPass" name="password" type="password" class="cmp-input" required autocomplete="current-password" />
+          <button type="button" class="as-pw-eye" onclick="CMPUI.togglePassword('devPass', this)">👁</button>
+        </div>
+      </div>
+      <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-lg" style="width:100%;margin-top:8px;">Sign In to Console →</button>
+    </form>
+    <div style="text-align:center;margin-top:14px;">
+      <a href="{{ url_for('public.portal_home') }}" style="font-size:0.82rem;font-weight:700;">← Back to Main Portal</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

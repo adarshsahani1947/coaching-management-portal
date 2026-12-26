@@ -1,0 +1,109 @@
+{% extends "layout/dashboard_shell.html" %}
+{% block title %}{{ t('centres') }} — {{ cfg.SUITE_NAME }}{% endblock %}
+{% block page_title %}{{ t('centres') }} &amp; {{ t('branches') }}{% endblock %}
+{% block page_subtitle %}Multi-tenant institute isolation with configurable admission numbering per centre.{% endblock %}
+
+{% block dashboard_content %}
+<div class="saas-grid-2" style="gap:18px;">
+  <div class="as-card">
+    <h2 style="margin-top:0;font-size:1.05rem;">Create Coaching Centre</h2>
+    <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="create_centre" />
+      <div class="as-form-grid">
+        <div class="as-field"><label>Centre Code *</label><input name="code" required placeholder="e.g. PATNA01" /></div>
+        <div class="as-field"><label>Centre Name *</label><input name="name" required placeholder="e.g. AS Institute Patna" /></div>
+        <div class="as-field"><label>Admission Prefix</label><input name="admission_prefix" placeholder="e.g. ASIPAT" /></div>
+        <div class="as-field"><label>Admission Format</label><input name="admission_format" value="{prefix}-{year}-{seq:06d}" /></div>
+        <div class="as-field"><label>Default Language</label>
+          <select name="default_lang"><option value="en">English</option><option value="hi">Hindi (हिन्दी)</option></select>
+        </div>
+        <div class="as-field"><label>Academic Session</label><input name="academic_session" value="{{ default_academic_session }}" /></div>
+      </div>
+      <button type="submit" class="as-btn as-btn-primary" style="margin-top:10px;">Create Coaching Centre</button>
+    </form>
+  </div>
+
+  <div class="as-card">
+    <h2 style="margin-top:0;font-size:1.05rem;">Add Branch</h2>
+    <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="create_branch" />
+      <div class="as-form-grid">
+        <div class="as-field"><label>Coaching Centre *</label>
+          <select name="centre_id" required>
+            {% for c in centres %}
+            <option value="{{ c.id }}">{{ c.code }} — {{ c.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="as-field"><label>Branch Code *</label><input name="code" required placeholder="e.g. BORING" /></div>
+        <div class="as-field"><label>Branch Name *</label><input name="name" required placeholder="e.g. Boring Road Branch" /></div>
+        <div class="as-field"><label>Phone</label><input name="phone" placeholder="Optional phone" /></div>
+      </div>
+      <div class="as-field"><label>Address</label><input name="address" placeholder="Branch address" /></div>
+      <button type="submit" class="as-btn as-btn-primary" style="margin-top:10px;">Add Branch</button>
+    </form>
+  </div>
+</div>
+
+<div class="as-card" style="margin-top:18px;">
+  <h2 style="margin-top:0;font-size:1.05rem;">Registered Coaching Centres ({{ centres|length }})</h2>
+  <div style="overflow-x:auto;">
+    <table class="as-table">
+      <thead><tr><th>ID</th><th>Code</th><th>Name</th><th>Prefix / Format</th><th>Branches</th><th>Students</th><th>Faculty</th><th>Scope</th></tr></thead>
+      <tbody>
+        {% for c in centres %}
+        <tr>
+          <td>#{{ c.id }}</td>
+          <td><code>{{ c.code }}</code></td>
+          <td><strong>{{ c.name }}</strong></td>
+          <td><code>{{ c.admission_prefix }}</code> · <small>{{ c.admission_format }}</small></td>
+          <td>{{ c.branch_count }}</td>
+          <td>{{ c.student_count }}</td>
+          <td>{{ c.teacher_count }}</td>
+          <td>
+            {% if c.id == active_tenant_id %}
+              <span class="as-badge as-badge-success">Active</span>
+            {% else %}
+              <form method="POST" style="display:inline;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                <input type="hidden" name="action" value="switch_scope" />
+                <input type="hidden" name="centre_id" value="{{ c.id }}" />
+                <button type="submit" class="as-btn as-btn-outline as-btn-sm">Switch</button>
+              </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8">{{ t('no_records') }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="as-card" style="margin-top:18px;">
+  <h2 style="margin-top:0;font-size:1.05rem;">Branches ({{ branches|length }})</h2>
+  <div style="overflow-x:auto;">
+    <table class="as-table">
+      <thead><tr><th>ID</th><th>Centre</th><th>Code</th><th>Branch Name</th><th>Address</th><th>Students</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for b in branches %}
+        <tr>
+          <td>#{{ b.id }}</td>
+          <td><code>{{ b.centre_code }}</code> — {{ b.centre_name }}</td>
+          <td><code>{{ b.code }}</code></td>
+          <td><strong>{{ b.name }}</strong> {% if b.is_default %}<span class="as-badge">Default</span>{% endif %}</td>
+          <td>{{ b.address or '-' }}</td>
+          <td>{{ b.student_count }}</td>
+          <td><span class="as-badge">{{ b.status }}</span></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7">{{ t('no_records') }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

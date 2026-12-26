@@ -1,0 +1,12 @@
+{% extends "layout/base.html" %}
+{% block title %}403 — Access Forbidden{% endblock %}
+{% block content %}
+<div class="auth-center-wrap" style="text-align:center;">
+  <div class="auth-login-card">
+    <div style="font-size:3rem;margin-bottom:8px;">🔒</div>
+    <h1 style="margin:0 0 8px;">403 — Access Forbidden</h1>
+    <p style="color:var(--text-secondary);margin-bottom:20px;">You do not have permission to view this resource. Permissions are strictly enforced by the server.</p>
+    <a class="cmp-btn cmp-btn-primary" href="{{ url_for('public.portal_home') }}">← Return Home</a>
+  </div>
+</div>
+{% endblock %}

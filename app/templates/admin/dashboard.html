@@ -1,0 +1,328 @@
+{% extends "layout/base.html" %}
+{% from "components/ui.html" import kpi_card %}
+{% block title %}Admin Dashboard — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="cmp-page-head">
+  <div>
+    <h1>Administrator Control Center</h1>
+    <p class="cmp-page-sub">{{ cfg.INSTITUTE_FULL_NAME }} &bull; Session {{ default_academic_session }} &bull; {{ today_str }}</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <a class="cmp-btn cmp-btn-primary" href="{{ url_for('admin.admin_student_form') }}">➕ Enroll Student</a>
+    {% if feature_flags.get('mock_tests', True) %}
+      <a class="cmp-btn cmp-btn-mint" href="{{ url_for('mocktest.manage_console') }}">🎯 Online CBT</a>
+    {% endif %}
+    <a class="cmp-btn cmp-btn-secondary" href="{{ url_for('admin.admin_backup') }}">💾 Backup ZIP</a>
+  </div>
+</div>
+
+<!-- Real DB-Backed Top KPI Strip -->
+<div class="cmp-kpi-grid">
+  {{ kpi_card('Active Students', stats.active_students, stats.inactive_students ~ ' inactive  •  ' ~ (stats.pending_student_regs + stats.pending_student_edits) ~ ' pending', '🎓', 'lavender') }}
+  {{ kpi_card('Active Faculty', stats.active_teachers, stats.pending_teachers ~ ' pending review', '👨‍🏫', 'mint') }}
+  {{ kpi_card('Present Today', stats.present_today, stats.absent_today ~ ' absent  •  ' ~ stats.not_marked_today ~ ' unmarked', '✅', 'pink') }}
+  {{ kpi_card('Fees (' ~ current_period ~ ')', currency_symbol ~ ("%.0f"|format(stats.fees_collected_month)), stats.fees_paid_month ~ ' paid  •  ' ~ stats.fees_unpaid_month ~ ' due', '💳', 'yellow') }}
+</div>
+
+<!-- SaaS Analytics Bento (100% Real DB Aggregates via CMPCharts SVG) -->
+{% set att_total = (stats.present_today + stats.absent_today + stats.not_marked_today) %}
+{% set att_pct = ((stats.present_today / att_total) * 100)|round(0)|int if att_total > 0 else 0 %}
+{% set fee_total = (stats.fees_paid_month + stats.fees_unpaid_month) %}
+{% set fee_pct = ((stats.fees_paid_month / fee_total) * 100)|round(0)|int if fee_total > 0 else 0 %}
+<div class="cmp-bento">
+  <div class="cmp-card cmp-col-7" style="margin-bottom:0;">
+    <div class="cmp-card-title">
+      <h2>Institute Operations Snapshot</h2>
+      <span class="cmp-badge cmp-badge-primary">Live DB</span>
+    </div>
+    <div class="cmp-chart-box"
+         data-chart="columns"
+         data-color="#5e35f2"
+         data-labels='["Students","Faculty","Exams","Notices","Routes","Pending"]'
+         data-values='[{{ stats.active_students }},{{ stats.active_teachers }},{{ stats.exams_count }},{{ stats.notices_count }},{{ stats.bus_routes_count }},{{ stats.pending_admissions }}]'></div>
+  </div>
+  <div class="cmp-card cmp-col-5" style="margin-bottom:0;">
+    <div class="cmp-card-title"><h2>Daily Health Rings</h2></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;text-align:center;padding-top:6px;">
+      <div>
+        <div data-chart="ring" data-pct="{{ att_pct }}" data-color="#ff5c8d" data-label="Attendance"></div>
+        <div style="font-size:0.8rem;font-weight:700;color:var(--text-primary);margin-top:6px;">Attendance Rate</div>
+        <div style="font-size:0.74rem;color:var(--text-muted);">{{ stats.present_today }} / {{ att_total }} marked</div>
+      </div>
+      <div>
+        <div data-chart="ring" data-pct="{{ fee_pct }}" data-color="#3ed598" data-label="Fees Paid"></div>
+        <div style="font-size:0.8rem;font-weight:700;color:var(--text-primary);margin-top:6px;">Fee Collection</div>
+        <div style="font-size:0.74rem;color:var(--text-muted);">{{ stats.fees_paid_month }} / {{ fee_total }} students</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Quick Cached Typo-Search Lookup (Audited Admin Contact Reveal) -->
+<div class="cmp-card">
+  <div class="cmp-card-title">
+    <div>
+      <h2>⚡ Quick Student Search (5-Min Cached)</h2>
+      <p style="margin:2px 0 0;font-size:0.8rem;color:var(--text-secondary);">Search by name, 5-digit admission no, roll no, or mobile. Use <strong>👁 View</strong> for audited unmasked contact details.</p>
+    </div>
+  </div>
+  <form method="GET" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+    <input id="asDashQuickInput" name="q" value="{{ search_q }}" class="cmp-input" style="flex:1;min-width:240px;"
+           placeholder="Search student name, 5-digit admission no, roll no, or mobile…" autocomplete="off" />
+    <button type="submit" class="cmp-btn cmp-btn-primary">Search</button>
+    {% if search_q %}<a class="cmp-btn cmp-btn-secondary" href="{{ url_for('admin.admin_dashboard') }}">Clear</a>{% endif %}
+  </form>
+  <div id="asDashLiveBox" style="display:none;margin-bottom:12px;"></div>
+  {% if search_results %}
+  <div class="cmp-table-wrap">
+    <table class="cmp-table">
+      <thead><tr><th>Name</th><th>Adm No</th><th>{{ cfg.CLASS_LABEL }}/{{ cfg.GROUP_LABEL }}</th><th>Roll</th><th>Mobile</th><th>Actions</th></tr></thead>
+      <tbody>
+        {% for s in search_results %}
+        <tr>
+          <td><strong>{{ s.name }}</strong>{% if s.gender %} <span class="cmp-badge cmp-badge-primary">{{ s.gender }}</span>{% endif %}</td>
+          <td class="tabular-nums">{{ s.admission_number }}</td>
+          <td>{{ s.school_class }} / {{ s.batch }}</td>
+          <td>{{ s.roll_number }}</td>
+          <td>{{ s.phone|priv_phone(s) or '—' }}</td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="cmp-btn cmp-btn-primary cmp-btn-sm" onclick="asRevealSensitive({{ s.id }})">👁 View</button>
+            <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('admin.admin_student_dossier', student_id=s.id) }}">Dossier</a>
+            <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('admin.admin_student_id_card', student_id=s.id) }}" target="_blank">ID</a>
+            {% if modules.module_fees %}
+              <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ url_for('admin.admin_fees', q=s.name) }}">Fees</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% with pager=search_pager %}{% include "layout/_pagination.html" %}{% endwith %}
+  {% elif search_q %}
+  <p style="color:var(--text-muted);margin:8px 0 0;">No students matched "{{ search_q }}".</p>
+  {% endif %}
+</div>
+
+<!-- Module Hub Grid -->
+<div class="as-hub-grid" style="margin-bottom:18px;">
+  <a href="{{ url_for('admin.admin_student_hub') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">👥 Student Hub</span><span class="as-hub-count-pill">{{ stats.active_students }} Active</span></div>
+      <div class="as-hub-metrics">
+        <span class="as-hub-metric">Inactive: {{ stats.inactive_students }}</span>
+        <span class="as-hub-metric">Pending: {{ stats.pending_student_regs + stats.pending_student_edits }}</span>
+      </div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:4px 0 0;">Directory, printable rosters, enrollment &amp; A4 batch ID cards.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Open →</span>
+  </a>
+
+  <a href="{{ url_for('admin.admin_faculty') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">👨‍🏫 Faculty Hub</span><span class="as-hub-count-pill">{{ stats.active_teachers }} Active</span></div>
+      <div class="as-hub-metrics"><span class="as-hub-metric">Pending: {{ stats.pending_teachers }}</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:4px 0 0;">Register faculty, permissions &amp; class teacher assignments.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Open →</span>
+  </a>
+
+  {% if modules.module_admissions %}
+  <a href="{{ url_for('admin.admin_admissions') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">📥 Approvals Queue</span><span class="as-hub-count-pill">{{ stats.pending_admissions }} Pending</span></div>
+      <div class="as-hub-metrics">
+        <span class="as-hub-metric">Students: {{ stats.pending_student_regs }}</span>
+        <span class="as-hub-metric">Edits: {{ stats.pending_student_edits }}</span>
+      </div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:4px 0 0;">Review and approve student admissions, edits &amp; faculty.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Open →</span>
+  </a>
+  {% endif %}
+
+  {% if modules.module_attendance %}
+  <a href="{{ url_for('admin.admin_attendance') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">✅ Attendance</span><span class="as-hub-count-pill">{{ stats.present_today }} Present</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">Auto-save P/A/L register, monthly grid &amp; PDF exports.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Open →</span>
+  </a>
+  {% endif %}
+
+  {% if modules.module_fees %}
+  <a href="{{ url_for('admin.admin_fees') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">💳 Fees &amp; Receipts</span><span class="as-hub-count-pill">{{ currency_symbol }}{{ "%.0f"|format(stats.fees_collected_month) }}</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">12-month fee ledger, receipts &amp; due collection tracking.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Open →</span>
+  </a>
+  {% endif %}
+
+  {% if modules.module_exams %}
+  <a href="{{ url_for('admin.admin_exams') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">📝 Offline Exams</span><span class="as-hub-count-pill">{{ stats.active_exams_count }} Active</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">Seating plans, admit cards, marks &amp; change requests.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Open →</span>
+  </a>
+  <a href="{{ url_for('mocktest.manage_console') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">🎯 Online CBT &amp; Bank</span><span class="as-hub-count-pill">Exam DB</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">Bilingual tests, question bank, guest access &amp; analytics.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Manage →</span>
+  </a>
+  {% endif %}
+
+  {% if modules.module_teacher_attendance %}
+  <a href="{{ url_for('admin.admin_faculty_attendance') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">💼 Staff &amp; Payouts</span><span class="as-hub-count-pill">{{ currency_symbol }}{{ "%.0f"|format(stats.payouts_total) }}</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">Faculty attendance &amp; salary disbursements.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Open →</span>
+  </a>
+  {% endif %}
+
+  {% if modules.module_transport %}
+  <a href="{{ url_for('admin.admin_transport') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">🚌 Transport &amp; Bus</span><span class="as-hub-count-pill">{{ stats.bus_routes_count }} Active</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">Manage routes, stops, drivers &amp; bus fees.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Open →</span>
+  </a>
+  {% endif %}
+
+  {% if modules.module_announcements %}
+  <a href="{{ url_for('admin.admin_notices') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">📢 Notices</span><span class="as-hub-count-pill">{{ stats.notices_count }} Active</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">Publish announcements for students &amp; faculty.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Open →</span>
+  </a>
+  {% endif %}
+
+  <a href="{{ url_for('admin.admin_activity_log') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">📜 Audit Logs</span><span class="as-hub-count-pill">{{ stats.audit_count }}</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">Review marks changes &amp; sensitive access audit trail.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Inspect →</span>
+  </a>
+
+  <a href="{{ url_for('admin.admin_promotion') }}" class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head"><span class="as-hub-card-title">🚀 Promotion Wizard</span><span class="as-hub-count-pill">{{ default_academic_session }}</span></div>
+      <p style="font-size:0.81rem;color:var(--text-secondary);margin:6px 0 0;">Promote batches cleanly while preserving historical records.</p>
+    </div>
+    <span class="cmp-badge cmp-badge-primary" style="align-self:flex-start;">Run →</span>
+  </a>
+</div>
+
+<!-- Shareable Links -->
+<div class="cmp-card">
+  <div class="cmp-card-title"><h2>🔗 Shareable Public Links</h2></div>
+  <div class="cmp-grid-3">
+    <div style="padding:12px 14px;border-radius:var(--radius-md);background:var(--bg-surface-alt);border:1px solid var(--border-subtle);">
+      <div style="font-weight:700;font-size:0.82rem;margin-bottom:4px;">Student Admission Form</div>
+      <code id="asStuRegLink" style="font-size:0.75rem;word-break:break-all;color:var(--primary);">{{ url_for('public.student_register_step1', _external=True) }}</code>
+      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="cmp-btn cmp-btn-primary cmp-btn-sm" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('asStuRegLink').textContent);CMPUI.toast('Copied!','success')">Copy</button>
+        <button type="button" class="cmp-btn cmp-btn-whatsapp cmp-btn-sm" onclick="CMPUI.shareWhatsApp({text:'🎓 Student Admission Form — {{ cfg.INSTITUTE_NAME }}\n' + document.getElementById('asStuRegLink').textContent})">💬 WhatsApp</button>
+      </div>
+    </div>
+    <div style="padding:12px 14px;border-radius:var(--radius-md);background:var(--bg-surface-alt);border:1px solid var(--border-subtle);">
+      <div style="font-weight:700;font-size:0.82rem;margin-bottom:4px;">Faculty Self-Registration</div>
+      <code id="asTchrRegLink" style="font-size:0.75rem;word-break:break-all;color:var(--primary);">{{ url_for('public.teacher_self_register', _external=True) }}</code>
+      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('asTchrRegLink').textContent);CMPUI.toast('Copied!','success')">Copy</button>
+        <button type="button" class="cmp-btn cmp-btn-whatsapp cmp-btn-sm" onclick="CMPUI.shareWhatsApp({text:'👨‍🏫 Faculty Self-Registration — {{ cfg.INSTITUTE_NAME }}\n' + document.getElementById('asTchrRegLink').textContent})">💬 WhatsApp</button>
+      </div>
+    </div>
+    <div style="padding:12px 14px;border-radius:var(--radius-md);background:var(--bg-surface-alt);border:1px solid var(--border-subtle);">
+      <div style="font-weight:700;font-size:0.82rem;margin-bottom:4px;">Guest Examination Portal</div>
+      <code id="asGuestExamLink" style="font-size:0.75rem;word-break:break-all;color:var(--primary);">{{ url_for('mocktest.guest_exam_entry', _external=True) }}</code>
+      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="cmp-btn cmp-btn-mint cmp-btn-sm" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('asGuestExamLink').textContent);CMPUI.toast('Copied!','success')">Copy</button>
+        <button type="button" class="cmp-btn cmp-btn-whatsapp cmp-btn-sm" onclick="CMPUI.shareWhatsApp({text:'🎯 Online CBT Exam Portal — {{ cfg.INSTITUTE_NAME }}\n' + document.getElementById('asGuestExamLink').textContent})">💬 WhatsApp</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Audited Sensitive Contact View Modal -->
+<div id="asSensitiveModal" class="cmp-modal-backdrop" aria-hidden="true">
+  <div class="cmp-modal-box" role="dialog" aria-modal="true" style="max-width:560px;">
+    <button type="button" class="cmp-modal-close" data-close-modal="asSensitiveModal">✕ Close</button>
+    <h2 style="margin:0 0 12px;">👁 Audited Student Contact Details</h2>
+    <div id="asSensitiveBody" style="font-size:0.9rem;">Loading…</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script nonce="{{ csp_nonce }}">
+function asRevealSensitive(studentId) {
+  var body = document.getElementById("asSensitiveBody");
+  body.innerHTML = '<div style="padding:14px;color:var(--text-muted);">Fetching audited student record…</div>';
+  CMPUI.openModal("asSensitiveModal");
+  var esc = function(v){ return String(v || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); };
+  fetch("{{ url_for('admin.admin_api_student_sensitive', student_id=0) }}".replace("/0", "/" + studentId))
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if (!d.ok || !d.student) {
+        body.innerHTML = '<div class="as-alert as-alert-danger">' + esc(d.error || "Unable to load student details.") + '</div>';
+        return;
+      }
+      var s = d.student;
+      body.innerHTML =
+        '<div class="as-alert as-alert-info">🛡️ <strong>Audited View</strong> — Logged for ' + esc(d.audited_by) + '</div>' +
+        '<div class="cmp-table-wrap"><table class="cmp-table">' +
+          '<tr><th>Name</th><td><strong>' + esc(s.name) + '</strong> (' + esc(s.gender || "-") + ')</td></tr>' +
+          '<tr><th>Class / Adm No</th><td>' + esc(s.school_class) + ' (' + esc(s.batch) + ') &bull; #' + esc(s.admission_number || "-") + '</td></tr>' +
+          '<tr><th>Guardian</th><td>' + esc(s.father_name || "-") + ' / ' + esc(s.mother_name || "-") + '</td></tr>' +
+          '<tr><th>Mobile</th><td><strong>' + esc(s.phone || "-") + '</strong>' + (s.emergency_phone ? (' &bull; Emergency: ' + esc(s.emergency_phone)) : '') + '</td></tr>' +
+          '<tr><th>Email</th><td>' + esc(s.email || "-") + '</td></tr>' +
+          '<tr><th>Aadhaar</th><td><code>' + esc(s.national_id || "-") + '</code></td></tr>' +
+        '</table></div>';
+    })
+    .catch(function(){
+      body.innerHTML = '<div class="as-alert as-alert-danger">Network error while loading contact details.</div>';
+    });
+}
+(function(){
+  var inp = document.getElementById("asDashQuickInput");
+  var box = document.getElementById("asDashLiveBox");
+  if (!inp || !box) return;
+  var timer = null;
+  var esc = function(v){ return String(v || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); };
+  inp.addEventListener("input", function(){
+    clearTimeout(timer);
+    var q = inp.value.trim();
+    if (!q) { box.style.display = "none"; box.innerHTML = ""; return; }
+    timer = setTimeout(function(){
+      fetch("{{ url_for('admin.admin_api_student_search') }}?q=" + encodeURIComponent(q) + "&page=1")
+        .then(function(r){ return r.json(); })
+        .then(function(data){
+          if (!data.ok || !data.results || !data.results.length) {
+            box.innerHTML = '<div class="cmp-empty" style="padding:14px;">No matching students found.</div>';
+            box.style.display = "block";
+            return;
+          }
+          var rows = data.results.map(function(s){
+            return '<tr><td><strong>' + esc(s.name) + '</strong></td><td class="tabular-nums">' + esc(s.admission_number || '-') + '</td><td>' + esc(s.school_class) + ' / ' + esc(s.batch) + '</td><td>' + esc(s.phone || '-') + '</td><td style="white-space:nowrap;"><button type="button" class="cmp-btn cmp-btn-primary cmp-btn-sm" onclick="asRevealSensitive(' + s.id + ')">👁 View</button> <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="' + esc(s.dossier_url) + '">Dossier</a></td></tr>';
+          }).join("");
+          box.innerHTML = '<div class="cmp-table-wrap"><table class="cmp-table"><thead><tr><th>Name</th><th>Adm No</th><th>Class/Batch</th><th>Mobile</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+          box.style.display = "block";
+        }).catch(function(){});
+    }, 240);
+  });
+})();
+</script>
+{% endblock %}

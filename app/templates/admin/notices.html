@@ -1,0 +1,56 @@
+{% extends "layout/base.html" %}
+{% block title %}Notices & Announcements — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>Announcements &amp; Notices</h1>
+    <p class="as-page-sub">Publish role-targeted announcements across the portal.</p>
+  </div>
+</div>
+
+<form method="POST" class="as-card" style="margin-bottom:20px;">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <h2>Publish Announcement</h2>
+  <div class="as-form-grid">
+    <div class="as-field"><label>Title *</label><input name="title" required placeholder="e.g. Exam Schedule Released" /></div>
+    <div class="as-field">
+      <label>Target Audience</label>
+      <select name="target_audience">
+        <option value="all">All Users</option>
+        <option value="public">Public Home + Portal</option>
+        <option value="student">Students Only</option>
+        <option value="teacher">Faculty Only</option>
+      </select>
+    </div>
+  </div>
+  <div class="as-field"><label>Message *</label><textarea name="message" rows="3" required placeholder="Write clear announcement text..."></textarea></div>
+  <input type="hidden" name="publish_web" value="1" />
+  <button type="submit" class="as-btn as-btn-primary">Publish Now</button>
+</form>
+
+<div class="as-card">
+  <h2>Active Announcements ({{ notices|length }})</h2>
+  {% for n in notices %}
+  <div class="as-list-row" style="display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--as-border);">
+    <div>
+      <strong>{{ n.title }}</strong>
+      <span class="as-badge as-badge-info">{{ n.target_audience }}</span>
+      <p style="margin:6px 0 4px;">{{ n.message }}</p>
+      <small style="color:var(--as-muted);">{{ n.created_at }} by {{ n.created_by_name }} ({{ n.created_by_role }})</small>
+    </div>
+    <div style="display:flex;gap:6px;align-items:flex-start;flex-wrap:wrap;">
+      {% set _nwa_msg = '📢 Notice — ' ~ cfg.INSTITUTE_NAME ~ '\n*' ~ n.title ~ '*\n' ~ n.message %}
+      <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" data-wa-text="{{ _nwa_msg }}" onclick="CMPUI.shareWhatsApp({text:this.dataset.waText})">💬 WhatsApp</button>
+      <form method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="delete" />
+        <input type="hidden" name="notice_id" value="{{ n.id }}" />
+        <button type="submit" class="as-btn as-btn-danger as-btn-sm">Archive</button>
+      </form>
+    </div>
+  </div>
+  {% else %}
+  <p style="color:var(--as-muted);">No active notices.</p>
+  {% endfor %}
+</div>
+{% endblock %}

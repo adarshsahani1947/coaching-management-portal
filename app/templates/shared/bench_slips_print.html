@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bench Roll Number Slips — {{ plan.exam.name }}</title>
+  <link rel="stylesheet" href="{{ static_v('css/core/tokens.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/core/base.css') }}" />
+  <style>
+    body { background: #f8fafc; padding: 16px; color: #0f172a; }
+    .bs-page {
+      background: #ffffff;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 12px;
+      padding: 18px 20px;
+      max-width: 1020px;
+      margin: 0 auto 24px;
+      page-break-after: always;
+    }
+    .bs-page:last-child { page-break-after: auto; }
+    .bs-hdr {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2px solid #0284c7;
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .bs-hdr h1 { margin: 0; font-size: 1.15rem; color: #0c4a6e; }
+    .bs-meta { font-size: 0.8rem; color: #475569; }
+    .bs-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .bs-slip {
+      border: 1.8px dashed #0284c7;
+      border-radius: 8px;
+      padding: 10px 12px;
+      background: #f8fafc;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .bs-slip-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.78rem;
+      font-weight: 800;
+      color: #0369a1;
+      border-bottom: 1px solid #bae6fd;
+      padding-bottom: 5px;
+      margin-bottom: 7px;
+    }
+    .bs-seats {
+      display: grid;
+      gap: 6px;
+    }
+    .bs-seat {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 6px 8px;
+      text-align: center;
+    }
+    .bs-seat-label {
+      font-size: 0.65rem;
+      font-weight: 700;
+      color: #64748b;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .bs-roll {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 1.05rem;
+      font-weight: 900;
+      color: #0c4a6e;
+      letter-spacing: 0.04em;
+      margin: 2px 0;
+    }
+    .bs-name { font-size: 0.74rem; font-weight: 700; color: #0f172a; }
+    .bs-cls { font-size: 0.66rem; color: #475569; }
+    @media print {
+      * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+      body { background: #fff; padding: 0; }
+      .as-no-print { display: none !important; }
+      .bs-page { border: 0; border-radius: 0; margin: 0; padding: 8mm; max-width: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="as-no-print" style="max-width:1020px;margin:0 auto 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+    <div>
+      <strong>🏷️ Printable Bench Roll Number Slips</strong> &mdash; {{ plan.rooms|length }} room(s), {{ plan.total_assigned }} candidate(s)
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="as-btn as-btn-primary" onclick="window.print()">🖨️ Print Bench Slips</button>
+      <button type="button" class="as-btn as-btn-outline" onclick="window.close()">Close</button>
+    </div>
+  </div>
+
+  {% for rv in plan.rooms %}
+  <section class="bs-page">
+    <div class="bs-hdr">
+      <div>
+        <h1>{{ cfg.INSTITUTE_FULL_NAME }} &mdash; {{ rv.room_no }} Bench Slips</h1>
+        <div class="bs-meta">{{ plan.exam.name }} ({{ plan.exam.academic_session }}) &bull; {{ rv.bench_rows }}R &times; {{ rv.bench_cols }}C &bull; {{ rv.seats_per_bench }} Student(s) / Bench</div>
+      </div>
+      <div class="bs-meta" style="text-align:right;font-weight:700;color:#0369a1;">
+        Roll Range: {{ rv.roll_start }} &ndash; {{ rv.roll_end }}<br>
+        Seated: {{ rv.count }} / {{ rv.room.capacity }}
+      </div>
+    </div>
+
+    <div class="bs-grid">
+      {% for r_idx in range(rv.bench_rows) %}
+        {% for c_idx in range(rv.bench_cols) %}
+          {% set occupants = rv.bench_grid[r_idx][c_idx] %}
+          {% if occupants %}
+          <div class="bs-slip">
+            <div class="bs-slip-head">
+              <span>{{ rv.room_no }} &bull; BENCH R{{ r_idx + 1 }}C{{ c_idx + 1 }}</span>
+              <span>{{ occupants|length }} Seat{{ 's' if occupants|length != 1 else '' }}</span>
+            </div>
+            <div class="bs-seats" style="grid-template-columns:repeat({{ occupants|length }}, minmax(0, 1fr));">
+              {% for seat in occupants %}
+              <div class="bs-seat">
+                <div class="bs-seat-label">{{ seat.seat_no }}</div>
+                <div class="bs-roll">{{ seat.exam_roll_number }}</div>
+                <div class="bs-name">{{ (seat.name or '')[:18] }}</div>
+                <div class="bs-cls">{{ seat.school_class }}{% if seat.gender %} &bull; {{ seat.gender[:1] }}{% endif %}</div>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
+        {% endfor %}
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+</body>
+</html>

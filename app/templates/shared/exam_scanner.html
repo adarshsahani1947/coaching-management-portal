@@ -1,0 +1,594 @@
+{% extends "layout/base.html" %}
+{% block title %}Exam-Day QR Scanner (Online + Offline) — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>📷 Exam-Day Invigilator QR Scanner</h1>
+    <p class="as-page-sub">Scan shuffled Admit Cards using your browser camera or USB scanner — works <strong>Online &amp; Offline</strong> with instant room-mismatch verification.</p>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+    <span id="asNetBadge" class="as-badge as-badge-success" style="font-size:0.84rem;padding:5px 12px;">🟢 Online</span>
+    <span id="asPendingQueueBadge" class="as-badge as-badge-warning" style="display:none;font-size:0.84rem;padding:5px 12px;">0 Offline Queued</span>
+    {% if is_admin %}
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_exams', exam_id=selected_exam_id) }}">&larr; Back to Exams</a>
+    {% else %}
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_admit_cards', exam_id=selected_exam_id) }}">&larr; Back to Admit Cards</a>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Exam, Room & Date Filter Bar -->
+<form method="GET" class="as-card" style="padding:14px 16px;">
+  <div class="as-form-grid">
+    <div class="as-field">
+      <label>Select Exam</label>
+      <select name="exam_id" id="asScanExamId">
+        {% for ex in exams %}
+        <option value="{{ ex.id }}" {{ 'selected' if ex.id == selected_exam_id else '' }}>{{ ex.name }} ({{ ex.academic_session }}) — {{ ex.status }}</option>
+        {% else %}
+        <option value="0">No exams created yet</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label>Invigilator Room (Optional — flags wrong-room students)</label>
+      <select name="room" id="asScanRoom">
+        <option value="">All Exam Rooms</option>
+        {% for rm in rooms %}
+        <option value="{{ rm.room_no }}" {{ 'selected' if rm.room_no == selected_room else '' }}>{{ rm.room_no }}{% if rm.room_name and rm.room_name != rm.room_no %} — {{ rm.room_name }}{% endif %}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label>Exam Date</label>
+      <input id="asScanDate" name="date" type="date" value="{{ scan_date }}" />
+    </div>
+    <div class="as-field" style="justify-content:end;">
+      <button type="submit" class="as-btn as-btn-primary">🔍 Load Room Roster</button>
+    </div>
+  </div>
+</form>
+
+<!-- Offline Mode Control Bar -->
+<div class="as-card" style="background:var(--primary-soft);border:1.5px solid #bae6fd;">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+    <div>
+      <strong style="color:#0c4a6e;font-size:0.96rem;">📡 Offline Exam-Hall Mode (Zero-Internet Ready)</strong>
+      <div id="asOfflinePackInfo" style="font-size:0.82rem;color:var(--as-muted);margin-top:3px;">
+        Click "Download Offline Roster" before entering the exam hall so scanning continues smoothly even without internet.
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;font-weight:700;color:#0c4a6e;cursor:pointer;">
+        <input type="checkbox" id="asForceOfflineChk" /> Queue Offline First
+      </label>
+      <button type="button" class="as-btn as-btn-primary as-btn-sm" id="asDownloadPackBtn">📥 Download Offline Roster</button>
+      <button type="button" class="as-btn as-btn-secondary as-btn-sm" id="asSyncQueueBtn">🔄 Sync Queued Scans (<span id="asSyncCount">0</span>)</button>
+    </div>
+  </div>
+</div>
+
+<div class="as-grid as-grid-2">
+  <!-- Live Browser Camera QR Scanner -->
+  <div class="as-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+      <h2 style="margin:0;">🎥 Live Camera QR Scanner</h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="as-btn as-btn-primary as-btn-sm" id="asStartCamBtn">📷 Allow &amp; Start Camera</button>
+        <button type="button" class="as-btn as-btn-outline as-btn-sm" id="asSwitchCamBtn" style="display:none;">🔄 Flip Camera</button>
+        <button type="button" class="as-btn as-btn-danger as-btn-sm" id="asStopCamBtn" style="display:none;">⏹ Stop</button>
+      </div>
+    </div>
+
+    <div id="asCamStatus" style="font-size:0.82rem;color:var(--as-muted);margin-bottom:10px;">
+      Tap <strong>Allow &amp; Start Camera</strong> to grant browser camera permission and scan Admit Card QR codes automatically.
+    </div>
+
+    <div id="asCamWrap" style="position:relative;background:#0f172a;border-radius:12px;overflow:hidden;min-height:220px;display:flex;align-items:center;justify-content:center;">
+      <video id="asCamVideo" playsinline autoplay muted style="width:100%;max-height:300px;object-fit:cover;display:none;"></video>
+      <div id="asCamPlaceholder" style="color:#bae6fd;text-align:center;padding:28px 16px;">
+        <div style="font-size:2.2rem;margin-bottom:6px;">📷</div>
+        <div style="font-weight:700;">Camera Standby</div>
+        <div style="font-size:0.78rem;opacity:0.85;margin-top:4px;">Uses rear camera on phones/tablets and webcam on laptops.</div>
+      </div>
+      <div id="asCamReticle" style="display:none;position:absolute;width:170px;height:170px;border:3px solid #38bdf8;border-radius:14px;box-shadow:0 0 0 9999px rgba(15,23,42,0.35);pointer-events:none;"></div>
+    </div>
+  </div>
+
+  <!-- Manual / USB Barcode Scanner Check-In -->
+  <div class="as-card">
+    <h2 style="margin-top:0;">⌨️ Quick Roll / QR Check-In</h2>
+    <p style="font-size:0.82rem;color:var(--as-muted);margin-top:0;">
+      USB handheld QR scanners type automatically here, or enter the pure-numeric Exam Roll Number manually.
+    </p>
+    <form id="asScanForm" style="display:flex;flex-direction:column;gap:10px;">
+      <div class="as-field">
+        <label>QR Verify Code or Pure-Numeric Exam Roll Number *</label>
+        <input id="asScanCode" name="code" required placeholder="Scan Admit Card QR or type Exam Roll No" autofocus autocomplete="off" />
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <button type="submit" class="as-btn as-btn-primary">✅ Mark Candidate Present</button>
+        <span style="font-size:0.84rem;font-weight:700;color:#0c4a6e;">
+          Checked In: <span id="asCheckedCount">{{ scanned_rows|length }}</span>{% if total_expected %} / {{ total_expected }}{% endif %}
+        </span>
+      </div>
+    </form>
+    <div id="asScanResult" style="margin-top:14px;"></div>
+  </div>
+</div>
+
+<!-- Live Checked-In Roster Table (Role-Scoped: Teacher sees own scans ONLY; Admin sees ALL Present + Not-Marked) -->
+<div class="as-card">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+    <h2 style="margin:0;">
+      {% if is_admin %}
+      ✅ Present / Checked-In Candidates (<span id="asTableCount">{{ scanned_rows|length }}</span>)
+      {% else %}
+      📋 My Scanned Check-Ins (<span id="asTableCount">{{ scanned_rows|length }}</span>)
+      {% endif %}
+    </h2>
+    {% if not is_admin %}
+    <span class="as-badge as-badge-sky">Scoped to your own scans only</span>
+    {% else %}
+    <span class="as-badge as-badge-success">Admin View: All Invigilators + Direct Marking</span>
+    {% endif %}
+  </div>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Student</th>
+          <th>Exam Roll</th>
+          <th>Subject</th>
+          <th>Room / Seat</th>
+          <th>Sync State</th>
+          {% if is_admin %}<th>Admin Action</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody id="asScanTableBody">
+        {% for r in scanned_rows %}
+        <tr>
+          <td>{{ r.scanned_at }}</td>
+          <td><strong>{{ r.student_name }}</strong> ({{ r.school_class }})</td>
+          <td><code>{{ r.admit_code }}</code></td>
+          <td>{{ r.subject_name }}</td>
+          <td>{{ r.room_no or '-' }}{% if r.seat_no %} / {{ r.seat_no }}{% endif %}</td>
+          <td><span class="as-badge as-badge-success">Synced ({{ r.scanned_by_name }})</span></td>
+          {% if is_admin %}
+          <td><button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="asAdminDirectMark({{ selected_exam_id }}, {{ r.student_id }}, 'unmark', this)">✕ Undo</button></td>
+          {% endif %}
+        </tr>
+        {% else %}
+        <tr id="asEmptyScanRow"><td colspan="{{ 7 if is_admin else 6 }}" style="color:var(--as-muted);">No check-ins recorded yet for {{ scan_date }}.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if is_admin %}
+<!-- Admin / Principal Only: Not-Yet-Marked / Absent Candidates with 1-Click Direct Mark Present -->
+<div class="as-card" style="border-top:4px solid #dc2626;">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+    <h2 style="margin:0;">⏳ Not Marked Yet / Absent Candidates ({{ unmarked_rows|length }})</h2>
+    <span style="font-size:0.82rem;color:var(--as-muted);">Principal / Admin can mark any candidate Present directly below.</span>
+  </div>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead>
+        <tr>
+          <th>Exam Roll</th>
+          <th>Candidate Name</th>
+          <th>Class / Batch</th>
+          <th>Room / Seat</th>
+          <th>Direct Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for u in unmarked_rows %}
+        <tr>
+          <td><code>{{ u.exam_roll_number }}</code></td>
+          <td><strong>{{ u.student_name }}</strong> <small>(#{{ u.admission_number or '-' }})</small></td>
+          <td>{{ u.school_class }} / {{ u.batch }}</td>
+          <td>{{ u.room_no or '-' }}{% if u.seat_no %} / {{ u.seat_no }}{% endif %}</td>
+          <td>
+            <button type="button" class="as-btn as-btn-success as-btn-sm" onclick="asAdminDirectMark({{ selected_exam_id }}, {{ u.student_id }}, 'present', this)">✅ Mark Present</button>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" style="text-align:center;color:#15803d;font-weight:700;">🎉 All seated candidates are checked in!</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  var SELECTED_EXAM_ID = {{ selected_exam_id or 0 }};
+  var PACK_KEY = "as_offline_exam_pack_v1_" + SELECTED_EXAM_ID;
+  var QUEUE_KEY = "as_offline_exam_queue_v1";
+  var CHECKIN_URL = "{{ url_for('scanner.exam_scan_checkin') }}";
+  var PACK_URL = "{{ url_for('scanner.exam_scan_offline_pack') }}";
+  var SYNC_URL = "{{ url_for('scanner.exam_scan_sync_batch') }}";
+
+  var camStream = null;
+  var facingMode = "environment";
+  var scanRaf = null;
+  var lastScanCode = "";
+  var lastScanTime = 0;
+
+  function loadPack() {
+    try { return JSON.parse(localStorage.getItem(PACK_KEY) || "null"); } catch (_e) { return null; }
+  }
+  function savePack(pack) {
+    try { localStorage.setItem(PACK_KEY, JSON.stringify(pack)); } catch (_e) {}
+  }
+  function loadQueue() {
+    try { var q = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]"); return Array.isArray(q) ? q : []; } catch (_e) { return []; }
+  }
+  function saveQueue(q) {
+    try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); } catch (_e) {}
+  }
+
+  function playBeep(ok) {
+    try {
+      var AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      var ctx = new AudioCtx();
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.type = ok ? "sine" : "sawtooth";
+      osc.frequency.value = ok ? 880 : 280;
+      gain.gain.value = 0.08;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + (ok ? 0.12 : 0.24));
+    } catch (_e) {}
+  }
+
+  function refreshStatusUI() {
+    var online = navigator.onLine;
+    var netBadge = document.getElementById("asNetBadge");
+    if (netBadge) {
+      netBadge.className = "as-badge " + (online ? "as-badge-success" : "as-badge-warning");
+      netBadge.textContent = online ? "🟢 Online" : "🟡 Offline Mode";
+    }
+    var q = loadQueue();
+    var qBadge = document.getElementById("asPendingQueueBadge");
+    var syncSpan = document.getElementById("asSyncCount");
+    if (syncSpan) syncSpan.textContent = String(q.length);
+    if (qBadge) {
+      qBadge.style.display = q.length ? "inline-flex" : "none";
+      qBadge.textContent = q.length + " Offline Queued";
+    }
+    var pack = loadPack();
+    var info = document.getElementById("asOfflinePackInfo");
+    if (info && pack && pack.candidates) {
+      info.innerHTML = "✅ Offline Roster Ready: <strong>" + ASUI.escapeHtml(pack.exam ? pack.exam.name : "Exam") +
+        "</strong> &bull; <strong>" + pack.candidates.length + "</strong> candidate(s) cached (" +
+        ASUI.escapeHtml(pack.downloaded_at || "") + ")";
+    }
+  }
+
+  function prependRow(st, syncBadgeHtml) {
+    var emptyRow = document.getElementById("asEmptyScanRow");
+    if (emptyRow) emptyRow.remove();
+    var tbody = document.getElementById("asScanTableBody");
+    var tr = document.createElement("tr");
+    tr.innerHTML =
+      "<td>" + ASUI.escapeHtml(st.scanned_at || new Date().toISOString().slice(0, 19).replace("T", " ")) + "</td>" +
+      "<td><strong>" + ASUI.escapeHtml(st.name || "Candidate") + "</strong> (" + ASUI.escapeHtml(st.school_class || "-") + ")</td>" +
+      "<td><code>" + ASUI.escapeHtml(st.exam_roll_number || "-") + "</code></td>" +
+      "<td>" + ASUI.escapeHtml(st.subject || "-") + "</td>" +
+      "<td>" + ASUI.escapeHtml(st.room_no || "-") + (st.seat_no ? " / " + ASUI.escapeHtml(st.seat_no) : "") + "</td>" +
+      "<td>" + syncBadgeHtml + "</td>";
+    tbody.insertBefore(tr, tbody.firstChild);
+
+    var c1 = document.getElementById("asCheckedCount");
+    var c2 = document.getElementById("asTableCount");
+    var n = tbody.querySelectorAll("tr").length;
+    if (c1) c1.textContent = String(n);
+    if (c2) c2.textContent = String(n);
+  }
+
+  function showResult(ok, msg, warning) {
+    var out = document.getElementById("asScanResult");
+    var cls = !ok ? "as-alert-danger" : (warning ? "as-alert-warning" : "as-alert-success");
+    out.innerHTML = '<div class="as-alert ' + cls + '">' + ASUI.escapeHtml(msg) + '</div>';
+  }
+
+  function extractCode(raw) {
+    var c = String(raw || "").trim();
+    if (c.indexOf("/verify/admit/") !== -1) c = c.split("/verify/admit/").pop().trim();
+    return c;
+  }
+
+  function localTimestamp() {
+    var d = new Date();
+    var pad = function (n) { return String(n).padStart(2, "0"); };
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " +
+      pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+  }
+
+  function formatRoomLabel(r) {
+    var s = String(r || "").trim();
+    if (!s) return "Room -";
+    return /^room\b/i.test(s) ? s : ("Room " + s);
+  }
+
+  function handleOfflineScan(rawCode, scanDate, expectedRoom) {
+    var code = extractCode(rawCode);
+    var pack = loadPack();
+    var cand = null;
+    if (pack && Array.isArray(pack.candidates)) {
+      cand = pack.candidates.find(function (c) {
+        return String(c.verify_token || "") === code || String(c.exam_roll_number || "") === code;
+      });
+    }
+    var q = loadQueue();
+    var dup = q.some(function (x) { return x.code === code && x.exam_date === scanDate; });
+    var nowIso = localTimestamp();
+    var mismatch = Boolean(cand && expectedRoom && cand.room_no && cand.room_no.toLowerCase() !== expectedRoom.toLowerCase());
+
+    if (!dup) {
+      q.push({ code: code, exam_date: scanDate, room_no: expectedRoom, scanned_at: nowIso });
+      saveQueue(q);
+      refreshStatusUI();
+    }
+
+    if (cand) {
+      var msg = (dup ? "Already queued offline: " : "Queued OFFLINE as PRESENT: ") +
+        cand.name + " (Roll " + cand.exam_roll_number + ", " + formatRoomLabel(cand.room_no) + ", Seat " + (cand.seat_no || "-") + ")";
+      if (mismatch) msg += " ⚠ Room mismatch: assigned to " + cand.room_no + ", scanned in " + expectedRoom + ".";
+      showResult(true, msg, mismatch || dup);
+      if (!dup) {
+        prependRow({
+          name: cand.name,
+          school_class: cand.school_class,
+          exam_roll_number: cand.exam_roll_number,
+          subject: cand.subject,
+          room_no: cand.room_no,
+          seat_no: cand.seat_no,
+          scanned_at: nowIso
+        }, '<span class="as-badge as-badge-warning as-offline-badge">Queued Offline</span>');
+      }
+      playBeep(!mismatch);
+    } else {
+      showResult(true, "Queued OFFLINE for sync (" + code + "). Download Offline Roster first for instant offline name verification.", true);
+      if (!dup) {
+        prependRow({
+          name: "Pending Sync",
+          school_class: "-",
+          exam_roll_number: code,
+          subject: "-",
+          room_no: expectedRoom || "-",
+          seat_no: "-",
+          scanned_at: nowIso
+        }, '<span class="as-badge as-badge-warning as-offline-badge">Queued Offline</span>');
+      }
+      playBeep(true);
+    }
+  }
+
+  async function processScanCode(rawCode) {
+    var code = extractCode(rawCode);
+    if (!code) return;
+    var scanDate = (document.getElementById("asScanDate")?.value || "").trim();
+    var expectedRoom = (document.getElementById("asScanRoom")?.value || "").trim();
+    var forceOffline = Boolean(document.getElementById("asForceOfflineChk")?.checked);
+
+    if (!navigator.onLine || forceOffline) {
+      handleOfflineScan(code, scanDate, expectedRoom);
+      return;
+    }
+
+    try {
+      var res = await fetch(CHECKIN_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: code, exam_date: scanDate, room_no: expectedRoom })
+      });
+      var d = await res.json();
+      if (d.ok) {
+        showResult(true, d.message, Boolean(d.room_mismatch || d.already_marked));
+        playBeep(!d.room_mismatch);
+        if (!d.already_marked && d.student) {
+          prependRow(d.student, '<span class="as-badge as-badge-success">Synced Live</span>');
+        }
+      } else {
+        showResult(false, d.error || "Check-in failed.", false);
+        playBeep(false);
+      }
+    } catch (_err) {
+      // Automatic fallback to offline queue if internet dropped mid-scan
+      handleOfflineScan(code, scanDate, expectedRoom);
+    }
+  }
+
+  document.getElementById("asScanForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var inp = document.getElementById("asScanCode");
+    var val = (inp.value || "").trim();
+    if (!val) return;
+    inp.value = "";
+    inp.focus();
+    processScanCode(val);
+  });
+
+  // Download Offline Roster Pack
+  document.getElementById("asDownloadPackBtn").addEventListener("click", async function () {
+    var eid = document.getElementById("asScanExamId")?.value || "";
+    var dt = document.getElementById("asScanDate")?.value || "";
+    var rm = document.getElementById("asScanRoom")?.value || "";
+    var url = PACK_URL + "?exam_id=" + encodeURIComponent(eid) + "&date=" + encodeURIComponent(dt) + "&room=" + encodeURIComponent(rm);
+    try {
+      var res = await fetch(url);
+      var d = await res.json();
+      if (d.ok) {
+        savePack(d);
+        refreshStatusUI();
+        showResult(true, "Offline roster downloaded (" + (d.candidates ? d.candidates.length : 0) + " candidate(s)) for " + (d.exam ? d.exam.name : "exam") + ".", false);
+      } else {
+        showResult(false, d.error || "Could not download offline pack.", false);
+      }
+    } catch (_e) {
+      showResult(false, "Unable to reach server to download offline roster.", false);
+    }
+  });
+
+  // Batch Sync Queued Offline Scans
+  async function syncOfflineQueue() {
+    var q = loadQueue();
+    if (!q.length) {
+      showResult(true, "No offline scans waiting in queue.", false);
+      return;
+    }
+    try {
+      var res = await fetch(SYNC_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scans: q })
+      });
+      var d = await res.json();
+      if (d.ok) {
+        saveQueue([]);
+        refreshStatusUI();
+        document.querySelectorAll("#asScanTableBody .as-offline-badge").forEach(function (el) {
+          el.className = "as-badge as-badge-success";
+          el.textContent = "Synced Live";
+        });
+        showResult(true, d.message || "Offline scans synced successfully!", false);
+      } else {
+        showResult(false, d.error || "Sync failed.", false);
+      }
+    } catch (_e) {
+      showResult(false, "Still offline — scans remain safely queued on this device.", true);
+    }
+  }
+  document.getElementById("asSyncQueueBtn").addEventListener("click", syncOfflineQueue);
+  window.addEventListener("online", function () {
+    refreshStatusUI();
+    if (loadQueue().length) syncOfflineQueue();
+  });
+  window.addEventListener("offline", refreshStatusUI);
+
+  // Camera Permission & Live QR Scanner
+  var videoEl = document.getElementById("asCamVideo");
+  var placeholderEl = document.getElementById("asCamPlaceholder");
+  var reticleEl = document.getElementById("asCamReticle");
+  var statusEl = document.getElementById("asCamStatus");
+  var startBtn = document.getElementById("asStartCamBtn");
+  var switchBtn = document.getElementById("asSwitchCamBtn");
+  var stopBtn = document.getElementById("asStopCamBtn");
+
+  function stopCamera() {
+    if (scanRaf) { cancelAnimationFrame(scanRaf); scanRaf = null; }
+    if (camStream) {
+      camStream.getTracks().forEach(function (t) { t.stop(); });
+      camStream = null;
+    }
+    videoEl.srcObject = null;
+    videoEl.style.display = "none";
+    reticleEl.style.display = "none";
+    placeholderEl.style.display = "block";
+    switchBtn.style.display = "none";
+    stopBtn.style.display = "none";
+    startBtn.textContent = "📷 Allow & Start Camera";
+  }
+
+  async function startCamera() {
+    stopCamera();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      statusEl.innerHTML = '<span style="color:#b91c1c;font-weight:700;">Browser camera API is unavailable here (requires HTTPS or localhost). Use USB scanner or manual roll entry on the right.</span>';
+      return;
+    }
+    statusEl.textContent = "Requesting camera permission from browser...";
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: facingMode }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+      videoEl.srcObject = camStream;
+      await videoEl.play();
+      videoEl.style.display = "block";
+      reticleEl.style.display = "block";
+      placeholderEl.style.display = "none";
+      switchBtn.style.display = "inline-flex";
+      stopBtn.style.display = "inline-flex";
+      startBtn.textContent = "📷 Camera Active";
+
+      if ("BarcodeDetector" in window) {
+        var detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+        statusEl.innerHTML = '<span style="color:#15803d;font-weight:700;">✅ Camera granted &amp; live QR scanning active! Point at any Admit Card QR code.</span>';
+        var tick = async function () {
+          if (!camStream) return;
+          try {
+            if (videoEl.readyState >= 2) {
+              var codes = await detector.detect(videoEl);
+              if (codes && codes.length) {
+                var raw = String(codes[0].rawValue || "").trim();
+                var now = Date.now();
+                if (raw && (raw !== lastScanCode || now - lastScanTime > 2500)) {
+                  lastScanCode = raw;
+                  lastScanTime = now;
+                  processScanCode(raw);
+                }
+              }
+            }
+          } catch (_e) {}
+          scanRaf = requestAnimationFrame(tick);
+        };
+        scanRaf = requestAnimationFrame(tick);
+      } else {
+        statusEl.innerHTML = '<span style="color:#0369a1;font-weight:700;">✅ Camera granted! Live BarcodeDetector is supported in Chrome/Edge/Android; you can also type or USB-scan the Exam Roll No on the right.</span>';
+      }
+    } catch (err) {
+      var msg = (err && err.name === "NotAllowedError")
+        ? "Camera permission was denied. Click the camera icon in your browser address bar to Allow Camera, then retry."
+        : "Could not open camera (" + ASUI.escapeHtml(err && err.message ? err.message : "No camera detected") + "). Manual/USB check-in remains ready.";
+      statusEl.innerHTML = '<span style="color:#b91c1c;font-weight:700;">⚠ ' + msg + '</span>';
+    }
+  }
+
+  startBtn.addEventListener("click", startCamera);
+  stopBtn.addEventListener("click", function () {
+    stopCamera();
+    statusEl.textContent = "Camera stopped.";
+  });
+  switchBtn.addEventListener("click", function () {
+    facingMode = facingMode === "environment" ? "user" : "environment";
+    startCamera();
+  });
+
+  window.asAdminDirectMark = async function (examId, studentId, mode, btn) {
+    if (btn) btn.disabled = true;
+    var scanDate = (document.getElementById("asScanDate")?.value || "").trim();
+    try {
+      var res = await fetch("{{ url_for('scanner.exam_scan_admin_mark') }}", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ exam_id: examId, student_id: studentId, date: scanDate, mode: mode })
+      });
+      var d = await res.json();
+      if (d.ok) {
+        window.location.reload();
+      } else {
+        alert(d.error || "Could not update attendance.");
+        if (btn) btn.disabled = false;
+      }
+    } catch (_e) {
+      alert("Network error.");
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  refreshStatusUI();
+})();
+</script>
+{% endblock %}

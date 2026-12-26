@@ -1,0 +1,222 @@
+{% extends "layout/base.html" %}
+{% block title %}Mock Test Management — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-card">
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;">
+    <div>
+      <h1 style="margin:0;font-size:1.35rem;">🎯 Independent Mock Test Management</h1>
+      <p style="margin:4px 0 0;color:var(--as-muted);font-size:0.9rem;">
+        Create, schedule, publish, duplicate, and analyze mock tests. Role: <strong>{{ actor.role|title }}</strong>
+        {% if actor.role == 'teacher' %}(scoped to your own tests &amp; questions){% endif %}
+      </p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a class="as-btn as-btn-outline" href="{{ url_for('mocktest.question_bank_view') }}">📚 Question Bank ({{ question_total }})</a>
+      <a class="as-btn as-btn-outline" href="{{ url_for('mocktest.student_dashboard') }}">🎓 Student View</a>
+    </div>
+  </div>
+</div>
+
+<div class="as-card" style="margin-top:16px;">
+  <h2 style="margin-top:0;font-size:1.1rem;">➕ Create New Mock Test</h2>
+  <form id="mtCreateForm" onsubmit="return submitNewTest(event)">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;">
+      <div>
+        <label class="as-label">Test Name *</label>
+        <input class="as-input" name="title" required placeholder="e.g. Physics Chapter 1 Mock Test" />
+      </div>
+      <div>
+        <label class="as-label">Subject</label>
+        <input class="as-input" name="subject" value="General" placeholder="Mathematics, Science..." />
+      </div>
+      <div>
+        <label class="as-label">Test Type</label>
+        <select class="as-input" name="test_type">
+          <option value="full_length">Full-Length Test</option>
+          <option value="subject_wise">Subject-Wise Test</option>
+          <option value="chapter_wise">Chapter-Wise Test</option>
+          <option value="topic_wise">Topic-Wise Test</option>
+          <option value="practice">Practice Test</option>
+        </select>
+      </div>
+      <div>
+        <label class="as-label">Duration (minutes)</label>
+        <input class="as-input" type="number" name="duration_mins" value="60" min="1" max="360" />
+      </div>
+      <div>
+        <label class="as-label">Per-Question Time Limit</label>
+        <select class="as-input" name="per_question_time_limit_sec">
+          <option value="0">No Per-Question Limit</option>
+          <option value="30">30 seconds</option>
+          <option value="45">45 seconds</option>
+          <option value="60">60 seconds</option>
+          <option value="90">90 seconds</option>
+        </select>
+      </div>
+      <div>
+        <label class="as-label">Max Attempts (0 = Unlimited)</label>
+        <input class="as-input" type="number" name="max_attempts" value="3" min="0" max="100" />
+      </div>
+      <div>
+        <label class="as-label">Positive Marks</label>
+        <input class="as-input" type="number" step="0.25" name="default_pos_marks" value="4" />
+      </div>
+      <div>
+        <label class="as-label">Negative Marks</label>
+        <input class="as-input" type="number" step="0.25" name="default_neg_marks" value="1" />
+      </div>
+      <div>
+        <label class="as-label">Passing Marks</label>
+        <input class="as-input" type="number" step="0.5" name="passing_marks" value="0" />
+      </div>
+      <div>
+        <label class="as-label">Result Visibility</label>
+        <select class="as-input" name="result_visibility">
+          <option value="immediate">Immediate after submit</option>
+          <option value="after_end_date">After end date</option>
+          <option value="manual">Manual release</option>
+          <option value="hidden">Hidden</option>
+        </select>
+      </div>
+      <div>
+        <label class="as-label">Explanation Visibility</label>
+        <select class="as-input" name="explanation_visibility">
+          <option value="immediate">Immediate after submit</option>
+          <option value="after_end_date">After end date</option>
+          <option value="hidden">Hidden</option>
+        </select>
+      </div>
+      <div>
+        <label class="as-label">Attach Question IDs (comma-separated)</label>
+        <input class="as-input" name="question_ids" placeholder="e.g. 1,2,3,4" />
+      </div>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:14px;margin:12px 0;">
+      <label><input type="checkbox" name="negative_marking_enabled" checked /> Negative Marking</label>
+      <label><input type="checkbox" name="randomize_questions" /> Randomize Questions</label>
+      <label><input type="checkbox" name="randomize_options" /> Randomize Options</label>
+      <label><input type="checkbox" name="allow_pause" checked /> Allow Pause</label>
+      <label><input type="checkbox" name="allow_resume" checked /> Allow Resume</label>
+      <label><input type="checkbox" name="auto_submit_on_timeout" checked /> Auto-Submit on Timeout</label>
+    </div>
+    <div style="margin-bottom:10px;">
+      <label class="as-label">Instructions</label>
+      <textarea class="as-input" name="instructions" rows="2" placeholder="Read all instructions carefully before beginning..."></textarea>
+    </div>
+    <button type="submit" class="as-btn as-btn-primary">Create Draft Test</button>
+    <span id="mtCreateMsg" style="margin-left:10px;font-size:0.88rem;"></span>
+  </form>
+</div>
+
+<div class="as-card" style="margin-top:16px;">
+  <h2 style="margin-top:0;font-size:1.1rem;">📋 Existing Mock Tests ({{ tests|length }})</h2>
+  {% if tests %}
+  <div style="overflow-x:auto;">
+    <table class="as-table">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Title &amp; Subject</th>
+          <th>Type</th>
+          <th>Questions / Marks</th>
+          <th>Duration</th>
+          <th>Status</th>
+          <th>Attempts</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in tests %}
+        <tr>
+          <td>#{{ t.id }}</td>
+          <td>
+            <strong>{{ t.title }}</strong><br/>
+            <span style="font-size:0.8rem;color:var(--as-muted);">{{ t.subject }} &bull; v{{ t.version }}</span>
+          </td>
+          <td>{{ t.test_type|replace('_',' ')|title }}</td>
+          <td>{{ t.total_questions }} Qs / {{ t.total_marks }} M</td>
+          <td>{{ (t.duration_sec // 60) }} min{% if t.per_question_time_limit_sec %} ({{ t.per_question_time_limit_sec }}s/Q){% endif %}</td>
+          <td><span class="as-badge">{{ t.status|upper }}</span></td>
+          <td>{{ t.completed_attempts }} done / {{ t.active_attempts }} live</td>
+          <td style="display:flex;gap:6px;flex-wrap:wrap;">
+            {% if t.status != 'published' %}
+            <button class="as-btn as-btn-primary as-btn-sm" onclick="setTestStatus({{ t.id }}, 'published')">Publish</button>
+            {% else %}
+            <button class="as-btn as-btn-outline as-btn-sm" onclick="setTestStatus({{ t.id }}, 'archived')">Archive</button>
+            {% endif %}
+            <button class="as-btn as-btn-outline as-btn-sm" onclick="duplicateTest({{ t.id }})">Duplicate</button>
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('mocktest.take_test_view', test_id=t.id) }}">Preview</a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color:var(--as-muted);">No mock tests created yet. Add questions in the Question Bank first, then create your first test above.</p>
+  {% endif %}
+</div>
+
+<script>
+const CSRF = document.querySelector('meta[name="csrf-token"]').content;
+async function submitNewTest(e) {
+  e.preventDefault();
+  const f = e.target;
+  const qids = (f.question_ids.value || '').split(',').map(x => parseInt(x.trim(), 10)).filter(n => !isNaN(n) && n > 0);
+  const payload = {
+    title: f.title.value,
+    subject: f.subject.value,
+    test_type: f.test_type.value,
+    duration_mins: parseInt(f.duration_mins.value || '60', 10),
+    per_question_time_limit_sec: parseInt(f.per_question_time_limit_sec.value || '0', 10),
+    max_attempts: parseInt(f.max_attempts.value || '0', 10),
+    default_pos_marks: parseFloat(f.default_pos_marks.value || '4'),
+    default_neg_marks: parseFloat(f.default_neg_marks.value || '1'),
+    passing_marks: parseFloat(f.passing_marks.value || '0'),
+    result_visibility: f.result_visibility.value,
+    explanation_visibility: f.explanation_visibility.value,
+    negative_marking_enabled: f.negative_marking_enabled.checked,
+    randomize_questions: f.randomize_questions.checked,
+    randomize_options: f.randomize_options.checked,
+    allow_pause: f.allow_pause.checked,
+    allow_resume: f.allow_resume.checked,
+    auto_submit_on_timeout: f.auto_submit_on_timeout.checked,
+    instructions: f.instructions.value,
+    question_ids: qids
+  };
+  const r = await fetch('/mocktest/api/tests', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': CSRF},
+    body: JSON.stringify(payload)
+  });
+  const d = await r.json();
+  const msg = document.getElementById('mtCreateMsg');
+  if (d.ok) {
+    msg.textContent = 'Test created! Reloading...';
+    location.reload();
+  } else {
+    msg.textContent = d.error || 'Error creating test.';
+  }
+  return false;
+}
+async function setTestStatus(id, status) {
+  const r = await fetch(`/mocktest/api/tests/${id}/status`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': CSRF},
+    body: JSON.stringify({status})
+  });
+  const d = await r.json();
+  if (d.ok) location.reload();
+  else alert(d.error || 'Failed to update status.');
+}
+async function duplicateTest(id) {
+  const r = await fetch(`/mocktest/api/tests/${id}/duplicate`, {
+    method: 'POST',
+    headers: {'X-CSRFToken': CSRF}
+  });
+  const d = await r.json();
+  if (d.ok) location.reload();
+  else alert(d.error || 'Failed to duplicate.');
+}
+</script>
+{% endblock %}

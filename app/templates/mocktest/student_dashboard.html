@@ -1,0 +1,122 @@
+{% extends "layout/base.html" %}
+{% from "components/ui.html" import kpi_card, empty_state %}
+{% block title %}Mock Test Center — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="cmp-page-head">
+  <div>
+    <h1>Mock Test Center</h1>
+    <p class="cmp-page-sub">Bilingual competitive CBT practice tests, pause/resume support &amp; detailed performance analytics.</p>
+  </div>
+  <input id="mtSearchInput" type="search" class="cmp-input" style="max-width:250px;" placeholder="Search mock tests…" />
+</div>
+
+<div class="cmp-kpi-grid">
+  {{ kpi_card('Tests Attempted', perf.tests_attempted, 'Completed sessions', '📝', 'lavender') }}
+  {{ kpi_card('Best Score', perf.best_score, perf.best_percentage|string ~ '% peak', '🏆', 'mint') }}
+  {{ kpi_card('Average Score', perf.average_score, perf.average_percentage|string ~ '% avg', '📊', 'yellow') }}
+  {{ kpi_card('Accuracy', perf.average_accuracy|string ~ '%', 'Across attempted Qs', '🎯', 'pink') }}
+</div>
+
+{% if catalog.resumable %}
+<div class="cmp-card" style="border-left:4px solid var(--yellow);">
+  <div class="cmp-card-title"><h2>⏸ Resumable / Paused Tests</h2><span class="cmp-badge cmp-badge-warning">{{ catalog.resumable|length }}</span></div>
+  <div class="cbt-series-grid">
+    {% for t in catalog.resumable %}
+    {% set oa = t.open_attempt %}
+    {% set rem_s = (oa.remaining_sec_at_pause or 0) if oa else 0 %}
+    <div class="cbt-series-card">
+      <div class="cbt-series-head">
+        <span class="cmp-badge cmp-badge-warning">{{ (oa.status if oa else 'paused')|replace('_',' ')|upper }}</span>
+        {% if rem_s > 0 %}<span class="cmp-badge tabular-nums">⏱ {{ "%02d:%02d"|format(rem_s // 60, rem_s % 60) }}</span>{% endif %}
+      </div>
+      <div class="cbt-series-body">
+        <h3 style="margin:0;font-size:1rem;">{{ t.title }}</h3>
+        <div style="font-size:0.8rem;color:var(--text-secondary);">{{ t.subject }} &bull; {{ t.total_questions }} Qs</div>
+        <a class="cmp-btn cmp-btn-mint" style="width:100%;margin-top:auto;" href="{{ url_for('mocktest.take_test_view', test_id=t.id, resume=1) }}">▶ Resume Test</a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="cmp-card">
+  <div class="cmp-card-title"><h2>Available Test Series ({{ catalog.available|length }})</h2></div>
+  {% if catalog.available %}
+  <div id="mtCatalogGrid" class="cbt-series-grid">
+    {% for t in catalog.available %}
+    <div class="cbt-series-card mt-card-item" data-title="{{ t.title|lower }}" data-subj="{{ (t.subject or '')|lower }}">
+      <div class="cbt-series-head">
+        <span class="cbt-series-icon">{{ (t.subject or 'T')[:1]|upper }}</span>
+        <span class="cmp-badge cmp-badge-primary">{{ (t.duration_sec // 60) }} Mins</span>
+      </div>
+      <div class="cbt-series-body">
+        <div style="font-size:0.74rem;font-weight:700;color:var(--primary);text-transform:uppercase;">{{ t.subject or 'General' }}</div>
+        <h3 style="margin:0;font-size:1rem;line-height:1.35;">{{ t.title }}</h3>
+        <div style="font-size:0.82rem;color:var(--text-secondary);">{{ t.total_questions }} Qs &bull; {{ t.total_marks|int }} Marks &bull; EN / हिं</div>
+        <div style="font-size:0.76rem;color:var(--text-muted);">Attempts: {{ t.attempts_used }} / {{ t.max_attempts if t.max_attempts > 0 else '∞' }}</div>
+        <div style="display:flex;gap:8px;margin-top:auto;">
+          {% if t.cta == 'resume' %}
+            <a class="cmp-btn cmp-btn-mint" style="flex:1;" href="{{ url_for('mocktest.take_test_view', test_id=t.id, resume=1) }}">Resume Now</a>
+          {% elif t.cta == 'view_result' and t.latest_completed_attempt %}
+            <a class="cmp-btn cmp-btn-outline" style="flex:1;" href="{{ url_for('mocktest.result_view', attempt_uid=t.latest_completed_attempt.attempt_uid) }}">Analysis &amp; Solutions</a>
+          {% elif t.cta == 'reattempt' %}
+            <a class="cmp-btn cmp-btn-primary" style="flex:1;" href="{{ url_for('mocktest.pre_exam_instructions', test_id=t.id) }}">Reattempt</a>
+            {% if t.latest_completed_attempt %}
+              <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.result_view', attempt_uid=t.latest_completed_attempt.attempt_uid) }}">Report</a>
+            {% endif %}
+          {% else %}
+            <a class="cmp-btn cmp-btn-primary" style="flex:1;" href="{{ url_for('mocktest.pre_exam_instructions', test_id=t.id) }}">Start Test →</a>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+    {{ empty_state('No Tests Available', 'Published mock tests will appear here when scheduled.', '🎯') }}
+  {% endif %}
+</div>
+
+{% if catalog.previous_attempts %}
+<div class="cmp-card">
+  <div class="cmp-card-title"><h2>Attempt History</h2></div>
+  <div class="cmp-table-wrap">
+    <table class="cmp-table">
+      <thead><tr><th>Test</th><th>Status</th><th>Score</th><th>Accuracy</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for a in catalog.previous_attempts %}
+        <tr>
+          <td><strong>{{ a.test_title or ('Test #' ~ a.test_id) }}</strong><div style="font-size:0.76rem;color:var(--text-muted);">Attempt #{{ a.attempt_number }}</div></td>
+          <td><span class="cmp-badge {{ 'cmp-badge-success' if a.status in ('submitted','auto_submitted') else 'cmp-badge-warning' }}">{{ a.status|replace('_',' ')|upper }}</span></td>
+          <td class="tabular-nums">{% if a.total_score is not none %}{{ a.total_score }} / {{ a.max_marks }} ({{ a.percentage }}%){% else %}—{% endif %}</td>
+          <td class="tabular-nums">{% if a.accuracy_pct is not none %}{{ a.accuracy_pct }}%{% else %}—{% endif %}</td>
+          <td>
+            {% if a.status in ('submitted', 'auto_submitted') %}
+              <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.result_view', attempt_uid=a.attempt_uid) }}">Analysis</a>
+            {% else %}
+              <a class="cmp-btn cmp-btn-mint cmp-btn-sm" href="{{ url_for('mocktest.take_test_view', test_id=a.test_id, resume=1) }}">Resume</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+{% block extra_js %}
+<script nonce="{{ csp_nonce }}">
+  (function () {
+    var inp = document.getElementById('mtSearchInput');
+    if (!inp) return;
+    inp.addEventListener('input', function () {
+      var q = (inp.value || '').trim().toLowerCase();
+      document.querySelectorAll('#mtCatalogGrid .mt-card-item').forEach(function (c) {
+        c.style.display = (!q || c.dataset.title.indexOf(q) !== -1 || c.dataset.subj.indexOf(q) !== -1) ? '' : 'none';
+      });
+    });
+  })();
+</script>
+{% endblock %}

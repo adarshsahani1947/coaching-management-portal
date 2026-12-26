@@ -1,0 +1,136 @@
+{% extends "layout/base.html" %}
+{% block title %}Batch Student ID Cards — {{ scope_label }}{% endblock %}
+{% block extra_head %}
+<style>
+  @media print {
+    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    @page { size: A4 portrait; margin: 7mm; }
+    .as-container { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
+    .as-id-sheet { page-break-after: always; }
+    .as-id-sheet:last-child { page-break-after: auto; }
+  }
+  .as-id-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8mm 7mm;
+    margin-bottom: 16px;
+  }
+  .as-id-mini {
+    border: 1.6px solid #0284c7;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #fff;
+    page-break-inside: avoid;
+    break-inside: avoid;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .as-id-mini-head {
+    background: linear-gradient(135deg, #0284c7, #0369a1);
+    color: #fff;
+    padding: 7px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .as-id-mini-body {
+    padding: 8px 10px;
+    display: flex;
+    gap: 9px;
+    align-items: center;
+    font-size: 0.72rem;
+    line-height: 1.35;
+  }
+  .as-id-mini-photo {
+    width: 58px;
+    height: 68px;
+    border-radius: 7px;
+    border: 1.5px solid #bae6fd;
+    background: #f0f9ff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .as-id-mini-foot {
+    background: #f0f9ff;
+    border-top: 1px solid #bae6fd;
+    padding: 4px 10px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.66rem;
+    font-weight: 700;
+    color: #0c4a6e;
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="as-no-print as-page-head">
+  <div>
+    <h1>🪪 Batch Student ID Cards ({{ cards|length }} Cards &bull; 8 per A4 Page)</h1>
+    <p class="as-page-sub">Scope: <strong>{{ scope_label }}</strong> &bull; Dense 2&times;4 A4 print layout &bull; Zero usernames &bull; Female contacts masked.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <button type="button" class="as-btn as-btn-primary" onclick="window.print()">🖨️ Print All A4 Sheets</button>
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_student_hub') }}">&larr; Student Hub</a>
+  </div>
+</div>
+
+{% if cards %}
+  {% for chunk in cards|batch(8) %}
+  <div class="as-id-sheet">
+    <div class="as-id-grid">
+      {% for item in chunk %}
+      {% set s = item.student %}
+      <div class="as-id-mini">
+        <div class="as-id-mini-head">
+          <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+            <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:24px;height:24px;border-radius:5px;background:#fff;padding:1px;object-fit:cover;flex-shrink:0;" onerror="this.style.display='none'" />
+            <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+              <div style="font-size:0.8rem;font-weight:900;line-height:1.1;">{{ cfg.INSTITUTE_NAME }}</div>
+              <div style="font-size:0.62rem;color:#e0f2fe;line-height:1.1;">{{ (cfg.INSTITUTE_TAGLINE or '')[:38] }}</div>
+            </div>
+          </div>
+          <span style="background:#0c4a6e;color:#e0f2fe;padding:2px 6px;border-radius:6px;font-size:0.62rem;font-weight:800;flex-shrink:0;">ID CARD</span>
+        </div>
+
+        <div class="as-id-mini-body">
+          <div class="as-id-mini-photo">
+            {% if s.photo %}
+              <img src="{{ url_for('public.serve_private_media', filename=s.photo) }}" alt="{{ s.name }}" style="width:100%;height:100%;object-fit:cover;" />
+            {% else %}
+              <span style="font-size:1.45rem;font-weight:900;color:#0284c7;">{{ (s.name or 'S')[:1] }}</span>
+            {% endif %}
+          </div>
+          <div style="flex:1;min-width:0;">
+            <div style="font-size:0.84rem;font-weight:900;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ s.name }}</div>
+            <div><strong>{{ cfg.CLASS_LABEL }}:</strong> {{ s.school_class or '-' }} ({{ s.batch or '-' }})</div>
+            <div><strong>Adm:</strong> {{ s.admission_number or '-' }} &bull; <strong>Roll:</strong> {{ s.roll_number or '-' }}</div>
+            <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><strong>Father:</strong> {{ s.father_name or '-' }}</div>
+            <div><strong>Mob:</strong> {{ s.phone|priv_phone(s) or '-' }}</div>
+            <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><strong>Addr:</strong> {{ s.post_office or s.address_line or '-' }}{% if s.district %}, {{ s.district }}{% endif %}</div>
+          </div>
+          <div style="flex-shrink:0;">{{ item.qr_svg|safe }}</div>
+        </div>
+
+        <div class="as-id-mini-foot" style="align-items:flex-end;">
+          <span>Session: {{ s.academic_session or default_academic_session }} &bull; {{ cfg.INSTITUTE_PHONE or 'Authorized ID' }}</span>
+          <span style="text-align:center;line-height:1.1;">
+            {% if principal_signature_path %}
+            <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Sig" style="max-height:20px;max-width:74px;object-fit:contain;display:block;margin:0 auto 1px;" />
+            {% endif %}
+            <span style="border-top:1px solid #0284c7;display:inline-block;padding-top:1px;font-size:0.58rem;">Principal</span>
+          </span>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+{% else %}
+<div class="as-card" style="text-align:center;color:var(--as-muted);">No students found for the selected ID Card print scope.</div>
+{% endif %}
+{% endblock %}

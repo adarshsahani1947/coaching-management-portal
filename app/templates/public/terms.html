@@ -1,0 +1,16 @@
+{% extends "layout/base.html" %}
+{% block title %}Terms of Service — {{ cfg.INSTITUTE_FULL_NAME }}{% endblock %}
+{% block content %}
+<article class="as-card" style="max-width:860px;margin:0 auto;">
+  <h1>Terms of Service — {{ cfg.INSTITUTE_FULL_NAME }}</h1>
+  <p class="as-page-sub">Powered by {{ cfg.SUITE_NAME }} by {{ cfg.AUTHOR_NAME }}</p>
+  <h2>1. Authorized Use</h2>
+  <p>Access to the web portal is restricted to authorized administrators, faculty members, students, and developers of {{ cfg.INSTITUTE_FULL_NAME }}.</p>
+  <h2>2. Account Responsibility</h2>
+  <p>Users are responsible for keeping their credentials confidential. Administrators may revoke active web sessions immediately upon suspicious activity or password resets.</p>
+  <h2>3. Digital Receipts &amp; Admit Cards</h2>
+  <p>Official fee receipts and exam admit cards carry cryptographically verifiable QR tokens. Any tampering renders the document invalid upon verification.</p>
+  <h2>4. Support</h2>
+  <p>For assistance, contact {{ cfg.SUPPORT_EMAIL or cfg.INSTITUTE_EMAIL }}.</p>
+</article>
+{% endblock %}

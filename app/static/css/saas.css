@@ -1,0 +1,261 @@
+/* ==========================================================================
+   Coaching Management Portal — Commercial SaaS Design System Layer (v1.0.0)
+   (`app/static/css/saas.css`)
+   Consistent typography, elevation, cards, tables, modals, focus rings,
+   English/Hindi Unicode stack, dark-mode safe contrast (WCAG 2.2 AA).
+   ========================================================================== */
+
+:root {
+  --saas-font: "Segoe UI", system-ui, -apple-system, "Nirmala UI", "Mangal", "Noto Sans Devanagari", Roboto, sans-serif;
+  --saas-radius-sm: 8px;
+  --saas-radius-md: 12px;
+  --saas-radius-lg: 16px;
+  --saas-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --saas-shadow-md: 0 6px 20px rgba(2, 132, 199, 0.09);
+  --saas-shadow-lg: 0 16px 38px rgba(15, 23, 42, 0.14);
+  --saas-transition: 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+body {
+  font-family: var(--saas-font);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Crisp focus visibility for keyboard & WCAG 2.2 AA */
+:focus-visible {
+  outline: 2.5px solid #0284c7;
+  outline-offset: 2px;
+}
+
+/* Enhanced Cards & KPIs */
+.as-card {
+  border-radius: var(--saas-radius-lg);
+  box-shadow: var(--saas-shadow-sm);
+  transition: box-shadow var(--saas-transition), transform var(--saas-transition);
+}
+.as-card:hover {
+  box-shadow: var(--saas-shadow-md);
+}
+
+.saas-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.saas-kpi {
+  background: var(--as-surface, #fff);
+  border: 1px solid var(--as-border-subtle, #e2e8f0);
+  border-radius: var(--saas-radius-md);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-shadow: var(--saas-shadow-sm);
+  border-left: 4px solid var(--as-primary, #0284c7);
+}
+.saas-kpi-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--as-muted, #475569);
+}
+.saas-kpi-val {
+  font-size: 1.55rem;
+  font-weight: 800;
+  color: var(--as-text, #0f172a);
+  font-variant-numeric: tabular-nums;
+}
+.saas-kpi-sub {
+  font-size: 0.76rem;
+  color: var(--as-muted, #64748b);
+}
+
+/* Language pill switcher */
+.saas-lang-switch {
+  display: inline-flex;
+  border: 1px solid rgba(12, 74, 110, 0.28);
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.75);
+}
+.saas-lang-switch a {
+  padding: 3px 9px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-decoration: none;
+  color: #0c4a6e;
+  transition: background var(--saas-transition);
+}
+.saas-lang-switch a.is-active {
+  background: #0c4a6e;
+  color: #fff;
+}
+
+/* Feature flag matrix cards */
+.saas-flag-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 12px;
+}
+.saas-flag-card {
+  background: var(--as-surface, #fff);
+  border: 1px solid var(--as-border-subtle, #cbd5e1);
+  border-radius: var(--saas-radius-md);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.saas-flag-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.saas-flag-title {
+  font-weight: 800;
+  font-size: 0.92rem;
+}
+.saas-flag-key {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+  color: var(--as-muted, #64748b);
+}
+.saas-role-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.saas-role-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--as-border-subtle, #cbd5e1);
+  background: var(--as-bg, #f8fafc);
+  cursor: pointer;
+}
+
+/* Accessible toggle switch */
+.saas-switch {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  flex-shrink: 0;
+}
+.saas-switch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 2;
+}
+.saas-slider {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  background-color: #cbd5e1;
+  border-radius: 999px;
+  transition: background var(--saas-transition);
+}
+.saas-slider::before {
+  content: "";
+  position: absolute;
+  height: 18px;
+  width: 18px;
+  left: 3px;
+  bottom: 3px;
+  background: #fff;
+  border-radius: 50%;
+  transition: transform var(--saas-transition);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+.saas-switch input:checked + .saas-slider {
+  background-color: #0284c7;
+}
+.saas-switch input:checked + .saas-slider::before {
+  transform: translateX(20px);
+}
+
+/* Toast notifications */
+.saas-toast-container {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 360px;
+}
+
+/* Empty & Error States */
+.saas-empty-state {
+  text-align: center;
+  padding: 36px 20px;
+  border: 1.5px dashed var(--as-border-subtle, #cbd5e1);
+  border-radius: var(--saas-radius-lg);
+  color: var(--as-muted, #64748b);
+}
+.saas-empty-state .saas-empty-icon {
+  font-size: 2.2rem;
+  margin-bottom: 8px;
+}
+
+/* Error page layout */
+.saas-error-box {
+  max-width: 560px;
+  margin: 48px auto;
+  text-align: center;
+  padding: 36px 28px;
+}
+.saas-error-code {
+  font-size: 4rem;
+  font-weight: 900;
+  color: var(--as-primary, #0284c7);
+  line-height: 1;
+  margin-bottom: 8px;
+}
+
+/* Clean tabular numbers across data tables */
+.as-table td, .as-table th, table td, table th {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Dark theme adjustments for SaaS elements */
+html[data-as-theme="dark"] .saas-kpi,
+html[data-as-theme="dark"] .saas-flag-card {
+  background: var(--as-surface);
+  border-color: var(--as-border);
+  color: var(--as-text);
+}
+html[data-as-theme="dark"] .saas-role-chip {
+  background: #0f172a;
+  border-color: #475569;
+  color: #e2e8f0;
+}
+html[data-as-theme="dark"] .saas-lang-switch {
+  background: #0f172a;
+  border-color: #475569;
+}
+html[data-as-theme="dark"] .saas-lang-switch a {
+  color: #bae6fd;
+}
+html[data-as-theme="dark"] .saas-lang-switch a.is-active {
+  background: #0284c7;
+  color: #fff;
+}
+
+/* Ensure fixed floating Study Assistant button never covers bottom card links */
+.as-container {
+  padding-bottom: 88px;
+}

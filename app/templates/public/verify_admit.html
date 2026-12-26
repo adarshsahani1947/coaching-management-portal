@@ -1,0 +1,40 @@
+{% extends "layout/base.html" %}
+{% block title %}Admit Card Verification — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-card" style="max-width:680px;margin:0 auto;">
+  {% if admit %}
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
+      <h1 style="margin:0;font-size:1.3rem;">✅ Verified Exam Admit Card</h1>
+      <span class="as-badge as-badge-success">VALID</span>
+    </div>
+    <p class="as-page-sub" style="margin-bottom:16px;">Privacy-safe public verification record from {{ cfg.INSTITUTE_FULL_NAME }}.</p>
+    <table class="as-table" style="margin-bottom:16px;">
+      <tr><th>Exam</th><td><strong>{{ admit.exam_name }}</strong> ({{ admit.academic_session }})</td></tr>
+      <tr><th>Exam Roll Number</th><td><strong>{{ admit.exam_roll_number }}</strong></td></tr>
+      <tr><th>Candidate Name</th><td>{{ admit.student_name }}</td></tr>
+      <tr><th>Admission No</th><td>{{ admit.admission_number or '-' }}</td></tr>
+      <tr><th>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</th><td>{{ admit.school_class or '-' }} / {{ admit.batch or '-' }}</td></tr>
+      <tr><th>Seat / Hall</th><td>{{ admit.seat_no or '-' }} / {{ admit.room_no or 'TBA' }}</td></tr>
+    </table>
+    {% if subjects %}
+    <h3>Scheduled Exam Timetable</h3>
+    <table class="as-table">
+      <thead><tr><th>Subject</th><th>Date</th><th>Timing</th><th>Room</th></tr></thead>
+      <tbody>
+        {% for s in subjects %}
+        <tr>
+          <td>{{ s.subject_name }}</td>
+          <td>{{ s.exam_date or 'TBA' }}</td>
+          <td>{{ s.start_time }}{% if s.end_time %} – {{ s.end_time }}{% endif %}</td>
+          <td>{{ s.room_no or '-' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  {% else %}
+    <h1>❌ Admit Card Not Found</h1>
+    <p>No valid Admit Card matches verification code <code>{{ token }}</code>.</p>
+  {% endif %}
+</div>
+{% endblock %}

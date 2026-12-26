@@ -1,0 +1,76 @@
+/* ==========================================================================
+   Coaching Management Portal — Allowlisted Color Presets (`theme_presets.css`)
+   Zero arbitrary user CSS; only safe named presets are activated.
+   ========================================================================== */
+
+html[data-as-preset="sky"] {
+  --as-primary: #0284c7;
+  --as-primary-dark: #0369a1;
+  --as-primary-deep: #0c4a6e;
+  --as-secondary: #0f766e;
+  --as-accent: #38bdf8;
+  --as-navy-top: #e0f2fe;
+  --as-navy-bot: #38bdf8;
+  --as-banner-text: #0c4a6e;
+  --as-border: #bae6fd;
+}
+
+html[data-as-preset="indigo"] {
+  --as-primary: #4f46e5;
+  --as-primary-dark: #4338ca;
+  --as-primary-deep: #312e81;
+  --as-secondary: #0d9488;
+  --as-accent: #818cf8;
+  --as-navy-top: #e0e7ff;
+  --as-navy-bot: #818cf8;
+  --as-banner-text: #1e1b4b;
+  --as-border: #c7d2fe;
+}
+
+html[data-as-preset="emerald"] {
+  --as-primary: #059669;
+  --as-primary-dark: #047857;
+  --as-primary-deep: #064e3b;
+  --as-secondary: #0284c7;
+  --as-accent: #34d399;
+  --as-navy-top: #d1fae5;
+  --as-navy-bot: #34d399;
+  --as-banner-text: #064e3b;
+  --as-border: #a7f3d0;
+}
+
+html[data-as-preset="slate"] {
+  --as-primary: #334155;
+  --as-primary-dark: #1e293b;
+  --as-primary-deep: #0f172a;
+  --as-secondary: #0284c7;
+  --as-accent: #64748b;
+  --as-navy-top: #e2e8f0;
+  --as-navy-bot: #94a3b8;
+  --as-banner-text: #0f172a;
+  --as-border: #cbd5e1;
+}
+
+html[data-as-preset="amber"] {
+  --as-primary: #b45309;
+  --as-primary-dark: #92400e;
+  --as-primary-deep: #78350f;
+  --as-secondary: #0f766e;
+  --as-accent: #f59e0b;
+  --as-navy-top: #fef3c7;
+  --as-navy-bot: #fbbf24;
+  --as-banner-text: #78350f;
+  --as-border: #fde68a;
+}
+
+html[data-as-preset="rose"] {
+  --as-primary: #be123c;
+  --as-primary-dark: #9f1239;
+  --as-primary-deep: #881337;
+  --as-secondary: #0369a1;
+  --as-accent: #fb7185;
+  --as-navy-top: #ffe4e6;
+  --as-navy-bot: #fb7185;
+  --as-banner-text: #881337;
+  --as-border: #fecdd3;
+}

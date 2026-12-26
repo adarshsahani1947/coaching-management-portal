@@ -1,0 +1,27 @@
+/* ==========================================================================
+   Coaching Management Portal — Light Theme (`static/css/themes/light.css`)
+   ========================================================================== */
+
+html[data-as-theme="light"] {
+  --as-bg: #f8fafc;
+  --as-bg-grad-end: #f1f5f9;
+  --as-surface: #ffffff;
+  --as-surface-alt: #f8fafc;
+  --as-sidebar-bg: #ffffff;
+  --as-sidebar-text: #0f172a;
+  --as-border: #cbd5e1;
+  --as-border-subtle: #e2e8f0;
+  --as-text: #0f172a;
+  --as-muted: #475569;
+  --as-banner-text: #0f172a;
+  --as-shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
+}
+
+html[data-as-theme="original"] {
+  --as-bg: #f0f9ff;
+  --as-bg-grad-end: #f8fafc;
+  --as-surface: #ffffff;
+  --as-surface-alt: #f0f9ff;
+  --as-text: #0f172a;
+  --as-muted: #475569;
+}

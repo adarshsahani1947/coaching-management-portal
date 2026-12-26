@@ -1,0 +1,53 @@
+{% extends "layout/base.html" %}
+{% block title %}Admit Cards & Seating Roll Numbers — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🪪 Exam Admit Cards ({{ pager.total }})</h1>
+    <p class="as-page-sub">Unique pure-numeric Exam Roll Numbers based on randomized seating plan &bull; 15 records/page with 5-min cached search.</p>
+  </div>
+  {% if selected_exam_id %}
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_exam_seating_plan_print', exam_id=selected_exam_id) }}" target="_blank">🪑 Seating Plan</a>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_exam_offline_roster_print', exam_id=selected_exam_id) }}" target="_blank">✍️ Offline Roster</a>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_admit_cards_print', exam_id=selected_exam_id, per_page=1) }}" target="_blank">🖨️ 1/Pg</a>
+    <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_admit_cards_print', exam_id=selected_exam_id, per_page=2) }}" target="_blank">🖨️ 2/Pg</a>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_admit_cards_print', exam_id=selected_exam_id, per_page=3) }}" target="_blank">🖨️ 3/Pg</a>
+  </div>
+  {% endif %}
+</div>
+<div class="as-card">
+  <form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+    <select name="exam_id" onchange="this.form.submit()" style="padding:8px 10px;border:1px solid var(--border-subtle);border-radius:8px;">
+      {% for e in exams %}<option value="{{ e.id }}" {{ 'selected' if e.id == selected_exam_id else '' }}>{{ e.name }} ({{ e.status }})</option>{% endfor %}
+    </select>
+    <input name="q" value="{{ search_q }}" placeholder="🔍 Typo-search candidate, roll, or room..." style="flex:1;min-width:200px;padding:8px 10px;border:1px solid var(--border-subtle);border-radius:8px;" />
+    <button type="submit" class="as-btn as-btn-primary as-btn-sm">Search</button>
+  </form>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Student</th><th>Adm No</th><th>Numeric Exam Roll No</th><th>Room / Seat</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for r in admit_rows %}
+        <tr>
+          <td><strong>{{ r.name }}</strong> ({{ r.school_class }}{% if r.gender %}, {{ r.gender }}{% endif %})</td>
+          <td>{{ r.admission_number }}</td>
+          <td><strong style="font-family:monospace;color:#0369a1;">{{ r.exam_roll_number or 'Pending Seating / Release' }}</strong></td>
+          <td>{{ r.room_no or '-' }} / {{ r.seat_no or '-' }}</td>
+          <td style="display:flex;gap:5px;flex-wrap:wrap;">
+            {% if selected_exam_id %}
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_admit_cards_print', exam_id=selected_exam_id, student_id=r.student_id) }}" target="_blank">Print</a>
+            {% set _awa_msg = '🪪 Exam Admit Card — ' ~ cfg.INSTITUTE_NAME ~ '\nCandidate: ' ~ r.name ~ ' (Adm #' ~ (r.admission_number or '-') ~ ')\nClass: ' ~ (r.school_class or '-') ~ '\nNumeric Roll No: ' ~ (r.exam_roll_number or 'Pending') ~ '\nRoom / Seat: ' ~ (r.room_no or '-') ~ ' / ' ~ (r.seat_no or '-') %}
+            <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" data-wa-phone="{{ r.phone or '' }}" data-wa-text="{{ _awa_msg }}" onclick="CMPUI.shareWhatsApp({phone:this.dataset.waPhone,text:this.dataset.waText})">💬 WhatsApp</button>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" style="color:var(--as-muted);">No matching candidates found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "layout/_pagination.html" %}
+</div>
+{% endblock %}

@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Notice-Board Seating Plan — {{ plan.exam.name }}</title>
+  <link rel="stylesheet" href="{{ static_v('css/core/tokens.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/core/base.css') }}" />
+  <style>
+    body { background: #f8fafc; padding: 18px; }
+    .nb-page {
+      background: #ffffff;
+      border: 2px solid #0284c7;
+      border-radius: 14px;
+      padding: 20px 22px;
+      max-width: 1020px;
+      margin: 0 auto 24px;
+      page-break-after: always;
+    }
+    .nb-page:last-child { page-break-after: auto; }
+    .nb-header {
+      background: linear-gradient(135deg, #0c4a6e, #0284c7);
+      color: #ffffff;
+      padding: 14px 18px;
+      border-radius: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .nb-header h1, .nb-header h2 { margin: 0; color: #ffffff; font-size: 1.25rem; }
+    .nb-meta { font-size: 0.84rem; color: #e0f2fe; }
+    .nb-roll-banner {
+      background: #f0f9ff;
+      border: 1px solid #38bdf8;
+      border-radius: 9px;
+      padding: 10px 14px;
+      font-size: 0.9rem;
+      font-weight: 800;
+      color: #0c4a6e;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .nb-grid { display: grid; gap: 7px; margin-bottom: 16px; }
+    .nb-bench {
+      border: 1.4px solid #38bdf8;
+      border-radius: 8px;
+      padding: 6px 7px;
+      background: #f0f9ff;
+      font-size: 0.72rem;
+      line-height: 1.3;
+    }
+    .nb-bench.is-empty { background: #f8fafc; border-style: dashed; border-color: #cbd5e1; color: #94a3b8; }
+    .nb-seat-slot {
+      background: #ffffff;
+      border: 1px solid #bae6fd;
+      border-radius: 6px;
+      padding: 4px 5px;
+      margin-top: 4px;
+    }
+    .nb-seat-slot.is-female { background: #fdf2f8; border-color: #f9a8d4; }
+    .nb-roll { font-family: ui-monospace, Menlo, monospace; font-weight: 800; font-size: 0.8rem; color: #0369a1; }
+    @media print {
+      * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+      body { background: #fff; padding: 0; }
+      .nb-page { border: 1.5px solid #0284c7; border-radius: 0; margin: 0; max-width: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="as-no-print" style="max-width:1020px;margin:0 auto 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+    <div>
+      <strong>🪑 Notice-Board Seating Plan Ready</strong> &mdash; {{ plan.rooms|length }} room(s), {{ plan.total_assigned }} candidate(s)
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="as-btn as-btn-primary" onclick="window.print()">🖨️ Print Master + Room Charts</button>
+      {% if bench_slips_url %}
+      <a class="as-btn as-btn-secondary" href="{{ bench_slips_url }}" target="_blank">🏷️ Bench Roll Slips</a>
+      {% endif %}
+      {% if offline_roster_url %}
+      <a class="as-btn as-btn-secondary" href="{{ offline_roster_url }}" target="_blank">✍️ Open Offline Sign-In Roster</a>
+      {% endif %}
+      <button type="button" class="as-btn as-btn-outline" onclick="window.close()">Close</button>
+    </div>
+  </div>
+
+  <!-- PAGE 1: MASTER ROOM DIRECTORY (PASTE ON MAIN NOTICE BOARD) -->
+  <section class="nb-page">
+    <div class="nb-header">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:44px;height:44px;border-radius:8px;background:#fff;padding:2px;object-fit:cover;" onerror="this.style.display='none'" />
+        <div>
+          <h1>{{ cfg.INSTITUTE_FULL_NAME }}</h1>
+          <div class="nb-meta">EXAMINATION SEATING PLAN &mdash; MASTER ROOM DIRECTORY (NOTICE BOARD COPY)</div>
+        </div>
+      </div>
+      <div style="text-align:right;">
+        <div style="font-weight:800;">{{ plan.exam.name }}</div>
+        <div class="nb-meta">Session: {{ plan.exam.academic_session }} &bull; Date: {{ plan.exam.exam_date or 'As Scheduled' }}</div>
+      </div>
+    </div>
+
+    <div class="nb-roll-banner">
+      <span>Classes: {{ plan.target_classes|join(', ') if plan.target_classes else 'All Classes' }}</span>
+      <span>Policy: {{ (plan.exam.gender_policy or 'mixed_gender').replace('_', ' ')|title }} &bull; {{ (plan.exam.seating_mode or 'shuffled').replace('_', ' ')|title }}</span>
+      <span>Total Seated: {{ plan.total_assigned }}</span>
+    </div>
+
+    <table class="as-table">
+      <thead>
+        <tr>
+          <th>Room No</th>
+          <th>Room Name</th>
+          <th>Bench Layout</th>
+          <th>Numeric Exam Roll Range</th>
+          <th>Classes Seated</th>
+          <th>Gender</th>
+          <th>Seated / Cap</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for rv in plan.rooms %}
+        <tr>
+          <td><strong>{{ rv.room_no }}</strong></td>
+          <td>{{ rv.room.room_name or rv.room_no }}</td>
+          <td>{{ rv.bench_rows }}R &times; {{ rv.bench_cols }}C ({{ rv.seats_per_bench }}/bench)</td>
+          <td><strong style="font-family:monospace;font-size:0.95rem;color:#0369a1;">{{ rv.roll_start }} &mdash; {{ rv.roll_end }}</strong></td>
+          <td>{% for ck, cv in rv.class_counts.items() %}{{ ck }} ({{ cv }}){% if not loop.last %}, {% endif %}{% endfor %}</td>
+          <td>F: {{ rv.female_count }} | M: {{ rv.male_count }}{% if rv.other_count %} | O: {{ rv.other_count }}{% endif %}</td>
+          <td><strong>{{ rv.count }}</strong> / {{ rv.room.capacity }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:flex-end;font-size:0.78rem;color:#475569;">
+      <span>* Candidates must check their Numeric Exam Roll Number on their Admit Card and report to the allotted Room 15 minutes before the examination.</span>
+      <div style="text-align:center;">
+        {% if principal_signature_path %}
+        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" style="max-height:36px;display:block;margin:0 auto 2px;" />
+        {% endif %}
+        <div style="border-top:1px solid #334155;padding-top:3px;min-width:150px;font-weight:800;color:#0f172a;">Principal / Controller of Exams</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ONE A4 PAGE PER ROOM: MULTI-SEAT VISUAL BENCH GRID (DOOR NOTICE BOARD CHART) -->
+  {% for rv in plan.rooms %}
+  <section class="nb-page">
+    <div class="nb-header">
+      <div>
+        <h2>🏛️ {{ rv.room_no if (rv.room_no or '').lower().startswith('room') else 'ROOM ' ~ rv.room_no }} &mdash; {{ rv.room.room_name or rv.room_no }}</h2>
+        <div class="nb-meta">{{ cfg.INSTITUTE_FULL_NAME }} &bull; {{ plan.exam.name }} ({{ plan.exam.academic_session }})</div>
+      </div>
+      <div style="text-align:right;">
+        <div style="font-weight:800;">Candidates: {{ rv.count }} ({{ rv.seats_per_bench }}/Bench)</div>
+        <div class="nb-meta">F: {{ rv.female_count }} | M: {{ rv.male_count }}</div>
+      </div>
+    </div>
+
+    <div class="nb-roll-banner">
+      <span>📌 Room Roll Range: {{ rv.roll_start }} &rarr; {{ rv.roll_end }}</span>
+      <span>Classes: {% for ck, cv in rv.class_counts.items() %}{{ ck }} ({{ cv }}){% if not loop.last %}, {% endif %}{% endfor %}</span>
+    </div>
+
+    <div style="text-align:center;font-weight:800;font-size:0.8rem;color:#0369a1;background:#e0f2fe;padding:5px;border-radius:6px;margin-bottom:8px;">
+      ▲ BLACKBOARD / INVIGILATOR DESK (FRONT OF ROOM) ▲
+    </div>
+
+    <div class="nb-grid" style="grid-template-columns:repeat({{ rv.bench_cols }}, minmax(0, 1fr));">
+      {% for r_idx in range(rv.bench_rows) %}
+        {% for c_idx in range(rv.bench_cols) %}
+          {% set occupants = rv.bench_grid[r_idx][c_idx] %}
+          {% if occupants %}
+          <div class="nb-bench">
+            <div style="font-weight:800;color:#0369a1;font-size:0.7rem;">Bench R{{ r_idx + 1 }}C{{ c_idx + 1 }}</div>
+            {% for seat in occupants %}
+            {% set is_fem = (seat.gender_snapshot or seat.gender or '')|lower in ('female', 'f') %}
+            <div class="nb-seat-slot {{ 'is-female' if is_fem else '' }}">
+              <div style="display:flex;justify-content:space-between;">
+                <span class="nb-roll">{{ seat.exam_roll_number }}</span>
+                <span style="font-weight:700;color:#64748b;">{{ seat.seat_no }}</span>
+              </div>
+              <div style="font-weight:800;color:#0f172a;">{{ (seat.name or '')[:18] }}</div>
+              <div style="color:#475569;font-size:0.68rem;">{{ seat.school_class }}{% if seat.gender %} &bull; {{ seat.gender[:1] }}{% endif %}</div>
+            </div>
+            {% endfor %}
+          </div>
+          {% else %}
+          <div class="nb-bench is-empty">
+            <div>Bench R{{ r_idx + 1 }}C{{ c_idx + 1 }}</div>
+            <div>Empty</div>
+          </div>
+          {% endif %}
+        {% endfor %}
+      {% endfor %}
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:18px;font-size:0.8rem;font-weight:700;color:#334155;">
+      <span>Invigilator Signature: _______________________</span>
+      <div style="text-align:center;">
+        {% if principal_signature_path %}
+        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" style="max-height:34px;display:block;margin:0 auto 2px;" />
+        {% endif %}
+        <div style="border-top:1px solid #334155;padding-top:3px;min-width:150px;">Controller of Examinations</div>
+      </div>
+    </div>
+  </section>
+  {% endfor %}
+</body>
+</html>

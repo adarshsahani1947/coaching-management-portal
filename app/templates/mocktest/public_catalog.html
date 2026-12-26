@@ -1,0 +1,51 @@
+{% extends "layout/base.html" %}
+{% from "components/ui.html" import empty_state %}
+{% block title %}Online Mock Tests — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="auth-hero-card" style="margin-bottom:22px;">
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;">
+    <div>
+      <h1 style="margin:0 0 6px;">Online CBT Mock Test Series</h1>
+      <p style="margin:0;">Bilingual (English / हिन्दी) competitive exams with server-authoritative timers — open to Registered &amp; Walk-In Guests.</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a class="cmp-btn cmp-btn-mint" href="{{ url_for('mocktest.guest_exam_entry') }}">🎯 Guest Exam Entry</a>
+      {% if actor %}
+        <a class="cmp-btn cmp-btn-secondary" href="{{ url_for('mocktest.student_dashboard') }}">My Test Hub</a>
+      {% else %}
+        <a class="cmp-btn cmp-btn-secondary" href="{{ url_for('public.portal_home', role='student') }}">Sign In</a>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="cmp-card">
+  <div class="cmp-card-title"><h2>Published Tests ({{ tests|length }})</h2></div>
+  {% if tests %}
+  <div class="cbt-series-grid">
+    {% for t in tests %}
+    <div class="cbt-series-card">
+      <div class="cbt-series-head">
+        <span class="cbt-series-icon">{{ (t.subject or 'T')[:1]|upper }}</span>
+        <span class="cmp-badge cmp-badge-primary">{{ t.duration_sec // 60 }} Mins</span>
+      </div>
+      <div class="cbt-series-body">
+        <div style="font-size:0.74rem;font-weight:700;color:var(--primary);text-transform:uppercase;">{{ t.subject or 'General' }}</div>
+        <h3 style="margin:0;font-size:1rem;">{{ t.title }}</h3>
+        <div style="font-size:0.82rem;color:var(--text-secondary);">{{ t.total_questions }} Qs &bull; {{ t.total_marks|int }} Marks</div>
+        <div style="margin-top:auto;">
+          {% if actor %}
+            <a class="cmp-btn cmp-btn-primary" style="width:100%;" href="{{ url_for('mocktest.pre_exam_instructions', test_id=t.id) }}">Start Test →</a>
+          {% else %}
+            <a class="cmp-btn cmp-btn-primary" style="width:100%;" href="{{ url_for('mocktest.guest_exam_entry') }}">Attempt via Guest Portal →</a>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+    {{ empty_state('No Published Mock Tests', 'Check back soon for new competitive practice tests.', '📝') }}
+  {% endif %}
+</div>
+{% endblock %}

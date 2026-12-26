@@ -1,0 +1,68 @@
+{% extends "layout/base.html" %}
+{% block title %}Student ID Card — {{ student.name }}{% endblock %}
+{% block content %}
+<div class="as-no-print as-page-head">
+  <div>
+    <h1>🪪 Student Digital ID Card</h1>
+    <p class="as-page-sub">{{ student.name }} &bull; Admission #{{ student.admission_number or '-' }}</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <button type="button" class="as-btn as-btn-primary" onclick="window.print()">🖨️ Print ID Card</button>
+    <button type="button" class="as-btn as-btn-outline" onclick="window.history.back()">&larr; Back</button>
+  </div>
+</div>
+
+<div style="display:flex;justify-content:center;padding:12px 0;">
+  <div class="as-card" style="width:100%;max-width:440px;padding:0;overflow:hidden;border:2px solid #0284c7;page-break-inside:avoid;">
+    <div style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;padding:14px 18px;border-bottom:2px solid #0369a1;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:36px;height:36px;border-radius:7px;background:#fff;padding:2px;object-fit:cover;" onerror="this.style.display='none'" />
+        <div>
+          <div style="font-size:1.02rem;font-weight:900;">{{ cfg.INSTITUTE_NAME }}</div>
+          <div style="font-size:0.72rem;font-weight:600;color:#e0f2fe;">{{ cfg.INSTITUTE_FULL_NAME }}</div>
+        </div>
+      </div>
+      <span class="as-badge" style="background:#0c4a6e;color:#e0f2fe;">STUDENT ID</span>
+    </div>
+
+    <div style="padding:18px;background:#fff;">
+      <div style="display:flex;gap:16px;align-items:center;margin-bottom:14px;">
+        <div style="width:88px;height:102px;border-radius:10px;border:2px solid #bae6fd;background:#f0f9ff;display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;">
+          {% if student.photo %}
+            <img src="{{ url_for('public.serve_private_media', filename=student.photo) }}" alt="{{ student.name }}" style="width:100%;height:100%;object-fit:cover;" />
+          {% else %}
+            <div style="font-size:2rem;font-weight:900;color:#0284c7;">{{ (student.name or 'S')[:1] }}</div>
+          {% endif %}
+        </div>
+        <div style="flex:1;">
+          <div style="font-size:1.12rem;font-weight:900;color:#0f172a;margin-bottom:4px;">{{ student.name }}</div>
+          <div style="font-size:0.84rem;"><strong>{{ cfg.CLASS_LABEL }}:</strong> {{ student.school_class or '-' }} &bull; <strong>{{ cfg.GROUP_LABEL }}:</strong> {{ student.batch or '-' }}</div>
+          <div style="font-size:0.84rem;"><strong>Admission No:</strong> {{ student.admission_number or '-' }}</div>
+          <div style="font-size:0.84rem;"><strong>Roll No:</strong> {{ student.roll_number or '-' }} &bull; <strong>Session:</strong> {{ student.academic_session or default_academic_session }}</div>
+          {% if student.dob %}<div style="font-size:0.82rem;"><strong>DOB:</strong> {{ student.dob }}</div>{% endif %}
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid #e2e8f0;padding-top:12px;font-size:0.8rem;">
+        <div>
+          <div><strong>Father:</strong> {{ student.father_name or '-' }}</div>
+          <div><strong>Mobile:</strong> {{ student.phone|priv_phone(student, is_self|default(false)) if student.phone else '-' }}</div>
+          <div><strong>Address:</strong> {{ student.post_office or student.address_line or '-' }}{% if student.district %}, {{ student.district }}{% endif %}</div>
+          {% if student.postal_code %}<div><strong>{{ cfg.POSTAL_CODE_LABEL }}:</strong> {{ student.postal_code }}</div>{% endif %}
+        </div>
+        <div style="flex-shrink:0;">{{ qr_svg|safe }}</div>
+      </div>
+    </div>
+
+    <div style="background:#f0f9ff;padding:8px 16px;border-top:1px solid #bae6fd;display:flex;justify-content:space-between;align-items:flex-end;gap:10px;font-size:0.72rem;color:#0c4a6e;font-weight:700;">
+      <span>{{ cfg.INSTITUTE_PHONE or cfg.SUITE_NAME }}<br><small style="font-weight:600;color:#475569;">Authorized Identity Card</small></span>
+      <div style="text-align:center;">
+        {% if principal_signature_path %}
+        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" style="max-height:30px;max-width:110px;object-fit:contain;display:block;margin:0 auto 2px;" />
+        {% endif %}
+        <div style="border-top:1px solid #0284c7;padding-top:2px;font-size:0.68rem;">Principal / Authorized Signatory</div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

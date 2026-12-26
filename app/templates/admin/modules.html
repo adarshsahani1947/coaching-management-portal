@@ -1,0 +1,111 @@
+{% extends "layout/base.html" %}
+{% block title %}Services & Modules — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>⚙️ Modular Services Control Panel</h1>
+    <p class="as-page-sub">Enable or disable modules dynamically. Changes take effect immediately across Web portals and APIs.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <form method="POST" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="preset_fee_only" />
+      <button type="submit" class="as-btn as-btn-outline">💳 Fee-Only Mode Preset</button>
+    </form>
+    <form method="POST" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="preset_enable_all" />
+      <button type="submit" class="as-btn as-btn-secondary">✅ Enable All Modules</button>
+    </form>
+  </div>
+</div>
+
+<div class="as-card" style="padding:14px 18px;">
+  <h2 style="margin-bottom:8px;">📄 Server Configuration Files Status</h2>
+  <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:0.86rem;">
+    <div>
+      <code>config/institute.cfg</code>:
+      {% if config_status.institute_cfg_exists %}
+        <span class="as-badge as-badge-success">Configured</span>
+      {% else %}
+        <span class="as-badge as-badge-warning">Using Example Defaults</span>
+      {% endif %}
+    </div>
+    <div>
+      <code>config/secrets.cfg</code>:
+      {% if config_status.secrets_cfg_exists %}
+        <span class="as-badge as-badge-success">Configured</span>
+      {% else %}
+        <span class="as-badge as-badge-warning">Not Created Yet</span>
+      {% endif %}
+    </div>
+  </div>
+  {% if not config_status.institute_cfg_exists or not config_status.secrets_cfg_exists %}
+  <p style="margin:8px 0 0;font-size:0.8rem;color:var(--as-muted);">
+    First-time deployment tip: copy <code>config/institute.example.cfg</code> &rarr; <code>config/institute.cfg</code> and <code>config/secrets.example.cfg</code> &rarr; <code>config/secrets.cfg</code> on your server and fill in your real institute details and secrets (both files are gitignored so <code>git pull</code> never overwrites them).
+  </p>
+  {% endif %}
+</div>
+
+<form method="POST" class="as-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="save_modules" />
+
+  <h2>Active Institute Modules</h2>
+  <div class="as-grid as-grid-2" style="margin-bottom:20px;">
+    {% for m in module_defs %}
+    <label class="as-switch-card">
+      <div>
+        <div style="font-weight:800;">{{ m.icon }} {{ m.title }}</div>
+        <div style="font-size:0.8rem;color:var(--as-muted);">{{ m.description }}</div>
+      </div>
+      <input type="checkbox" name="{{ m.key }}" value="1" {{ 'checked' if settings.get(m.key) else '' }} />
+    </label>
+    {% endfor %}
+  </div>
+
+  <h2>Receipt &amp; Registration Defaults</h2>
+  <div class="as-grid as-grid-2" style="margin-bottom:16px;">
+    <div class="as-field">
+      <label for="receiptLayout">Default Candidate Copy A4 Print Layout</label>
+      <select id="receiptLayout" name="receipt_layout">
+        <option value="1up" {{ 'selected' if settings.get('receipt_layout') == '1up' else '' }}>1 per A4 Sheet (1-up Full Page Official Receipt)</option>
+        <option value="2up" {{ 'selected' if settings.get('receipt_layout') == '2up' else '' }}>2 per A4 Sheet (2-up Candidate Copy)</option>
+        <option value="3up" {{ 'selected' if settings.get('receipt_layout') == '3up' else '' }}>3 per A4 Sheet (3-up Paper-Saving Candidate Copy)</option>
+      </select>
+    </div>
+    <label class="as-switch-card">
+      <div>
+        <div style="font-weight:700;">Require Mandatory OTP on Self-Registration</div>
+        <div style="font-size:0.78rem;color:var(--as-muted);">Enforces 6-digit OTP verification for new student/teacher signups</div>
+      </div>
+      <input type="hidden" name="present_require_reg_otp" value="1" />
+      <input type="checkbox" name="require_reg_otp" value="1" {{ 'checked' if settings.get('require_reg_otp') else '' }} />
+    </label>
+    <label class="as-switch-card">
+      <div>
+        <div style="font-weight:700;">Auto-Archive Digital Office Copy PDF</div>
+        <div style="font-size:0.78rem;color:var(--as-muted);">Save a separate Office Copy PDF per fee transaction</div>
+      </div>
+      <input type="hidden" name="present_auto_archive_office_copy" value="1" />
+      <input type="checkbox" name="auto_archive_office_copy" value="1" {{ 'checked' if settings.get('auto_archive_office_copy') else '' }} />
+    </label>
+    <label class="as-switch-card">
+      <div>
+        <div style="font-weight:700;">Student Self-Registration Open</div>
+      </div>
+      <input type="hidden" name="present_student_registration_open" value="1" />
+      <input type="checkbox" name="student_registration_open" value="1" {{ 'checked' if settings.get('student_registration_open') else '' }} />
+    </label>
+    <label class="as-switch-card">
+      <div>
+        <div style="font-weight:700;">Faculty Self-Registration Open</div>
+      </div>
+      <input type="hidden" name="present_teacher_registration_open" value="1" />
+      <input type="checkbox" name="teacher_registration_open" value="1" {{ 'checked' if settings.get('teacher_registration_open') else '' }} />
+    </label>
+  </div>
+
+  <button type="submit" class="as-btn as-btn-primary">💾 Save Module &amp; Service Settings</button>
+</form>
+{% endblock %}

@@ -1,0 +1,126 @@
+{% extends "layout/base.html" %}
+{% block title %}Faculty Attendance (Instant Auto-Save) — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🗓️ Faculty Attendance</h1>
+    <p class="as-page-sub">{% if view_mode == 'monthly' %}Monthly Summary: {{ month_names[rep_month - 1] }} {{ rep_year }}{% else %}Daily Register: {{ att_date }} &bull; Click P / A / L / H to auto-save immediately{% endif %}</p>
+  </div>
+  <div class="as-tabs" style="margin:0;">
+    <a class="as-tab {{ 'is-active' if view_mode == 'daily' else '' }}" href="{{ url_for('admin.admin_faculty_attendance', view='daily', date=att_date) }}">📅 Daily Marking</a>
+    <a class="as-tab {{ 'is-active' if view_mode == 'monthly' else '' }}" href="{{ url_for('admin.admin_faculty_attendance', view='monthly', year=rep_year, month=rep_month) }}">📊 Monthly Report</a>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_faculty_payouts') }}">💵 Payouts</a>
+  </div>
+</div>
+
+{% if view_mode == 'monthly' %}
+<div class="as-card">
+  <form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+    <input type="hidden" name="view" value="monthly" />
+    <select name="month" style="padding:8px 10px;border:1px solid var(--border-subtle);border-radius:8px;">
+      {% for m in month_names %}<option value="{{ loop.index }}" {{ 'selected' if loop.index == rep_month else '' }}>{{ m }}</option>{% endfor %}
+    </select>
+    <select name="year" style="padding:8px 10px;border:1px solid var(--border-subtle);border-radius:8px;">
+      {% for yr in year_options %}<option value="{{ yr }}" {{ 'selected' if yr == rep_year else '' }}>{{ yr }}</option>{% endfor %}
+    </select>
+    <button type="submit" class="as-btn as-btn-primary as-btn-sm">Load Monthly Report</button>
+    <button type="button" class="as-btn as-btn-outline as-btn-sm as-no-print" onclick="window.print()">🖨️ Print</button>
+  </form>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Faculty</th><th>Subject</th><th>Present</th><th>Half-Day</th><th>Leave</th><th>Absent</th><th>Marked Days</th><th>Attendance %</th></tr></thead>
+      <tbody>
+        {% for r in monthly_rows %}
+        <tr>
+          <td><strong>{{ r.full_name }}</strong> <small>(@{{ r.username }})</small></td>
+          <td>{{ r.subject }}</td>
+          <td><span class="as-badge as-badge-success">{{ r['Present'] }}</span></td>
+          <td><span class="as-badge as-badge-sky">{{ r['Half-Day'] }}</span></td>
+          <td><span class="as-badge as-badge-warning">{{ r['Leave'] }}</span></td>
+          <td><span class="as-badge as-badge-danger">{{ r['Absent'] }}</span></td>
+          <td>{{ r.total }}</td>
+          <td><strong>{{ r.pct }}%</strong></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" style="color:var(--as-muted);">No active faculty found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% else %}
+<div class="as-card">
+  <form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center;">
+    <input type="hidden" name="view" value="daily" />
+    <input type="date" name="date" value="{{ att_date }}" max="{{ today_iso }}" style="padding:7px 10px;border:1px solid var(--border-subtle);border-radius:8px;" />
+    <button type="submit" class="as-btn as-btn-primary as-btn-sm">Load Date</button>
+    <span style="font-size:0.8rem;color:var(--as-muted);">⚡ Instant auto-save enabled — click any status button below</span>
+  </form>
+
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Faculty</th><th>Subject</th><th>Instant Status (P / A / L / H)</th><th>Remarks</th></tr></thead>
+      <tbody>
+        {% for t in teachers %}
+        {% set rec = att_map.get(t.id) or {} %}
+        {% set st = rec.get('status') or '' %}
+        {% set f_row = 'is-att-present' if st == 'Present' else ('is-att-absent' if st == 'Absent' else ('is-att-leave' if st == 'Leave' else ('is-att-halfday' if st == 'Half-Day' else ''))) %}
+        {% set f_chip = 'is-saved-present' if st == 'Present' else ('is-saved-absent' if st == 'Absent' else ('is-saved-leave' if st == 'Leave' else ('is-saved-halfday' if st == 'Half-Day' else ''))) %}
+        <tr class="{{ f_row }}" id="facRow_{{ t.id }}">
+          <td><strong>{{ t.full_name }}</strong> <small>(@{{ t.username }})</small></td>
+          <td>{{ t.subject }}</td>
+          <td>
+            <div class="as-att-btn-group" data-f-row="{{ t.id }}">
+              <button type="button" class="as-att-btn as-att-btn-p {{ 'is-active' if st == 'Present' else '' }}" onclick="asMarkFaculty({{ t.id }}, 'Present')" title="Present">P</button>
+              <button type="button" class="as-att-btn as-att-btn-a {{ 'is-active' if st == 'Absent' else '' }}" onclick="asMarkFaculty({{ t.id }}, 'Absent')" title="Absent">A</button>
+              <button type="button" class="as-att-btn as-att-btn-l {{ 'is-active' if st == 'Leave' else '' }}" onclick="asMarkFaculty({{ t.id }}, 'Leave')" title="Leave">L</button>
+              <button type="button" class="as-att-btn as-att-btn-h {{ 'is-active' if st == 'Half-Day' else '' }}" onclick="asMarkFaculty({{ t.id }}, 'Half-Day')" title="Half-Day">H</button>
+              <span class="as-save-chip {{ f_chip }}" id="facChip_{{ t.id }}">{{ '✓ ' + st if st else 'Not Marked' }}</span>
+            </div>
+          </td>
+          <td><input id="facRem_{{ t.id }}" value="{{ rec.get('remarks', '') }}" placeholder="Optional remark" style="padding:6px 8px;border:1px solid var(--border-subtle);border-radius:8px;width:100%;" /></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" style="color:var(--as-muted);">No active faculty members.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+function asMarkFaculty(tid, status) {
+  var chip = document.getElementById("facChip_" + tid);
+  var row = document.getElementById("facRow_" + tid);
+  var grp = document.querySelector('[data-f-row="' + tid + '"]');
+  var map = { Present: "P", Absent: "A", Leave: "L", "Half-Day": "H" };
+  var clsMap = { Present: "is-saved-present", Absent: "is-saved-absent", Leave: "is-saved-leave", "Half-Day": "is-saved-halfday" };
+  var rowMap = { Present: "is-att-present", Absent: "is-att-absent", Leave: "is-att-leave", "Half-Day": "is-att-halfday" };
+  if (grp) {
+    grp.querySelectorAll(".as-att-btn").forEach(function(b){ b.classList.toggle("is-active", b.textContent.trim() === map[status]); });
+  }
+  if (row) {
+    row.classList.remove("is-att-present", "is-att-absent", "is-att-leave", "is-att-halfday");
+    if (rowMap[status]) row.classList.add(rowMap[status]);
+  }
+  if (chip) { chip.className = "as-save-chip is-saving"; chip.textContent = "Saving..."; }
+  var remEl = document.getElementById("facRem_" + tid);
+  fetch("{{ url_for('admin.admin_faculty_attendance_mark_one') }}", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ teacher_id: tid, date: "{{ att_date }}", status: status, remarks: remEl ? remEl.value.trim() : "" })
+  }).then(function(r){ return r.json(); }).then(function(d){
+    if (chip) {
+      if (d.ok) {
+        chip.className = "as-save-chip " + (clsMap[status] || "is-saved");
+        chip.textContent = "✓ " + status;
+      } else {
+        chip.className = "as-save-chip is-error";
+        chip.textContent = "⚠ " + (d.error || "Error");
+      }
+    }
+  });
+}
+</script>
+{% endif %}
+{% endblock %}

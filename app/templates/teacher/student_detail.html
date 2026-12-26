@@ -1,0 +1,41 @@
+{% extends "layout/base.html" %}
+{% block title %}Student Profile — {{ student.name }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>{{ student.name }}</h1>
+    <p class="as-page-sub">Admission #{{ student.admission_number }} &bull; {{ student.school_class }} ({{ student.batch }}) &bull; Roll {{ student.roll_number or '-' }}</p>
+  </div>
+</div>
+<div class="as-card">
+  <table class="as-table">
+    <tr><th>Gender / DOB</th><td>{{ student.gender or '-' }} &bull; {{ student.dob or '-' }}</td></tr>
+    <tr><th>Father's Name</th><td>{{ student.father_name or '-' }}</td></tr>
+    <tr><th>Mobile</th><td>{{ student.phone_masked or '-' }}</td></tr>
+    <tr><th>Email</th><td>{{ student.email_masked or '-' }}</td></tr>
+    <tr><th>Aadhaar / ID</th><td><code>{{ student.national_id_masked or '-' }}</code></td></tr>
+    <tr><th>Village / Locality</th><td>{{ student.address_line or '-' }}</td></tr>
+    <tr><th>Post Office / Police Station</th><td>{{ student.post_office or '-' }} / {{ student.police_station or '-' }}</td></tr>
+    <tr><th>Block / Subdivision</th><td>{{ student.city_block or '-' }}{% if student.subdivision %} &bull; {{ student.subdivision }}{% endif %}</td></tr>
+    <tr><th>District / State / Country</th><td>{{ student.district or '-' }}, {{ student.state or '-' }}, {{ student.country or '-' }} ({{ student.postal_code or '-' }})</td></tr>
+  </table>
+</div>
+
+{% if perms and perms.can_edit_student %}
+<form method="POST" class="as-card" style="border-top:3px solid var(--as-primary);">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="update_roll" />
+  <h2 style="margin-top:0;">🔢 Update Class Roll Number</h2>
+  <p class="as-page-sub" style="margin-bottom:10px;">
+    Roll Number must remain <strong>unique across {{ student.school_class }} ({{ student.batch or 'All' }})</strong>. Admission Number (<code>#{{ student.admission_number }}</code>) is permanent and cannot be modified by Faculty.
+  </p>
+  <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;">
+    <div class="as-field" style="margin:0;min-width:180px;">
+      <label>New Roll Number *</label>
+      <input name="roll_number" value="{{ student.roll_number or '' }}" required />
+    </div>
+    <button type="submit" class="as-btn as-btn-primary as-btn-sm">💾 Update Roll Number</button>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

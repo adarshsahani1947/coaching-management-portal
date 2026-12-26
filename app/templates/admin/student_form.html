@@ -1,0 +1,200 @@
+{% extends "layout/base.html" %}
+{% block title %}{{ 'Edit Student' if is_edit else 'Enroll Student' }} — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>{{ '✏️ Edit Student Profile' if is_edit else '➕ Enroll New Student' }}</h1>
+    <p class="as-page-sub">Standardized global student registration form with auto-save draft protection &amp; live roll preview.</p>
+  </div>
+  <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_students') }}">&larr; Back to Directory</a>
+</div>
+
+<form method="POST" enctype="multipart/form-data" class="as-card" {% if not is_edit %}data-autosave-key="admin_enroll_student"{% endif %}>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <h2>1. Identity &amp; Account</h2>
+  <div class="as-form-grid">
+    <div class="as-field"><label>Full Name *</label><input name="name" required value="{{ student.get('name', '') }}" /></div>
+    <div class="as-field"><label>Username *</label><input name="username" required value="{{ student.get('username', '') }}" /></div>
+    <div class="as-field">
+      <label>Password {{ '(leave blank to keep)' if is_edit else '*' }}</label>
+      <div class="as-pw-wrap">
+        <input id="asAdmStuPw" name="password" type="password" {{ '' if is_edit else 'required' }} placeholder="{{ 'Leave blank to keep existing' if is_edit else 'Min 6 chars' }}" />
+        <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asAdmStuPw', this)" title="Show/Hide">👁️</button>
+      </div>
+    </div>
+    <div class="as-field"><label>Father's / Guardian's Name</label><input name="father_name" value="{{ student.get('father_name', '') }}" /></div>
+    <div class="as-field"><label>Mother's Name</label><input name="mother_name" value="{{ student.get('mother_name', '') }}" /></div>
+    <div class="as-field">
+      <label>Date of Birth <span id="asDobAgeBadge" class="as-badge as-badge-info" style="display:none;margin-left:6px;"></span></label>
+      <input name="dob" type="date" data-age-target="asDobAgeBadge" value="{{ student.get('dob', '') }}" />
+    </div>
+    <div class="as-field">
+      <label>Gender</label>
+      <select name="gender">
+        <option value="">Select</option>
+        {% for g in ('Male', 'Female', 'Other') %}<option value="{{ g }}" {{ 'selected' if student.get('gender') == g else '' }}>{{ g }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="as-field"><label>Mobile Number (Accepts +91 / 0 / 10 digits)</label><input name="phone" data-mobile-input value="{{ student.get('phone')|format_mobile10 if student.get('phone') else '' }}" /></div>
+    <div class="as-field"><label>Email</label><input name="email" type="email" value="{{ student.get('email', '') }}" /></div>
+    <div class="as-field">
+      <label>Identity Document Type (Optional — Aadhaar NOT Mandatory)</label>
+      <select name="id_type">
+        {% for opt in id_types %}
+        <option value="{{ opt.value }}" {{ 'selected' if student.get('id_type','none') == opt.value else '' }}>{{ opt.label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="as-field"><label>Optional ID Number (Masked &amp; Encrypted if Provided)</label><input name="national_id" value="{{ student.get('national_id_masked') or '' }}" placeholder="Optional — leave blank to skip" /></div>
+  </div>
+
+  <h2 style="margin-top:18px;">2. Academics, Transport &amp; Fees</h2>
+  <div class="as-form-grid">
+    <div class="as-field">
+      <label>{{ cfg.CLASS_LABEL }}</label>
+      <select name="school_class" id="asStuFormClass">
+        <option value="">Select</option>
+        {% for c in class_options %}<option value="{{ c }}" {{ 'selected' if student.get('school_class') == c else '' }}>{{ c }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label>{{ cfg.GROUP_LABEL }}</label>
+      <select name="batch" id="asStuFormBatch">
+        <option value="">Select</option>
+        {% for b in batch_options %}<option value="{{ b }}" {{ 'selected' if student.get('batch') == b else '' }}>{{ b }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="as-field"><label>Academic Session</label><input id="asStuFormSess" name="academic_session" value="{{ student.get('academic_session') or default_academic_session }}" /></div>
+    <div class="as-field">
+      <label>Admission No {{ '(Admin editable if available)' if is_edit else '(Auto-generated uniquely)' }}</label>
+      {% if is_edit %}
+      <input id="asStuFormAdmNo" name="admission_number" maxlength="5" pattern="\d{5}" inputmode="numeric" data-adm5="1" value="{{ student.get('admission_number', '') }}" placeholder="Unique Admission No" />
+      {% else %}
+      <input id="asStuFormAdmNo" value="" placeholder="Auto-fetching next unique Admission No..." readonly style="background:var(--bg-surface-alt);color:#0369a1;font-weight:700;" />
+      {% endif %}
+      <div id="asAdmAvailHint" class="as-field-helper" style="display:none;"></div>
+    </div>
+    <div class="as-field">
+      <label>Class Roll No (Unique per {{ cfg.CLASS_LABEL }}/{{ cfg.GROUP_LABEL }})</label>
+      <input id="asStuFormRollNo" name="roll_number" value="{{ student.get('roll_number', '') }}" placeholder="Auto-fetched on class select" />
+      <div id="asRollAvailHint" class="as-field-helper" style="display:none;"></div>
+    </div>
+    <div class="as-field" style="justify-content:end;">
+      <button type="button" class="as-btn as-btn-outline as-btn-sm" id="asPreviewNextNumsBtn">🔄 Fetch Next Adm &amp; Roll</button>
+    </div>
+    <div class="as-field"><label>Monthly Tuition Fee ({{ currency_symbol }})</label><input name="monthly_fee" type="number" step="0.01" value="{{ student.get('monthly_fee', 0) }}" /></div>
+    <div class="as-field"><label>Admission Date</label><input name="admission_date" type="date" value="{{ student.get('admission_date') or today_iso }}" /></div>
+    <div class="as-field">
+      <label>Status</label>
+      <select name="status">
+        {% for st in ('Active', 'Pending', 'Inactive') %}<option value="{{ st }}" {{ 'selected' if (student.get('status') or 'Active') == st else '' }}>{{ st }}</option>{% endfor %}
+      </select>
+    </div>
+    {% if modules.module_transport and bus_routes %}
+    <div class="as-field">
+      <label>Bus Route</label>
+      <select name="bus_route_id">
+        <option value="">No Transport</option>
+        {% for br in bus_routes %}<option value="{{ br.id }}" {{ 'selected' if student.get('bus_route_id') == br.id else '' }}>{{ br.route_name }} ({{ currency_symbol }}{{ br.monthly_fee }})</option>{% endfor %}
+      </select>
+    </div>
+    <div class="as-field"><label>Bus Stop</label><input name="bus_stop" value="{{ student.get('bus_stop', '') }}" /></div>
+    <div class="as-field"><label>Monthly Bus Fee ({{ currency_symbol }})</label><input name="bus_monthly_fee" type="number" step="0.01" value="{{ student.get('bus_monthly_fee', 0) }}" /></div>
+    {% endif %}
+  </div>
+  <div id="asNextNumsHint" style="font-size:0.82rem;color:#0f766e;font-weight:700;margin-top:4px;"></div>
+
+  <h2 style="margin-top:18px;">3. Global Postal Address</h2>
+  {% set addr_obj = student %}
+  {% include "layout/_address_fields.html" %}
+
+  <h2 style="margin-top:18px;">4. Photo &amp; Document (Optional)</h2>
+  <div class="as-form-grid">
+    <div class="as-field">
+      <label>Student Photo (max 1 MB)</label>
+      <input name="photo" type="file" accept=".jpg,.jpeg,.png,.webp" />
+    </div>
+    <div class="as-field">
+      <label>Identity Document (max 1.5 MB)</label>
+      <input name="id_doc" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" />
+    </div>
+  </div>
+
+  <div style="margin-top:16px;">
+    <button type="submit" class="as-btn as-btn-primary">💾 {{ 'Save Changes' if is_edit else 'Enroll Student' }}</button>
+  </div>
+</form>
+
+<script>
+(function(){
+  const isEdit = {{ 'true' if is_edit else 'false' }};
+  const excludeId = {{ student.get('id') or 0 }};
+  const btn = document.getElementById("asPreviewNextNumsBtn");
+  const hint = document.getElementById("asNextNumsHint");
+  const clsEl = document.getElementById("asStuFormClass");
+  const bchEl = document.getElementById("asStuFormBatch");
+  const sessEl = document.getElementById("asStuFormSess");
+  const admEl = document.getElementById("asStuFormAdmNo");
+  const rollEl = document.getElementById("asStuFormRollNo");
+  const admHint = document.getElementById("asAdmAvailHint");
+  const rollHint = document.getElementById("asRollAvailHint");
+
+  async function fetchNextNumbers(forceFill) {
+    const cls = encodeURIComponent(clsEl?.value || "");
+    const bch = encodeURIComponent(bchEl?.value || "");
+    const sess = encodeURIComponent(sessEl?.value || "");
+    try {
+      const r = await fetch(`{{ url_for('public.api_student_next_numbers') }}?school_class=${cls}&batch=${bch}&academic_session=${sess}`);
+      const d = await r.json();
+      if (d.ok) {
+        if (!isEdit && admEl) {
+          admEl.value = d.admission_number || "";
+        }
+        if (rollEl && (forceFill || (!isEdit && !rollEl.dataset.userEdited))) {
+          if (d.roll_number) rollEl.value = d.roll_number;
+        }
+        if (hint) hint.textContent = `Auto-fetched → Unique Admission #${d.admission_number} | Next Roll #${d.roll_number || 'Select Class'} (${d.academic_session})`;
+      }
+    } catch (_) {}
+  }
+
+  async function checkAvailability() {
+    const adm = isEdit && admEl ? admEl.value.trim() : "";
+    const roll = rollEl ? rollEl.value.trim() : "";
+    const cls = clsEl ? clsEl.value.trim() : "";
+    const bch = bchEl ? bchEl.value.trim() : "";
+    if (!adm && !(roll && cls)) return;
+    try {
+      const url = `{{ url_for('public.api_student_check_availability') }}?admission_number=${encodeURIComponent(adm)}&roll_number=${encodeURIComponent(roll)}&school_class=${encodeURIComponent(cls)}&batch=${encodeURIComponent(bch)}&exclude_id=${excludeId}`;
+      const r = await fetch(url);
+      const d = await r.json();
+      if (d.ok) {
+        if (admHint && typeof d.admission_available === "boolean") {
+          admHint.style.display = "inline-flex";
+          admHint.className = "as-field-helper as-mobile-preview" + (d.admission_available ? "" : " is-error");
+          admHint.textContent = (d.admission_available ? "✓ " : "⚠ ") + d.admission_message;
+          admEl.setCustomValidity(d.admission_available ? "" : d.admission_message);
+        }
+        if (rollHint && typeof d.roll_available === "boolean") {
+          rollHint.style.display = "inline-flex";
+          rollHint.className = "as-field-helper as-mobile-preview" + (d.roll_available ? "" : " is-error");
+          rollHint.textContent = (d.roll_available ? "✓ " : "⚠ ") + d.roll_message;
+          rollEl.setCustomValidity(d.roll_available ? "" : d.roll_message);
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (btn) btn.addEventListener("click", () => fetchNextNumbers(true));
+  if (clsEl) clsEl.addEventListener("change", () => { if (!isEdit) fetchNextNumbers(false); else checkAvailability(); });
+  if (bchEl) bchEl.addEventListener("change", () => { if (!isEdit) fetchNextNumbers(false); else checkAvailability(); });
+  if (sessEl && !isEdit) sessEl.addEventListener("change", () => fetchNextNumbers(false));
+  if (admEl && isEdit) admEl.addEventListener("blur", checkAvailability);
+  if (rollEl) {
+    rollEl.addEventListener("input", () => { rollEl.dataset.userEdited = "1"; rollEl.setCustomValidity(""); });
+    rollEl.addEventListener("blur", checkAvailability);
+  }
+  if (!isEdit) fetchNextNumbers(false);
+})();
+</script>
+{% endblock %}

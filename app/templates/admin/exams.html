@@ -1,0 +1,845 @@
+{% extends "layout/base.html" %}
+{% block title %}Exams, Randomized Seating & Results — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>📝 Exam Management &amp; Seating Console</h1>
+    <p class="as-page-sub">Manage subjects &amp; subject teachers, multi-seat room seating plans, offline sign-in rosters, 1/2/3-up printables, and 4-day marks correction window.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    {% if selected_exam %}
+    <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_exams', view='create') }}">➕ Create New Exam</a>
+    {% endif %}
+    {% if old_exams %}
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_exams', exam_id=selected_exam_id or old_exams[0].id, tab='old') }}">🗂️ Old / Archived Exams ({{ old_exams|length }})</a>
+    {% endif %}
+    {% if modules.module_qr_scan %}
+    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('scanner.exam_scanner', exam_id=selected_exam_id or '') }}">📷 Exam-Day QR Scanner</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if not selected_exam or view_mode == 'create' %}
+<div class="as-card" style="max-width:860px;margin:0 auto 20px;border-top:4px solid var(--as-primary);">
+  <h2>➕ Create New Examination</h2>
+  <p class="as-page-sub" style="margin-bottom:14px;">Select one or multiple classes and optionally auto-create multi-seat exam rooms.</p>
+  <form method="POST" action="{{ url_for('admin.admin_exams') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="create_exam" />
+    <div class="as-form-grid">
+      <div class="as-field"><label>Exam Name *</label><input name="name" required placeholder="e.g. Annual Examination 2026" /></div>
+      <div class="as-field"><label>Exam Type</label><select name="exam_type"><option>Term</option><option>Unit Test</option><option>Final</option><option>Mock Test</option></select></div>
+      <div class="as-field"><label>Academic Session</label><input name="academic_session" value="{{ default_academic_session }}" /></div>
+      <div class="as-field"><label>Start Date</label><input name="exam_date" type="date" value="{{ today_iso }}" /></div>
+      <div class="as-field"><label>End Date</label><input name="exam_end_date" type="date" value="{{ today_iso }}" /></div>
+      <div class="as-field"><label>Pass Percentage (%)</label><input name="pass_percentage" type="number" step="0.5" value="{{ cfg.PASS_PERCENTAGE }}" /></div>
+      <div class="as-field"><label>Post-Publish Change Window (Days)</label><input name="change_window_days" type="number" min="0" max="60" value="4" /></div>
+      <div class="as-field"><label>Auto-Create Rooms (optional)</label><input name="initial_rooms_count" type="number" min="0" max="50" value="4" /></div>
+      <div class="as-field"><label>Seats per Room</label><input name="initial_room_capacity" type="number" min="5" max="200" value="30" /></div>
+      <div class="as-field"><label>Students Per Bench</label><select name="initial_seats_per_bench"><option value="1">1 per bench</option><option value="2" selected>2 per bench</option><option value="3">3 per bench</option></select></div>
+    </div>
+
+    <div class="as-field" style="margin-top:8px;">
+      <label>Target {{ cfg.CLASS_LABEL }}(es) — Check multiple classes for combined shuffled seating (leave unchecked for All Classes)</label>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:6px;background:var(--primary-soft);padding:10px;border:1px solid #bae6fd;border-radius:10px;">
+        {% for c in class_options %}
+        <label style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:0.82rem;cursor:pointer;white-space:nowrap;">
+          <input type="checkbox" name="target_classes[]" value="{{ c }}" /> {{ c }}
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="as-field" style="margin-top:8px;">
+      <label>Initial Stored Subjects (Optional — prevents spelling mismatch &amp; auto-links Subject Teachers)</label>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:6px;background:var(--bg-surface-alt);padding:10px;border:1px solid var(--border-subtle);border-radius:10px;">
+        {% for sub in subject_options %}
+        <label style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:0.82rem;cursor:pointer;white-space:nowrap;">
+          <input type="checkbox" name="initial_subjects[]" value="{{ sub }}" /> {{ sub }}
+        </label>
+        {% endfor %}
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap;">
+        <input name="initial_subject_new" type="text" placeholder="➕ Or type a brand-new subject to add & include (optional)" style="max-width:380px;" />
+        <small style="color:var(--as-muted);">Duplicates like <code>math</code>/<code>PHYSICS</code> auto-match stored names.</small>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
+      <button type="submit" class="as-btn as-btn-primary">🚀 Create Exam &amp; Open Manager</button>
+      {% if active_exams %}
+      <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_exams', exam_id=active_exams[0].id) }}">Cancel &amp; Back to Active Exam</a>
+      {% endif %}
+    </div>
+  </form>
+</div>
+
+{% if old_exams %}
+<div class="as-card" style="max-width:860px;margin:0 auto;">
+  <h2>🗂️ Old / Archived Exams ({{ old_exams|length }})</h2>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Exam</th><th>Session</th><th>Admit Cards</th><th>Results</th><th>Actions</th></tr></thead>
+      <tbody>
+        {% for oe in old_exams %}
+        <tr>
+          <td><strong>{{ oe.name }}</strong></td>
+          <td>{{ oe.academic_session }}</td>
+          <td><span class="as-badge as-badge-{{ 'success' if oe.admit_cards_released else 'muted' }}">{{ 'Released' if oe.admit_cards_released else 'Hidden' }}</span></td>
+          <td><span class="as-badge as-badge-{{ 'success' if oe.results_published else 'muted' }}">{{ 'Published' if oe.results_published else 'Hidden' }}</span></td>
+          <td style="display:flex;gap:5px;flex-wrap:wrap;">
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_exams', exam_id=oe.id) }}">Open</a>
+            <form method="POST" style="display:inline;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="toggle_exam_status" />
+              <input type="hidden" name="exam_id" value="{{ oe.id }}" />
+              <button class="as-btn as-btn-primary as-btn-sm">🔓 Reopen</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% else %}
+{% set ex = selected_exam %}
+<div class="as-card" style="border-top:4px solid var(--as-primary);">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+    <div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <h2 style="margin:0;">{{ ex.name }}</h2>
+        <span class="as-badge as-badge-{{ 'success' if ex.status == 'Active' else 'muted' }}">{{ ex.status }}</span>
+        <span class="as-badge as-badge-{{ 'success' if ex.admit_cards_released else 'warning' }}">Admit: {{ 'RELEASED' if ex.admit_cards_released else 'DRAFT' }}</span>
+        <span class="as-badge as-badge-{{ 'success' if ex.results_published else 'muted' }}">Results: {{ 'PUBLISHED' if ex.results_published else 'DRAFT' }}</span>
+      </div>
+      <div style="font-size:0.84rem;color:var(--as-muted);margin-top:4px;">
+        Session: <strong>{{ ex.academic_session }}</strong> &bull;
+        Classes: <strong>{{ target_classes_list|join(', ') if target_classes_list else 'All Classes' }}</strong> &bull;
+        Eligible: <strong>{{ eligible_count }}</strong> &bull;
+        Subjects: <strong>{{ progress_rows|length }}</strong> &bull;
+        Rooms: <strong>{{ exam_rooms|length }}</strong> &bull;
+        Correction Window: <strong>{{ ex.change_window_days if ex.change_window_days is not none else 4 }} day(s)</strong>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      {% if exams|length > 1 %}
+      <form method="GET" style="display:inline-flex;gap:6px;">
+        <input type="hidden" name="tab" value="{{ active_tab }}" />
+        <select name="exam_id" style="padding:7px 10px;border:1px solid #bae6fd;border-radius:9px;" onchange="this.form.submit()">
+          {% for e in exams %}<option value="{{ e.id }}" {{ 'selected' if e.id == ex.id else '' }}>{{ e.name }} ({{ e.status }})</option>{% endfor %}
+        </select>
+      </form>
+      {% endif %}
+      <form method="POST" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="toggle_admit_release" />
+        <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+        <input type="hidden" name="release" value="{{ '0' if ex.admit_cards_released else '1' }}" />
+        <button type="submit" class="as-btn {{ 'as-btn-outline' if ex.admit_cards_released else 'as-btn-secondary' }} as-btn-sm">{{ '🔒 Hide Admit Cards' if ex.admit_cards_released else '🪪 Release Admit Cards' }}</button>
+      </form>
+      <form method="POST" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="toggle_publish_results" />
+        <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+        <input type="hidden" name="publish" value="{{ '0' if ex.results_published else '1' }}" />
+        <button type="submit" class="as-btn {{ 'as-btn-outline' if ex.results_published else 'as-btn-primary' }} as-btn-sm">{{ 'Unpublish Results' if ex.results_published else '📊 Publish Results' }}</button>
+      </form>
+      <form method="POST" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="toggle_exam_status" />
+        <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+        <button type="submit" class="as-btn as-btn-outline as-btn-sm">{{ '🔓 Reopen' if ex.status == 'Closed' else '📁 Archive / Close' }}</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="as-tabs" style="margin:14px 0 0;padding-top:12px;border-top:1px solid #e2e8f0;">
+    <a class="as-tab {{ 'is-active' if active_tab == 'overview' else '' }}" href="{{ url_for('admin.admin_exams', exam_id=ex.id, tab='overview') }}">1️⃣ Subjects &amp; DB Teachers</a>
+    <a class="as-tab {{ 'is-active' if active_tab == 'seating' else '' }}" href="{{ url_for('admin.admin_exams', exam_id=ex.id, tab='seating') }}">2️⃣ Rooms &amp; Randomized Seating ({{ seating_views.total_assigned if seating_views else 0 }})</a>
+    <a class="as-tab {{ 'is-active' if active_tab == 'marks' else '' }}" href="{{ url_for('admin.admin_exams', exam_id=ex.id, tab='marks') }}">3️⃣ Marks &amp; Change Requests ({{ pending_requests_count }})</a>
+    <a class="as-tab {{ 'is-active' if active_tab == 'exports' else '' }}" href="{{ url_for('admin.admin_exams', exam_id=ex.id, tab='exports') }}">4️⃣ Prints, Report Cards &amp; Exports</a>
+    <a class="as-tab {{ 'is-active' if active_tab == 'old' else '' }}" href="{{ url_for('admin.admin_exams', exam_id=ex.id, tab='old') }}">🗂️ Old Exams ({{ old_exams|length }})</a>
+  </div>
+</div>
+
+<!-- TAB 1: SUBJECTS (ADD + EDIT NAME/TEACHER), DB CLASS TEACHERS & 4-DAY CHANGE WINDOW -->
+{% if active_tab == 'overview' %}
+<div class="as-grid as-grid-2">
+  <div class="as-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+      <h2 style="margin:0;">👨‍🏫 Class Teachers (Auto-Linked from DB)</h2>
+      <form method="POST" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="auto_assign_teachers" />
+        <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+        <button type="submit" class="as-btn as-btn-secondary as-btn-sm">🔄 Auto-Match Teachers</button>
+      </form>
+    </div>
+    {% if class_teachers_db %}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      {% for ct in class_teachers_db %}
+      <div class="as-hub-metric">🏫 <strong>{{ ct.school_class }}</strong>{% if ct.batch %} ({{ ct.batch }}){% endif %}: {{ ct.full_name }} <small>({{ ct.subject }})</small></div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p style="color:var(--as-muted);font-size:0.84rem;margin:0;">No Class Teachers assigned yet. Assign in <a href="{{ url_for('admin.admin_faculty') }}">Faculty Hub</a>.</p>
+    {% endif %}
+  </div>
+
+  <!-- Fixed Post-Publish Marks Change Window Setting -->
+  <form method="POST" class="as-card">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="update_change_window" />
+    <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+    <h2 style="margin-top:0;">⏱️ Post-Publish Marks Change Window</h2>
+    <p style="font-size:0.82rem;color:var(--as-muted);margin-top:0;">Students can submit Marks Change Requests only within this fixed number of days after Results are published (default <strong>4 days</strong>).</p>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+      <input name="change_window_days" type="number" min="0" max="60" value="{{ ex.change_window_days if ex.change_window_days is not none else 4 }}" style="width:90px;padding:7px 10px;border:1px solid var(--border-subtle);border-radius:8px;font-weight:700;" />
+      <span style="font-size:0.84rem;">day(s) after Publish (0 = no limit)</span>
+      <button type="submit" class="as-btn as-btn-primary as-btn-sm">💾 Save Window</button>
+    </div>
+    {% if change_window_info %}
+    <div style="margin-top:8px;font-size:0.8rem;font-weight:700;color:{{ '#15803d' if change_window_info.allowed else '#dc2626' }};">{{ change_window_info.message }}</div>
+    {% endif %}
+  </form>
+</div>
+
+<form method="POST" class="as-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="add_subject" />
+  <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+  <h2>📅 Add Subject to "{{ ex.name }}"</h2>
+  <div class="as-form-grid">
+    <div class="as-field">
+      <label>Subject Name * (Stored Subject / Add New)</label>
+      {% with sp_name='subject_name', sp_id='asExamAddSubWrap', sp_value='', sp_required=true, sp_empty_label='-- Select Stored Subject --', sp_can_add_api=true %}
+      {% include "layout/_subject_picker.html" %}
+      {% endwith %}
+    </div>
+    <div class="as-field"><label>Exam Date *</label><input name="exam_date" type="date" required value="{{ ex.exam_date or today_iso }}" /></div>
+    <div class="as-field"><label>Start Time</label><input name="start_time" type="time" value="10:00" /></div>
+    <div class="as-field"><label>End Time</label><input name="end_time" type="time" value="13:00" /></div>
+    <div class="as-field"><label>Max Marks</label><input name="max_marks" type="number" value="100" /></div>
+    <div class="as-field"><label>Pass Marks</label><input name="pass_marks" type="number" value="33" /></div>
+    <div class="as-field">
+      <label>Assigned Subject Teacher</label>
+      <select name="assigned_teacher_id">
+        <option value="">Auto-Match from DB / Any Faculty</option>
+        {% for t in teachers %}<option value="{{ t.id }}">{{ t.full_name }} ({{ t.subject }})</option>{% endfor %}
+      </select>
+    </div>
+  </div>
+  <button type="submit" class="as-btn as-btn-primary" style="margin-top:8px;">➕ Add Subject</button>
+</form>
+
+<div class="as-card" id="asExamSubjectsCard">
+  <h2>📈 Scheduled Subjects, Subject Teachers &amp; Marks Progress ({{ progress_rows|length }})</h2>
+  {% if progress_rows %}
+  <p style="font-size:0.82rem;color:var(--as-muted);margin-top:0;">Edit any subject name, schedule, or reassign its Subject Teacher directly in the table below.</p>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Subject</th><th>Date &amp; Timing</th><th>Assigned Subject Teacher</th><th>Progress</th><th>Actions</th></tr></thead>
+      <tbody>
+        {% for pr in progress_rows %}
+        <tr>
+          <td><strong>{{ pr.subject_name }}</strong><br><small>Max {{ pr.max_marks|int }} / Pass {{ pr.pass_marks|int }}</small></td>
+          <td>{{ pr.exam_date }}<br><small>{{ pr.start_time }}{% if pr.end_time %}–{{ pr.end_time }}{% endif %}</small></td>
+          <td><span class="as-badge as-badge-sky">👨‍🏫 {{ pr.teacher_name }}</span></td>
+          <td style="min-width:150px;">
+            <div class="as-progress-track"><div class="as-progress-fill" style="width:{{ pr.pct }}%;"></div></div>
+            <small>{{ pr.entered }}/{{ pr.total }} ({{ pr.pct }}%)</small>
+          </td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="asToggleEditSub({{ pr.subject_id }})">✏️ Edit / Change Teacher</button>
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_exams', exam_id=ex.id, tab='marks', subject_id=pr.subject_id, load_marks=1) }}">Marks</a>
+            <form method="POST" style="display:inline;" onsubmit="return confirm('Remove subject {{ pr.subject_name }}?');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="delete_subject" />
+              <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+              <input type="hidden" name="subject_id" value="{{ pr.subject_id }}" />
+              <button type="submit" class="as-btn as-btn-danger as-btn-sm">Delete</button>
+            </form>
+          </td>
+        </tr>
+        <tr id="asEditSubRow_{{ pr.subject_id }}" style="display:none;background:var(--primary-soft);">
+          <td colspan="5" style="padding:12px;">
+            <form method="POST" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;align-items:end;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="edit_subject" />
+              <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+              <input type="hidden" name="subject_id" value="{{ pr.subject_id }}" />
+              <div class="as-field" style="margin:0;">
+                <label>Subject Name *</label>
+                {% with sp_name='subject_name', sp_id='asExamEditSubWrap_' ~ pr.subject_id, sp_value=pr.subject_name, sp_required=true, sp_empty_label='', sp_can_add_api=true %}
+                {% include "layout/_subject_picker.html" %}
+                {% endwith %}
+              </div>
+              <div class="as-field" style="margin:0;"><label>Exam Date</label><input name="exam_date" type="date" value="{{ pr.exam_date_raw }}" /></div>
+              <div class="as-field" style="margin:0;"><label>Start</label><input name="start_time" type="time" value="{{ pr.start_time }}" /></div>
+              <div class="as-field" style="margin:0;"><label>End</label><input name="end_time" type="time" value="{{ pr.end_time }}" /></div>
+              <div class="as-field" style="margin:0;"><label>Max / Pass</label><div style="display:flex;gap:4px;"><input name="max_marks" type="number" value="{{ pr.max_marks|int }}" style="width:68px;" /><input name="pass_marks" type="number" value="{{ pr.pass_marks|int }}" style="width:68px;" /></div></div>
+              <div class="as-field" style="margin:0;">
+                <label>Subject Teacher</label>
+                <select name="assigned_teacher_id">
+                  <option value="">Any Faculty</option>
+                  {% for t in teachers %}<option value="{{ t.id }}" {{ 'selected' if pr.assigned_teacher_id == t.id else '' }}>{{ t.full_name }} ({{ t.subject }})</option>{% endfor %}
+                </select>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button type="submit" class="as-btn as-btn-success as-btn-sm">✅ Save</button>
+                <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="asToggleEditSub({{ pr.subject_id }})">Cancel</button>
+              </div>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div style="text-align:center;padding:22px 14px;background:var(--bg-surface-alt);border:1px dashed var(--border-strong);border-radius:10px;color:var(--text-secondary);">
+    <strong>No subjects scheduled for this exam yet.</strong>
+    <div style="font-size:0.84rem;margin-top:4px;">Use the <strong>Add Subject</strong> form above to schedule subjects and assign Subject Teachers.</div>
+  </div>
+  {% endif %}
+</div>
+
+{% if teachers|length >= 2 %}
+<form method="POST" class="as-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="handover_duties" />
+  <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+  <h2>🔄 Teacher Duty Handover / Reassignment</h2>
+  <div class="as-form-grid">
+    <div class="as-field"><label>From Faculty *</label><select name="from_teacher_id" required><option value="">-- Current Teacher --</option>{% for t in teachers %}<option value="{{ t.id }}">{{ t.full_name }} ({{ t.subject }})</option>{% endfor %}</select></div>
+    <div class="as-field"><label>To Replacement Faculty *</label><select name="to_teacher_id" required><option value="">-- Replacement Teacher --</option>{% for t in teachers if t.status == 'Active' %}<option value="{{ t.id }}">{{ t.full_name }} ({{ t.subject }})</option>{% endfor %}</select></div>
+  </div>
+  <div style="display:flex;flex-wrap:wrap;gap:14px;margin:8px 0 12px;font-size:0.84rem;">
+    <label><input type="checkbox" name="move_subjects" value="1" checked /> Transfer Exam Subjects</label>
+    <label><input type="checkbox" name="move_classes" value="1" checked /> Transfer Class Teacher Duties</label>
+    <label><input type="checkbox" name="move_marks" value="1" /> Transfer Marks Authorship</label>
+    <label style="color:var(--as-danger);"><input type="checkbox" name="mark_departed" value="1" /> Mark Source Teacher as 'Left'</label>
+  </div>
+  <button type="submit" class="as-btn as-btn-secondary as-btn-sm">🔄 Execute Duty Handover</button>
+</form>
+{% endif %}
+
+<script>
+function asToggleEditSub(sid) {
+  var r = document.getElementById("asEditSubRow_" + sid);
+  if (r) r.style.display = (r.style.display === "none" || !r.style.display) ? "table-row" : "none";
+}
+</script>
+
+<!-- TAB 2: ROOMS (BENCH ROWS x COLS x STUDENTS/BENCH + INCLUDE IN SHUFFLE) & SEATING -->
+{% elif active_tab == 'seating' %}
+<div class="as-grid as-grid-2">
+  <form method="POST" class="as-card">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="add_room" />
+    <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+    <h2>🏛️ Add / Update Exam Room</h2>
+    <div class="as-form-grid">
+      <div class="as-field"><label>Room No *</label><input name="room_no" required placeholder="e.g. R1 or Hall-A" /></div>
+      <div class="as-field"><label>Room Name</label><input name="room_name" placeholder="e.g. Ground Floor Room 1" /></div>
+      <div class="as-field"><label>Bench Rows *</label><input id="asRmRows" name="bench_rows" type="number" min="1" value="5" oninput="asCalcRoomCap()" /></div>
+      <div class="as-field"><label>Bench Columns *</label><input id="asRmCols" name="bench_cols" type="number" min="1" value="3" oninput="asCalcRoomCap()" /></div>
+      <div class="as-field">
+        <label>Students Per Bench *</label>
+        <select id="asRmSpb" name="seats_per_bench" onchange="asCalcRoomCap()">
+          <option value="1">1 Student / Bench</option>
+          <option value="2" selected>2 Students / Bench</option>
+          <option value="3">3 Students / Bench</option>
+        </select>
+      </div>
+      <div class="as-field"><label>Total Capacity (Seats) *</label><input id="asRmCap" name="capacity" type="number" min="1" value="30" required /></div>
+      <div class="as-field">
+        <label>Room Gender Rule</label>
+        <select name="gender_rule">
+          <option value="mixed">Mixed / Any Candidate</option>
+          <option value="female_only">Female Candidates Only</option>
+          <option value="male_only">Male Candidates Only</option>
+        </select>
+      </div>
+      <div class="as-field" style="justify-content:center;">
+        <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin-top:16px;white-space:nowrap;">
+          <input type="checkbox" name="include_in_shuffle" value="1" checked /> Include Room in Shuffle
+        </label>
+      </div>
+    </div>
+    <button type="submit" class="as-btn as-btn-secondary" style="margin-top:8px;">➕ Save Room</button>
+  </form>
+
+  <form method="POST" class="as-card" style="border-top:4px solid var(--as-secondary);">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="generate_seating" />
+    <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+    <input type="hidden" name="room_ids_submitted" value="1" />
+    <h2>🎲 Generate Randomized Seating &amp; Numeric Roll Numbers</h2>
+    <p class="as-page-sub" style="margin-bottom:10px;">Shuffles {{ eligible_count }} eligible candidate(s) across the checked rooms below and assigns pure-numeric seating roll numbers.</p>
+
+    {% if exam_rooms %}
+    <div class="as-field" style="margin-bottom:10px;">
+      <label>Rooms Included in This Shuffle (Check / Uncheck)</label>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;padding:10px;background:var(--primary-soft);border:1px solid var(--border-strong);border-radius:10px;">
+        {% for rm in exam_rooms %}
+        <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.8rem;font-weight:600;cursor:pointer;padding:6px 10px;border-radius:8px;background:var(--bg-surface);border:1px solid var(--border-subtle);white-space:nowrap;">
+          <input type="checkbox" name="room_ids[]" value="{{ rm.id }}" {{ 'checked' if (rm.include_in_shuffle is none or rm.include_in_shuffle == 1) else '' }} />
+          {{ rm.room_no }} ({{ rm.bench_rows }}&times;{{ rm.bench_cols }} &bull; {{ rm.seats_per_bench or 2 }}/bench &bull; {{ rm.capacity }} seats)
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="as-field">
+      <label>Gender Seating Policy</label>
+      <select name="gender_policy">
+        <option value="mixed_gender" {{ 'selected' if ex.gender_policy == 'mixed_gender' else '' }}>Combined / Mixed Gender across rooms</option>
+        <option value="female_separate_rooms" {{ 'selected' if ex.gender_policy == 'female_separate_rooms' else '' }}>All Female Candidates in Separate Room(s)</option>
+        <option value="separate_rows_same_room" {{ 'selected' if ex.gender_policy == 'separate_rows_same_room' else '' }}>Separate Rows in Same Room (Alternating Rows)</option>
+      </select>
+    </div>
+    <div class="as-field">
+      <label>Multi-Class Mixing Rule</label>
+      <select name="class_mixing" id="asClassMixingSel" onchange="asToggleClassLineBox()">
+        <option value="class_seat_line_same_col" {{ 'selected' if ex.seating_mode == 'class_seat_line_same_col' else '' }}>Same Line / One Behind One (Different Class Side-by-Side — Easy Paper Distribution)</option>
+        <option value="class_bench_col_line" {{ 'selected' if ex.seating_mode == 'class_bench_col_line' else '' }}>Whole Bench Column Per Class (One Behind One)</option>
+        <option value="mix_classes_interleaved" {{ 'selected' if ex.seating_mode == 'mix_classes_interleaved' else '' }}>Mix Different Classes Anti-Adjacent (Recommended)</option>
+        <option value="fully_random" {{ 'selected' if ex.seating_mode == 'fully_random' else '' }}>Fully Random Global Shuffle</option>
+        <option value="class_grouped_shuffled" {{ 'selected' if ex.seating_mode == 'class_grouped_shuffled' else '' }}>Shuffled Within Random Class Order</option>
+      </select>
+    </div>
+    <div class="as-field" id="asClassLineOrderBox" style="{{ '' if ex.seating_mode in ('class_seat_line_same_col', 'class_bench_col_line') else 'display:none;' }}">
+      <label>Class Line Order (e.g., Class 9, Class 10 — each checked class fills a vertical line front-to-back)</label>
+      <div style="display:flex;flex-wrap:wrap;gap:7px;padding:9px 10px;background:var(--primary-soft);border:1px solid var(--border-strong);border-radius:10px;margin-bottom:6px;">
+        {% set _line_classes = target_classes_list if target_classes_list else class_options %}
+        {% for lc in _line_classes %}
+        <label style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:var(--bg-surface);border:1px solid var(--border-subtle);font-size:0.8rem;font-weight:600;cursor:pointer;white-space:nowrap;">
+          <input type="checkbox" name="class_line_order[]" value="{{ lc }}" checked /> {{ lc }}
+        </label>
+        {% endfor %}
+      </div>
+      <input name="class_line_order_csv" placeholder="Optional exact order override: e.g. Class 9, Class 10, Class 11" style="font-size:0.82rem;" />
+      <small style="color:var(--as-muted);">Students inside each class remain randomly shuffled with unique numeric roll numbers.</small>
+    </div>
+    <script nonce="{{ csp_nonce }}">
+      function asToggleClassLineBox() {
+        var sel = document.getElementById('asClassMixingSel');
+        var box = document.getElementById('asClassLineOrderBox');
+        if (!sel || !box) return;
+        var v = sel.value || '';
+        box.style.display = (v === 'class_seat_line_same_col' || v === 'class_bench_col_line') ? '' : 'none';
+      }
+      asToggleClassLineBox();
+    </script>
+    <div class="as-field">
+      <label>Custom Shuffle Seed (optional — leave blank for fresh random order each run)</label>
+      <input name="shuffle_seed" placeholder="Leave blank for cryptographic random shuffle" />
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+      <button type="submit" class="as-btn as-btn-primary">🎲 Shuffle &amp; Assign Numeric Roll Numbers</button>
+      {% if seating_views and seating_views.total_assigned %}
+      <a class="as-btn as-btn-secondary" href="{{ url_for('admin.admin_exam_seating_plan_print', exam_id=ex.id) }}" target="_blank">🖨️ Notice-Board Charts</a>
+      <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_exam_offline_roster_print', exam_id=ex.id) }}" target="_blank">✍️ Offline Sign-In Roster</a>
+      {% endif %}
+    </div>
+  </form>
+</div>
+
+<!-- Configured Rooms Table -->
+<div class="as-card">
+  <h2>🏛️ Configured Exam Rooms ({{ exam_rooms|length }})</h2>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Room No</th><th>Name</th><th>Bench Grid (Rows &times; Cols)</th><th>Students / Bench</th><th>Capacity</th><th>Gender Rule</th><th>In Shuffle?</th><th>Actions</th></tr></thead>
+      <tbody>
+        {% for rm in exam_rooms %}
+        {% set inc = (rm.include_in_shuffle is none or rm.include_in_shuffle == 1) %}
+        <tr>
+          <td><strong>{{ rm.room_no }}</strong></td>
+          <td>{{ rm.room_name }}</td>
+          <td><strong>{{ rm.bench_rows }} &times; {{ rm.bench_cols }}</strong> ({{ rm.bench_rows * rm.bench_cols }} benches)</td>
+          <td><span class="as-badge as-badge-sky">{{ rm.seats_per_bench or 2 }} / bench</span></td>
+          <td><strong>{{ rm.capacity }}</strong> seats</td>
+          <td><span class="as-badge as-badge-sky">{{ (rm.gender_rule or 'mixed').replace('_', ' ') }}</span></td>
+          <td>
+            <form method="POST" style="display:inline;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="toggle_room_shuffle" />
+              <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+              <input type="hidden" name="room_id" value="{{ rm.id }}" />
+              <button type="submit" class="as-btn as-btn-sm {{ 'as-btn-success' if inc else 'as-btn-outline' }}">{{ '✅ Included' if inc else '⏸️ Excluded' }}</button>
+            </form>
+          </td>
+          <td>
+            <form method="POST" style="display:inline;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="delete_room" />
+              <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+              <input type="hidden" name="room_id" value="{{ rm.id }}" />
+              <button type="submit" class="as-btn as-btn-danger as-btn-sm">Remove</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" style="text-align:center;color:var(--as-muted);">No exam rooms configured yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Room-by-Room Generated Seating Preview -->
+{% if seating_views and seating_views.total_assigned %}
+<div class="as-card">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+    <h2 style="margin:0;">🪑 Generated Room-Wise Seating Plan ({{ seating_views.total_assigned }} Candidates)</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_exam_seating_plan_print', exam_id=ex.id) }}" target="_blank">🖨️ Master + Room Notice Charts</a>
+      <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_exam_bench_slips_print', exam_id=ex.id) }}" target="_blank">🏷️ Print Bench Roll Slips</a>
+      <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_exam_offline_roster_print', exam_id=ex.id) }}" target="_blank">✍️ Offline Candidate Sign-In Roster</a>
+      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_admit_cards_print', exam_id=ex.id, per_page=2) }}" target="_blank">🪪 Print Admit Cards (2/Pg)</a>
+    </div>
+  </div>
+  <div class="as-grid as-grid-2">
+    {% for rv in seating_views.rooms %}
+    <div style="border:1px solid #bae6fd;border-radius:12px;padding:14px;background:var(--bg-surface-alt);">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <strong>🏛️ {{ rv.room_no }} &mdash; {{ rv.room.room_name }}</strong>
+        <span class="as-badge as-badge-sky">{{ rv.count }} / {{ rv.room.capacity }} ({{ rv.seats_per_bench }}/bench)</span>
+      </div>
+      <div style="font-size:0.82rem;margin-bottom:8px;">
+        <strong>Numeric Roll Range:</strong> <code>{{ rv.roll_start }}</code> &rarr; <code>{{ rv.roll_end }}</code><br>
+        <strong>Gender:</strong> Female: {{ rv.female_count }} | Male: {{ rv.male_count }}{% if rv.other_count %} | Other: {{ rv.other_count }}{% endif %}<br>
+        <strong>Classes:</strong> {% for ck, cv in rv.class_counts.items() %}{{ ck }} ({{ cv }}){% if not loop.last %}, {% endif %}{% endfor %}
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_admit_cards_print', exam_id=ex.id, room=rv.room_no, per_page=2) }}" target="_blank">🪪 Room Admit Cards</a>
+        <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_exam_bench_slips_print', exam_id=ex.id, room=rv.room_no) }}" target="_blank">🏷️ Bench Slips</a>
+        <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_exam_offline_roster_print', exam_id=ex.id, room=rv.room_no) }}" target="_blank">✍️ Room Sign-In Roster</a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- Easy Fix / Swap Bench Seat & Unique Roll Number -->
+<form method="POST" class="as-card" style="border-top:4px solid var(--as-primary);">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="reassign_seat" />
+  <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+  <h2 style="margin-top:0;">🛠️ Easy Fix / Swap Bench Seat &amp; Unique Roll Number</h2>
+  <p class="as-page-sub" style="margin-bottom:12px;">Move a candidate to any bench &amp; seat slot (automatically swaps if occupied so zero seats collide), and optionally correct their unique numeric Exam Roll Number.</p>
+  <div class="as-form-grid">
+    <div class="as-field" style="grid-column:span 2;">
+      <label>Select Candidate (Current Roll &bull; Name &bull; Room &bull; Bench)</label>
+      <select name="student_id" required>
+        <option value="">-- Choose Candidate --</option>
+        {% for rv in seating_views.rooms %}
+          {% for c in rv.roster %}
+          <option value="{{ c.student_id }}">{{ c.exam_roll_number }} — {{ c.name }} ({{ c.school_class }}) · {{ rv.room_no }} {{ c.seat_no }}</option>
+          {% endfor %}
+        {% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label>Target Room *</label>
+      <select name="target_room_id" required>
+        {% for rm in exam_rooms %}
+        <option value="{{ rm.id }}">{{ rm.room_no }} ({{ rm.bench_rows }}R × {{ rm.bench_cols }}C · {{ rm.seats_per_bench or 2 }}/bench)</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="as-field"><label>Bench Row *</label><input name="bench_row" type="number" min="1" value="1" required /></div>
+    <div class="as-field"><label>Bench Col *</label><input name="bench_col" type="number" min="1" value="1" required /></div>
+    <div class="as-field">
+      <label>Seat Slot on Bench</label>
+      <select name="seat_slot">
+        <option value="1">Seat 1</option>
+        <option value="2">Seat 2</option>
+        <option value="3">Seat 3</option>
+      </select>
+    </div>
+    <div class="as-field">
+      <label>Custom Unique Roll No (Optional)</label>
+      <input name="custom_roll_number" pattern="[0-9]{4,20}" placeholder="Leave blank to keep existing" />
+    </div>
+  </div>
+  <button type="submit" class="as-btn as-btn-primary as-btn-sm" style="margin-top:8px;">🔄 Update / Swap Bench Seat</button>
+</form>
+{% endif %}
+
+<script>
+function asCalcRoomCap() {
+  var r = parseInt(document.getElementById("asRmRows").value, 10) || 1;
+  var c = parseInt(document.getElementById("asRmCols").value, 10) || 1;
+  var s = parseInt(document.getElementById("asRmSpb").value, 10) || 1;
+  document.getElementById("asRmCap").value = r * c * s;
+}
+</script>
+
+<!-- TAB 3: LAZY MARKS OVERRIDE & CHANGE REQUESTS (Primary Marks Work Belongs to Teachers!) -->
+{% elif active_tab == 'marks' %}
+<div class="as-alert as-alert-info" style="display:block;margin-bottom:16px;">
+  👨‍🏫 <strong>Teacher-First Marks Workflow:</strong> Subject Teachers enter marks directly in the Faculty Portal. Admin retains full override &amp; final resolution controls — click below to load either panel on demand.
+</div>
+
+<div class="as-grid as-grid-2" style="margin-bottom:16px;">
+  <div class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head">
+        <div class="as-hub-card-title">📩 Marks Change Requests</div>
+        <span class="as-hub-count-pill">{{ pending_requests_count }} Pending / {{ total_requests_count }} Total</span>
+      </div>
+      <p style="font-size:0.82rem;color:var(--as-muted);margin:6px 0 0;">Review 3-way student re-evaluation requests forwarded with Class Teacher &amp; Subject Teacher remarks.</p>
+    </div>
+    <div class="as-hub-actions">
+      <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_exams', exam_id=ex.id, tab='marks', load_requests=1) }}">📂 Load Change Requests</a>
+    </div>
+  </div>
+
+  <div class="as-hub-card">
+    <div>
+      <div class="as-hub-card-head">
+        <div class="as-hub-card-title">✍️ Admin Marks Entry &amp; Absent Override</div>
+        <span class="as-hub-count-pill">{{ progress_rows|length }} Subjects</span>
+      </div>
+      <p style="font-size:0.82rem;color:var(--as-muted);margin:6px 0 0;">Open subject-wise attendance-coupled marks sheet with audited Admin absent override.</p>
+    </div>
+    <div class="as-hub-actions">
+      <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_exams', exam_id=ex.id, tab='marks', load_marks=1) }}">📂 Load Marks Sheet</a>
+    </div>
+  </div>
+</div>
+
+{% if load_requests %}
+<div class="as-card" style="border-top:4px solid var(--as-warning);">
+  <h2>📩 Student Marks Change Requests ({{ change_requests|length }})</h2>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Student &amp; Subject</th><th>Current &rarr; Requested</th><th>Reason &amp; Faculty Notes</th><th>Status</th><th>Admin Decision</th></tr></thead>
+      <tbody>
+        {% for cr in change_requests %}
+        <tr>
+          <td><strong>{{ cr.student_name }}</strong> ({{ cr.school_class }})<br><small>{{ cr.subject_name }} &bull; {{ cr.exam_name }}</small></td>
+          <td><strong>{{ cr.current_marks }}</strong> &rarr; <span class="as-badge as-badge-sky">{{ cr.requested_marks or 'Re-check' }}</span></td>
+          <td style="max-width:300px;">
+            <div><strong>Student:</strong> {{ cr.reason }}</div>
+            {% if cr.class_teacher_name %}<div style="font-size:0.78rem;color:#0369a1;">CT ({{ cr.class_teacher_name }}): {{ cr.class_teacher_note or 'Awaiting' }}</div>{% endif %}
+            {% if cr.subject_teacher_name %}<div style="font-size:0.78rem;color:#0f766e;">ST ({{ cr.subject_teacher_name }}): {{ cr.subject_teacher_note or 'Awaiting' }}</div>{% endif %}
+            {% if cr.admin_note %}<div style="font-size:0.78rem;color:var(--text-secondary);">Admin: {{ cr.admin_note }}</div>{% endif %}
+          </td>
+          <td><span class="as-badge as-badge-{{ 'success' if cr.status == 'Approved' else ('danger' if cr.status == 'Rejected' else 'warning') }}">{{ cr.status }}</span></td>
+          <td>
+            {% if cr.status in ('Pending', 'Reviewed') %}
+            <form method="POST" style="display:flex;flex-direction:column;gap:5px;min-width:190px;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="resolve_change_request" />
+              <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+              <input type="hidden" name="request_id" value="{{ cr.id }}" />
+              <input name="approved_marks" type="number" step="0.5" value="{{ cr.requested_marks }}" placeholder="Final marks" style="padding:5px 7px;border:1px solid var(--border-subtle);border-radius:7px;" />
+              <input name="admin_note" placeholder="Admin remark" style="padding:5px 7px;border:1px solid var(--border-subtle);border-radius:7px;" />
+              <div style="display:flex;gap:5px;">
+                <button name="decision" value="approve" class="as-btn as-btn-success as-btn-sm">✅ Approve</button>
+                <button name="decision" value="reject" class="as-btn as-btn-danger as-btn-sm">✕ Reject</button>
+              </div>
+            </form>
+            {% else %}
+            <small>Resolved by {{ cr.resolved_by }}</small>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" style="text-align:center;color:var(--as-muted);">No marks change requests submitted yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% if load_marks and marks_sheet and marks_sheet.subjects %}
+<div class="as-card">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+    <h2 style="margin:0;">Attendance-Coupled Marks Entry (Admin Override)</h2>
+    <div class="as-tabs" style="margin:0;">
+      {% for s in marks_sheet.subjects %}
+      <a class="as-tab {{ 'is-active' if marks_sheet.selected_subject and s.id == marks_sheet.selected_subject.id else '' }}"
+         href="{{ url_for('admin.admin_exams', exam_id=ex.id, tab='marks', subject_id=s.id, load_marks=1) }}">{{ s.subject_name }} ({{ s.exam_date or 'TBA' }})</a>
+      {% endfor %}
+    </div>
+  </div>
+  {% if marks_sheet.selected_subject %}
+  {% set sub = marks_sheet.selected_subject %}
+  <form method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="save_marks" />
+    <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+    <input type="hidden" name="subject_id" value="{{ sub.id }}" />
+    <div class="as-table-wrap">
+      <table class="as-table">
+        <thead><tr><th>Student</th><th>Exam-Day Attendance</th><th>Marks (Max {{ sub.max_marks|int }})</th><th>Admin Absent Override &amp; Reason</th></tr></thead>
+        <tbody>
+          {% for r in marks_sheet.rows %}
+          <tr>
+            <td><strong>{{ r.name }}</strong> <small>(#{{ r.admission_number }} | {{ r.school_class }})</small><input type="hidden" name="student_id[]" value="{{ r.student_id }}" /></td>
+            <td><span class="as-badge as-badge-{{ 'success' if r.attendance_status == 'PRESENT' else ('danger' if r.attendance_status == 'ABSENT' else 'warning') }}">{{ r.attendance_status }}</span></td>
+            <td>
+              <input name="marks_{{ r.student_id }}" type="number" step="0.5" min="0" max="{{ sub.max_marks }}" value="{{ r.marks_obtained if r.marks_obtained is not none else '' }}" style="width:110px;padding:6px 8px;border:1px solid var(--border-subtle);border-radius:8px;" />
+              <label style="font-size:0.78rem;margin-left:6px;"><input type="checkbox" name="absent_{{ r.student_id }}" value="1" {{ 'checked' if r.is_absent else '' }} /> Mark Abs</label>
+            </td>
+            <td>
+              {% if r.attendance_status == 'ABSENT' %}
+              <label style="font-size:0.8rem;font-weight:700;color:var(--as-warning);"><input type="checkbox" name="override_{{ r.student_id }}" value="1" {{ 'checked' if r.is_absent_override else '' }} /> Override</label>
+              <input name="override_reason_{{ r.student_id }}" value="{{ r.override_reason }}" placeholder="Mandatory audit reason" style="width:220px;padding:6px 8px;border:1px solid #f59e0b;border-radius:8px;margin-left:6px;" />
+              {% else %}<span style="color:var(--as-muted);font-size:0.8rem;">Not needed</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <button type="submit" class="as-btn as-btn-primary" style="margin-top:12px;">💾 Save Marks</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if audit_logs %}
+<div class="as-card">
+  <h2>🛡️ Marks Audit Trail</h2>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Time</th><th>Student</th><th>Subject</th><th>Action</th><th>Old &rarr; New</th><th>Reason</th><th>By</th></tr></thead>
+      <tbody>
+        {% for a in audit_logs %}
+        <tr>
+          <td>{{ a.changed_at }}</td><td>{{ a.student_name }}</td><td>{{ a.subject_name }}</td>
+          <td><span class="as-badge as-badge-{{ 'warning' if a.is_absent_override else 'sky' }}">{{ a.action }}</span></td>
+          <td>{{ a.old_marks or '-' }} &rarr; <strong>{{ a.new_marks }}</strong></td><td>{{ a.override_reason or '-' }}</td>
+          <td>{{ a.changed_by_name }} ({{ a.changed_by_role }})</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+<!-- TAB 4: MULTI-UP PRINTS (1/2/3 PER A4), OFFLINE SIGN-IN ROSTER & EXPORTS -->
+{% elif active_tab == 'exports' %}
+<div class="as-grid as-grid-2">
+  <!-- Print Admit Cards (Scope + 1/2/3 per A4 Page) -->
+  <form method="GET" action="{{ url_for('admin.admin_admit_cards_print') }}" target="_blank" class="as-card">
+    <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+    <h2>🪪 Print Exam Admit Cards (1, 2, or 3 / A4 Page)</h2>
+    <p style="font-size:0.82rem;color:var(--as-muted);margin-top:0;">Includes Principal Signature image, pure-numeric Exam Roll, QR verification, and masked female phone. Zero usernames.</p>
+    <div class="as-form-grid">
+      <div class="as-field">
+        <label>{{ cfg.CLASS_LABEL }} Scope</label>
+        <select name="school_class">
+          <option value="">Whole Exam (All Eligible Classes)</option>
+          {% for c in (target_classes_list or class_options) %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="as-field">
+        <label>Room Scope (Optional)</label>
+        <select name="room">
+          <option value="">All Rooms</option>
+          {% for rm in exam_rooms %}<option value="{{ rm.room_no }}">{{ rm.room_no }} — {{ rm.room_name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="as-field">
+        <label>Cards Per A4 Page</label>
+        <select name="per_page">
+          <option value="1">1 Admit Card / Page (Full)</option>
+          <option value="2" selected>2 Admit Cards / Page (Paper Saver)</option>
+          <option value="3">3 Admit Cards / Page (Compact)</option>
+        </select>
+      </div>
+    </div>
+    <button type="submit" class="as-btn as-btn-primary">🖨️ Open Printable Admit Cards</button>
+  </form>
+
+  <!-- Print Results / Report Cards (Scope + 1/2/3 per A4 Page + Exam Roll No) -->
+  <form method="GET" action="{{ url_for('admin.admin_exam_report_cards', exam_id=ex.id) }}" target="_blank" class="as-card">
+    <h2>📜 Print Results / Report Cards (1, 2, or 3 / A4 Page)</h2>
+    <p style="font-size:0.82rem;color:var(--as-muted);margin-top:0;">Prominently shows Exam Roll Number, Principal Signature image, percentage, grade &amp; rank. Zero usernames.</p>
+    <div class="as-form-grid">
+      <div class="as-field">
+        <label>{{ cfg.CLASS_LABEL }} Scope</label>
+        <select name="school_class">
+          <option value="">Whole Exam (All Eligible Classes)</option>
+          {% for c in (target_classes_list or class_options) %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="as-field">
+        <label>Results Per A4 Page</label>
+        <select name="per_page">
+          <option value="1">1 Report Card / Page (Full)</option>
+          <option value="2" selected>2 Report Cards / Page</option>
+          <option value="3">3 Report Cards / Page (Compact)</option>
+        </select>
+      </div>
+    </div>
+    <button type="submit" class="as-btn as-btn-secondary">🖨️ Open Printable Report Cards</button>
+  </form>
+</div>
+
+<div class="as-card">
+  <h2>🪑 Notice Boards, Offline Exam-Hall Roster &amp; Data Exports</h2>
+  <div class="as-grid as-grid-4">
+    <a class="as-hub-card" href="{{ url_for('admin.admin_exam_seating_plan_print', exam_id=ex.id) }}" target="_blank">
+      <div><div class="as-hub-card-title">🪑 Master + Room Charts</div><p style="font-size:0.8rem;color:var(--as-muted);">Master Directory + 1 Room/page multi-seat bench grid for notice boards.</p></div>
+      <div class="as-hub-actions"><span class="as-badge as-badge-sky">Print Charts &rarr;</span></div>
+    </a>
+    <a class="as-hub-card" href="{{ url_for('admin.admin_exam_offline_roster_print', exam_id=ex.id) }}" target="_blank">
+      <div><div class="as-hub-card-title">✍️ Offline Sign-In Roster</div><p style="font-size:0.8rem;color:var(--as-muted);">Separate 1 Room/page paper attendance table with Candidate Signature column.</p></div>
+      <div class="as-hub-actions"><span class="as-badge as-badge-sky">Print Roster &rarr;</span></div>
+    </a>
+    <a class="as-hub-card" href="{{ url_for('admin.admin_exam_export_csv', exam_id=ex.id) }}">
+      <div><div class="as-hub-card-title">⬇️ Export Marks CSV</div><p style="font-size:0.8rem;color:var(--as-muted);">Sanitized CSV marks sheet.</p></div>
+      <div class="as-hub-actions"><span class="as-badge as-badge-sky">Download CSV &rarr;</span></div>
+    </a>
+    <a class="as-hub-card" href="{{ url_for('admin.admin_exam_export_excel', exam_id=ex.id) }}">
+      <div><div class="as-hub-card-title">📊 Export Excel (.xls)</div><p style="font-size:0.8rem;color:var(--as-muted);">Formatted spreadsheet for offline analysis.</p></div>
+      <div class="as-hub-actions"><span class="as-badge as-badge-sky">Download Excel &rarr;</span></div>
+    </a>
+  </div>
+</div>
+
+<!-- TAB 5: OLD / ARCHIVED EXAMS MANAGER -->
+{% elif active_tab == 'old' %}
+<div class="as-card">
+  <h2>🗂️ Manage Old / Archived Exams ({{ old_exams|length }})</h2>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Exam</th><th>Session</th><th>Admit Cards</th><th>Results</th><th>Controls</th></tr></thead>
+      <tbody>
+        {% for oe in old_exams %}
+        <tr>
+          <td><strong>{{ oe.name }}</strong></td>
+          <td>{{ oe.academic_session }}</td>
+          <td><span class="as-badge as-badge-{{ 'success' if oe.admit_cards_released else 'muted' }}">{{ 'Released' if oe.admit_cards_released else 'Hidden' }}</span></td>
+          <td><span class="as-badge as-badge-{{ 'success' if oe.results_published else 'muted' }}">{{ 'Published' if oe.results_published else 'Hidden' }}</span></td>
+          <td style="display:flex;gap:5px;flex-wrap:wrap;">
+            <form method="POST" style="display:inline;"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}" /><input type="hidden" name="action" value="toggle_admit_release" /><input type="hidden" name="exam_id" value="{{ oe.id }}" /><input type="hidden" name="release" value="{{ '0' if oe.admit_cards_released else '1' }}" /><button class="as-btn as-btn-outline as-btn-sm">{{ 'Hide Admit' if oe.admit_cards_released else 'Release Admit' }}</button></form>
+            <form method="POST" style="display:inline;"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}" /><input type="hidden" name="action" value="toggle_publish_results" /><input type="hidden" name="exam_id" value="{{ oe.id }}" /><input type="hidden" name="publish" value="{{ '0' if oe.results_published else '1' }}" /><button class="as-btn as-btn-outline as-btn-sm">{{ 'Unpublish Results' if oe.results_published else 'Publish Results' }}</button></form>
+            <form method="POST" style="display:inline;"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}" /><input type="hidden" name="action" value="toggle_exam_status" /><input type="hidden" name="exam_id" value="{{ oe.id }}" /><button class="as-btn as-btn-primary as-btn-sm">🔓 Reopen</button></form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" style="text-align:center;color:var(--as-muted);">No archived / closed exams yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

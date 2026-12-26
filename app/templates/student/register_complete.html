@@ -1,0 +1,10 @@
+{% extends "layout/base.html" %}
+{% block title %}Registration Submitted{% endblock %}
+{% block content %}
+<div class="as-card" style="max-width:600px;margin:0 auto;text-align:center;">
+  <h1>🎉 Application Submitted!</h1>
+  <p>Thank you, <strong>{{ student_name }}</strong>.</p>
+  <p>Your username is <code>{{ username }}</code> and provisional Admission No is <strong>{{ admission_number }}</strong>.</p>
+  <a class="as-btn as-btn-primary" href="{{ url_for('public.portal_home', role='student') }}">Go to Student Login</a>
+</div>
+{% endblock %}

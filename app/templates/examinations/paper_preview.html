@@ -1,0 +1,36 @@
+{% extends "layout/dashboard_shell.html" %}
+{% block title %}Preview — {{ exam.title }}{% endblock %}
+{% block page_title %}{{ exam.title }}{% endblock %}
+{% block page_subtitle %}{{ exam.category_name or exam.category_code or 'General' }} · {{ exam.duration_minutes }} min · {{ exam.total_marks }} marks · {{ exam.questions|length }} questions{% endblock %}
+{% block page_actions %}
+<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=exam.id, lang='hi', cols='auto') }}">Hindi PDF</a>
+<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=exam.id, lang='en', cols='auto') }}">English PDF</a>
+<a class="as-btn as-btn-primary as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=exam.id, lang='both', cols='auto') }}">Bilingual PDF</a>
+{% if is_staff %}
+<a class="as-btn as-btn-secondary as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=exam.id, lang='both', cols='2', answer_key='1') }}">PDF + Answer Key</a>
+{% endif %}
+{% endblock %}
+
+{% block dashboard_content %}
+<div class="as-card">
+  {% for q in exam.questions %}
+  <div style="padding:12px 0;border-bottom:1px solid #e2e8f0;">
+    <strong>Q{{ q.question_number }}.</strong>
+    {% if q.question_text_en %}{{ q.question_text_en }}{% endif %}
+    {% if q.question_text_hi %}<div style="margin-top:4px;">{{ q.question_text_hi }}</div>{% endif %}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px;margin-top:8px;">
+      {% for o in q.options %}
+      <div style="padding:4px 8px;border-radius:6px;background:var(--bg-surface-alt);border:1px solid var(--border-subtle);">
+        <strong>({{ o.option_key }})</strong> {{ o.text_en or o.text_hi }}{% if o.text_en and o.text_hi and o.text_en != o.text_hi %} / {{ o.text_hi }}{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% if is_staff and q.correct_answer %}
+    <div style="margin-top:6px;font-size:0.84rem;color:#0f766e;"><strong>Answer:</strong> {{ q.correct_answer }}{% if q.explanation_en or q.explanation_hi %} — {{ q.explanation_en or q.explanation_hi }}{% endif %}</div>
+    {% endif %}
+  </div>
+  {% else %}
+  <p>{{ t('no_records') }}</p>
+  {% endfor %}
+</div>
+{% endblock %}

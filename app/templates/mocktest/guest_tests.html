@@ -1,0 +1,95 @@
+{% extends "layout/base.html" %}
+{% from "components/ui.html" import empty_state %}
+{% block title %}Eligible Guest Examinations — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="cmp-page-head">
+  <div>
+    <h1>Eligible Examinations</h1>
+    <p class="cmp-page-sub">
+      Candidate: <strong>{{ guest.candidate_name }}</strong>
+      &bull; Admission No: <span class="cmp-badge cmp-badge-primary tabular-nums">{{ guest.admission_number }}</span>
+      {% if guest.school_class %}&bull; {{ guest.school_class }}{% endif %}
+    </p>
+  </div>
+  <form method="POST" action="{{ url_for('mocktest.guest_exam_exit') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <button type="submit" class="cmp-btn cmp-btn-danger cmp-btn-sm">Exit Guest Session</button>
+  </form>
+</div>
+
+{% if resumable_tests %}
+<div class="cmp-card">
+  <div class="cmp-card-title"><h2>In-Progress / Paused Tests</h2></div>
+  <div class="cbt-series-grid">
+    {% for t in resumable_tests %}
+    {% set oa = t.open_attempt %}
+    <div class="cbt-series-card">
+      <div class="cbt-series-head">
+        <span class="cmp-badge cmp-badge-warning">{{ (oa.status if oa else 'paused')|replace('_',' ')|title }}</span>
+        <span class="cmp-badge">{{ (t.duration_sec // 60) }} Mins</span>
+      </div>
+      <div class="cbt-series-body">
+        <h3 style="margin:0;font-size:1rem;">{{ t.title }}</h3>
+        <div style="font-size:0.8rem;color:var(--text-secondary);">
+          {{ t.total_questions }} Questions &bull; {{ t.total_marks|int }} Marks
+        </div>
+        <a href="{{ url_for('mocktest.take_test_view', test_id=t.id, resume=1) }}" class="cmp-btn cmp-btn-mint" style="width:100%;margin-top:auto;">Resume Now →</a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="cmp-card">
+  <div class="cmp-card-title"><h2>Available Mock Tests</h2></div>
+  {% if available_tests %}
+  <div class="cbt-series-grid">
+    {% for t in available_tests %}
+    <div class="cbt-series-card">
+      <div class="cbt-series-head">
+        <span class="cbt-series-icon">{{ (t.subject or 'T')[:1]|upper }}</span>
+        <span class="cmp-badge cmp-badge-primary">{{ (t.duration_sec // 60) }} Mins</span>
+      </div>
+      <div class="cbt-series-body">
+        <div style="font-size:0.74rem;font-weight:700;color:var(--primary);text-transform:uppercase;">{{ t.subject or 'General' }}</div>
+        <h3 style="margin:0;font-size:1rem;line-height:1.35;">{{ t.title }}</h3>
+        <p style="margin:0;font-size:0.82rem;color:var(--text-secondary);">
+          {{ t.total_questions }} Questions &bull; {{ t.total_marks|int }} Marks
+          {% if t.negative_marking_enabled and t.default_neg_marks %}&bull; -{{ t.default_neg_marks }} neg{% endif %}
+        </p>
+        <div style="font-size:0.76rem;color:var(--text-muted);">🌐 English &amp; Hindi</div>
+        <a href="{{ url_for('mocktest.pre_exam_instructions', test_id=t.id) }}" class="cmp-btn cmp-btn-primary" style="width:100%;margin-top:auto;">Start Test →</a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+    {{ empty_state('No Eligible Tests Right Now', 'There are currently no published guest-eligible tests matching your class/batch.', '📝') }}
+  {% endif %}
+</div>
+
+{% if completed_tests %}
+<div class="cmp-card">
+  <div class="cmp-card-title"><h2>Completed Attempts</h2></div>
+  <div class="cmp-table-wrap">
+    <table class="cmp-table">
+      <thead><tr><th>Test</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for t in completed_tests %}
+        <tr>
+          <td><strong>{{ t.title }}</strong><div style="font-size:0.78rem;color:var(--text-muted);">{{ t.total_questions }} Qs &bull; {{ t.total_marks|int }} Marks</div></td>
+          <td><span class="cmp-badge cmp-badge-success">Completed</span></td>
+          <td>
+            {% if t.latest_completed_attempt %}
+              <a href="{{ url_for('mocktest.result_view', attempt_uid=t.latest_completed_attempt.attempt_uid) }}" class="cmp-btn cmp-btn-outline cmp-btn-sm">Analysis &amp; Solutions</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,98 @@
+/* ==========================================================================
+   Coaching Management Portal — Reusable Bento & UI Components (`components.css`)
+   ========================================================================== */
+
+.as-bento-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--as-space-md);
+  margin-bottom: var(--as-space-lg);
+}
+
+.as-bento-card {
+  background: var(--as-surface);
+  border: 1px solid var(--as-border);
+  border-radius: var(--as-radius);
+  padding: var(--as-card-pad);
+  box-shadow: var(--as-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.as-bento-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 26px rgba(2, 132, 199, 0.12);
+}
+
+.as-bento-span-2 {
+  grid-column: span 2;
+}
+
+.as-kpi-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--as-muted);
+}
+
+.as-kpi-value {
+  font-size: 1.75rem;
+  font-weight: 800;
+  color: var(--as-primary-deep);
+  line-height: 1.1;
+}
+
+.as-kpi-sub {
+  font-size: 0.82rem;
+  color: var(--as-muted);
+}
+
+/* Badges */
+.as-badge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+.as-badge-success { background: var(--as-success-bg); color: #166534; }
+.as-badge-warning { background: var(--as-warning-bg); color: #92400e; }
+.as-badge-danger  { background: var(--as-danger-bg);  color: #991b1b; }
+.as-badge-info    { background: var(--as-info-bg);    color: #0369a1; }
+html[data-as-theme="dark"] .as-badge-success { color: #86efac; }
+html[data-as-theme="dark"] .as-badge-warning { color: #fde68a; }
+html[data-as-theme="dark"] .as-badge-danger  { color: #fca5a5; }
+html[data-as-theme="dark"] .as-badge-info    { color: #7dd3fc; }
+
+/* Empty / Loading / Error States */
+.as-empty-state {
+  text-align: center;
+  padding: 32px 18px;
+  border: 1px dashed var(--as-border);
+  border-radius: var(--as-radius);
+  color: var(--as-muted);
+  background: var(--as-surface-alt);
+}
+
+/* Session Expiry Warning Banner */
+.as-session-warning {
+  position: fixed;
+  bottom: 16px;
+  right: 16px;
+  z-index: 9999;
+  background: var(--as-warning-bg);
+  color: #78350f;
+  border: 2px solid var(--as-warning);
+  border-radius: var(--as-radius);
+  padding: 12px 16px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+  display: none;
+  max-width: 340px;
+  font-size: 0.88rem;
+  font-weight: 600;
+}

@@ -1,0 +1,33 @@
+{% extends "layout/base.html" %}
+{% block title %}Student Admission — Step 2{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🎓 Online Student Registration — Step 2 of 2</h1>
+    <p class="as-page-sub">Applicant: {{ step1.name }}</p>
+  </div>
+</div>
+<form method="POST" enctype="multipart/form-data" class="as-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <h2>Global Postal Address</h2>
+  {% set addr_obj = form_data %}
+  {% include "layout/_address_fields.html" %}
+  <div class="as-form-grid" style="margin-top:12px;">
+    <div class="as-field">
+      <label for="stuIdType">Identity Document Type (Optional — Aadhaar NOT Mandatory)</label>
+      <select id="stuIdType" name="id_type">
+        {% for opt in id_types %}
+        <option value="{{ opt.value }}" {{ 'selected' if form_data.get('id_type','none') == opt.value else '' }}>{{ opt.label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label>ID Reference Number (Optional — Leave Blank to Skip)</label>
+      <input name="national_id" value="{{ form_data.get('national_id', '') }}" placeholder="Optional — masked &amp; encrypted if provided" />
+    </div>
+    <div class="as-field"><label>Passport Photo (Optional, max 1 MB)</label><input name="photo" type="file" accept=".jpg,.jpeg,.png,.webp" /></div>
+    <div class="as-field"><label>ID Document (Optional, max 1.5 MB)</label><input name="id_doc" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" /></div>
+  </div>
+  <button type="submit" class="as-btn as-btn-primary" style="margin-top:12px;">✅ Submit Admission Application</button>
+</form>
+{% endblock %}

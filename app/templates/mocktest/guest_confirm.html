@@ -1,0 +1,32 @@
+{% extends "layout/base.html" %}
+{% block title %}Confirm Candidate — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="auth-center-wrap">
+  <div class="auth-login-card" style="text-align:center;">
+    <div class="cbt-avatar-lg" style="width:74px;height:74px;font-size:1.85rem;">
+      {{ (candidate.name or 'C')[:1]|upper }}
+    </div>
+    <h1 style="margin:0 0 6px;font-size:1.35rem;">Confirm Your Identity</h1>
+    <p style="margin:0 0 18px;color:var(--text-secondary);font-size:0.86rem;">
+      Please confirm that the candidate details below belong to you before viewing eligible examinations.
+    </p>
+
+    <div style="background:var(--bg-surface-alt);border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:16px;text-align:left;margin-bottom:20px;">
+      <div style="margin-bottom:10px;">
+        <div style="font-size:0.74rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;">Candidate Name</div>
+        <div style="font-size:1.1rem;font-weight:800;color:var(--text-primary);">{{ candidate.name }}</div>
+      </div>
+      <div>
+        <div style="font-size:0.74rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;">Village / Address</div>
+        <div style="font-size:0.98rem;font-weight:700;color:var(--text-primary);">{{ candidate.village }}</div>
+      </div>
+    </div>
+
+    <form method="POST" action="{{ url_for('mocktest.guest_exam_confirm') }}" style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <button type="submit" name="confirm" value="no" class="cmp-btn cmp-btn-secondary">No, Re-enter Details</button>
+      <button type="submit" name="confirm" value="yes" class="cmp-btn cmp-btn-mint">Yes, That's Me →</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

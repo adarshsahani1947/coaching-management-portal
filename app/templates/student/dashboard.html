@@ -1,0 +1,105 @@
+{% extends "layout/base.html" %}
+{% from "components/ui.html" import kpi_card %}
+{% block title %}Student Dashboard — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="cmp-page-head">
+  <div>
+    <h1>Welcome, {{ student.name }}</h1>
+    <p class="cmp-page-sub">
+      Admission No: <strong class="tabular-nums">{{ student.admission_number or 'Pending' }}</strong>
+      &bull; {{ student.school_class or '—' }} ({{ student.batch or '—' }})
+      &bull; Roll {{ student.roll_number or '—' }}
+    </p>
+  </div>
+  {% if not is_pending %}
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <a class="cmp-btn cmp-btn-primary" href="{{ url_for('mocktest.student_dashboard') }}">🎯 Online Mock Tests</a>
+    <a class="cmp-btn cmp-btn-secondary" href="{{ url_for('student.student_id_card') }}">🪪 ID Card</a>
+    <a class="cmp-btn cmp-btn-outline" href="{{ url_for('student.student_profile') }}">👤 Profile</a>
+  </div>
+  {% endif %}
+</div>
+
+{% if is_pending %}
+<div class="as-alert as-alert-warning">Your admission application is pending Administrator approval. You can upload your passport photo / ID document below and update your profile.</div>
+{% endif %}
+
+<!-- Profile Completion Meter -->
+<div class="cmp-card" style="padding:16px 20px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+    <strong>Profile Completion</strong>
+    <span class="cmp-badge {{ 'cmp-badge-success' if completion_pct >= 80 else 'cmp-badge-primary' }}">{{ completion_pct }}% Complete</span>
+  </div>
+  <div class="cmp-progress"><div class="cmp-progress-bar is-mint" style="width:{{ completion_pct }}%;"></div></div>
+</div>
+
+{% if not is_pending %}
+<div class="cmp-kpi-grid">
+  {% if modules.module_attendance %}
+    {{ kpi_card('Attendance', att_summary.pct|string ~ '%', att_summary.present ~ ' Present • ' ~ att_summary.absent ~ ' Absent • ' ~ att_summary.leave ~ ' Leave', '✅', 'mint') }}
+  {% endif %}
+  {% if modules.module_fees %}
+    <a href="{{ url_for('student.student_fees') }}" style="text-decoration:none;">
+      {{ kpi_card('Paid Fee Receipts', fees_paid_count, 'View ledger & receipts →', '💳', 'yellow') }}
+    </a>
+  {% endif %}
+  {% if modules.module_exams %}
+    <a href="{{ url_for('student.student_admit_cards') }}" style="text-decoration:none;">
+      {{ kpi_card('Admit Cards', released_admits, 'View & print admit cards →', '🎫', 'lavender') }}
+    </a>
+    <a href="{{ url_for('student.student_exams') }}" style="text-decoration:none;">
+      {{ kpi_card('Exam Results', published_exams_count, 'Browse marks by session →', '📊', 'pink') }}
+    </a>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="cmp-grid-2">
+  <div class="cmp-card">
+    <div class="cmp-card-title"><h2>Academic Profile Overview</h2></div>
+    <div class="cmp-table-wrap">
+      <table class="cmp-table">
+        <tr><th style="text-align:left;width:36%;">Name</th><td><strong>{{ student.name }}</strong> <span style="color:var(--text-muted);">(@{{ student.username }})</span></td></tr>
+        <tr><th style="text-align:left;">Admission No / Roll</th><td class="tabular-nums">{{ student.admission_number or 'Pending' }} / {{ student.roll_number or '—' }}</td></tr>
+        <tr><th style="text-align:left;">{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</th><td>{{ student.school_class or '—' }} / {{ student.batch or '—' }}</td></tr>
+        <tr><th style="text-align:left;">Session</th><td>{{ student.academic_session or default_academic_session }}</td></tr>
+        <tr><th style="text-align:left;">Mobile</th><td class="tabular-nums">{{ student.phone|format_mobile10 if student.phone else '—' }}</td></tr>
+        {% if student.national_id %}<tr><th style="text-align:left;">Aadhaar / ID</th><td><code>{{ student.national_id|format_aadhaar }}</code></td></tr>{% endif %}
+        <tr><th style="text-align:left;">Location</th><td>{{ student.post_office or '—' }}{% if student.district %}, {{ student.district }}{% endif %}</td></tr>
+        {% if pending_edits_count %}<tr><th style="text-align:left;">Edit Requests</th><td><span class="cmp-badge cmp-badge-warning">{{ pending_edits_count }} Pending</span></td></tr>{% endif %}
+      </table>
+    </div>
+  </div>
+
+  <div class="cmp-card">
+    <div class="cmp-card-title"><h2>Upload Photo &amp; ID Document</h2></div>
+    <p style="font-size:0.83rem;color:var(--text-secondary);margin-top:0;">Keep your passport photo and ID document updated for admit cards and student ID cards.</p>
+    <form method="POST" action="{{ url_for('student.student_upload_docs') }}" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <div class="cmp-field">
+        <label for="stuDashPhoto">Passport Photo (JPG/PNG/WEBP, max 1 MB) {% if student.photo %}<span class="cmp-badge cmp-badge-success">Uploaded</span>{% endif %}</label>
+        <input id="stuDashPhoto" type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" class="cmp-input" />
+      </div>
+      <div class="cmp-field">
+        <label for="stuDashIdDoc">ID Document (PDF/JPG/PNG, max 1.5 MB) {% if student.id_doc %}<span class="cmp-badge cmp-badge-success">Uploaded</span>{% endif %}</label>
+        <input id="stuDashIdDoc" type="file" name="id_doc" accept=".pdf,.jpg,.jpeg,.png" class="cmp-input" />
+      </div>
+      <button type="submit" class="cmp-btn cmp-btn-primary">⬆️ Upload Documents</button>
+    </form>
+  </div>
+</div>
+
+{% if bus_info and modules.module_transport %}
+<div class="cmp-card">
+  <div class="cmp-card-title"><h2>🚌 Assigned Bus Transport</h2></div>
+  <div class="cmp-grid-3" style="font-size:0.88rem;">
+    <div><strong>Route:</strong> {{ bus_info.route_name }} ({{ bus_info.bus_number or 'Bus' }})</div>
+    <div><strong>Stop:</strong> {{ student.bus_stop or 'Main Stop' }}</div>
+    <div><strong>Fee:</strong> {{ currency_symbol }}{{ "%.0f"|format(student.bus_monthly_fee or bus_info.monthly_fee or 0) }}/mo</div>
+    <div><strong>Driver:</strong> {{ bus_info.driver_name or '—' }} ({{ bus_info.driver_phone|format_mobile10 if bus_info.driver_phone else '—' }})</div>
+    <div><strong>Morning:</strong> {{ bus_info.morning_time or '—' }}</div>
+    <div><strong>Afternoon:</strong> {{ bus_info.afternoon_time or '—' }}</div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

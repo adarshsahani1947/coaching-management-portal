@@ -1,0 +1,104 @@
+{% extends "layout/base.html" %}
+{% block title %}Admin Profile & Principal Signature — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>👤 Administrator Profile &amp; Principal Signature</h1>
+    <p class="as-page-sub">Manage credentials, Principal Signature (Admit Cards, Marksheets &amp; Student ID Cards), and your personal Fee Collector Signature.</p>
+  </div>
+</div>
+
+<div class="as-grid as-grid-2">
+  <form method="POST" class="as-card">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="save_profile" />
+    <h2>🛡️ Credentials &amp; Postal Address</h2>
+    <div class="as-form-grid">
+      <div class="as-field"><label>Admin Username *</label><input name="username" required value="{{ admin.username }}" /></div>
+      <div class="as-field"><label>Full Name *</label><input name="full_name" required value="{{ admin.full_name }}" /></div>
+      <div class="as-field"><label>Email</label><input name="email" type="email" value="{{ admin.email or '' }}" /></div>
+      <div class="as-field"><label>Phone</label><input name="phone" value="{{ admin.phone or '' }}" /></div>
+      <div class="as-field"><label>New Password (leave blank to keep)</label><input name="new_password" type="password" placeholder="Min 6 characters" /></div>
+    </div>
+    <h3 style="margin-top:14px;">Postal Address</h3>
+    {% set addr = admin %}
+    {% include "layout/_address_fields.html" %}
+    <button type="submit" class="as-btn as-btn-primary" style="margin-top:12px;">💾 Save Admin Profile</button>
+  </form>
+
+  <!-- Signatures Column -->
+  <div style="display:flex;flex-direction:column;gap:18px;">
+    <!-- Principal Signature Image Upload Card -->
+    <div class="as-card" style="border-top:4px solid var(--as-primary);margin-bottom:0;">
+      <h2>✍️ Principal / Authorized Signatory Signature</h2>
+      <p style="font-size:0.84rem;color:var(--as-muted);margin-top:0;">
+        Upload a clean signature image (PNG/JPG/WEBP). Embedded <strong>exclusively</strong> on:
+        <strong>Admit Cards</strong>, <strong>Exam Marksheets &amp; Report Cards (HTML + PDF)</strong>, and <strong>Student ID Cards (Single &amp; Batch)</strong>.
+        <em>(Never placed on Fee Receipts or Attendance Registers.)</em>
+      </p>
+
+      <div style="border:2px dashed #bae6fd;border-radius:12px;background:var(--bg-surface-alt);padding:18px;text-align:center;margin-bottom:14px;">
+        {% if principal_signature_path %}
+        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" style="max-height:76px;max-width:260px;object-fit:contain;display:block;margin:0 auto 8px;background:var(--bg-surface);padding:6px 12px;border:1px solid var(--border-subtle);border-radius:8px;" />
+        <div style="font-size:0.78rem;color:#15803d;font-weight:700;">✅ Active Principal Signature Loaded ({{ principal_signature_path }})</div>
+        {% else %}
+        <div style="font-size:0.9rem;color:#64748b;padding:12px 0;">No Principal Signature uploaded yet. Standard signature line will be printed.</div>
+        {% endif %}
+      </div>
+
+      <form method="POST" enctype="multipart/form-data" style="margin-bottom:10px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="upload_signature" />
+        <div class="as-field">
+          <label>Upload Principal Signature (PNG / JPG / WEBP, max 5MB)</label>
+          <input type="file" name="principal_signature" accept="image/png,image/jpeg,image/webp" required />
+        </div>
+        <button type="submit" class="as-btn as-btn-primary">⬆️ Upload Principal Signature</button>
+      </form>
+
+      {% if principal_signature_path %}
+      <form method="POST" onsubmit="return confirm('Remove Principal Signature image?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="remove_signature" />
+        <button type="submit" class="as-btn as-btn-danger as-btn-sm">🗑️ Remove Principal Signature</button>
+      </form>
+      {% endif %}
+    </div>
+
+    <!-- Personal Fee Collector Signature Card -->
+    <div class="as-card" style="border-top:4px solid #0ea5e9;margin-bottom:0;">
+      <h2>🧾 My Fee Collector Signature (Fee Receipts Only)</h2>
+      <p style="font-size:0.84rem;color:var(--as-muted);margin-top:0;">
+        Optional personal signature placed <strong>ONLY on Fee Receipts that YOU collect</strong>. If left empty, Fee Receipts display a clean blank signature line for manual signing (Principal Signature is never substituted).
+      </p>
+
+      <div style="border:2px dashed #bae6fd;border-radius:12px;background:var(--bg-surface-alt);padding:16px;text-align:center;margin-bottom:12px;">
+        {% if admin.signature_path %}
+        <img src="{{ url_for('public.serve_private_media', filename=admin.signature_path) }}" alt="Collector Signature" style="max-height:68px;max-width:240px;object-fit:contain;display:block;margin:0 auto 6px;background:var(--bg-surface);padding:6px 12px;border:1px solid var(--border-subtle);border-radius:8px;" />
+        <div style="font-size:0.78rem;color:#15803d;font-weight:700;">✅ Collector Signature Active ({{ admin.signature_path }})</div>
+        {% else %}
+        <div style="font-size:0.86rem;color:#64748b;padding:8px 0;">No personal collector signature uploaded — receipts you collect will have a blank signature space.</div>
+        {% endif %}
+      </div>
+
+      <form method="POST" enctype="multipart/form-data" style="margin-bottom:10px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="upload_collector_signature" />
+        <div class="as-field">
+          <label>Upload Collector Signature (PNG / JPG / WEBP)</label>
+          <input type="file" name="collector_signature" accept="image/png,image/jpeg,image/webp" required />
+        </div>
+        <button type="submit" class="as-btn as-btn-secondary">⬆️ Save My Collector Signature</button>
+      </form>
+
+      {% if admin.signature_path %}
+      <form method="POST" onsubmit="return confirm('Remove your Fee Collector Signature?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="remove_collector_signature" />
+        <button type="submit" class="as-btn as-btn-danger as-btn-sm">🗑️ Remove Collector Signature</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

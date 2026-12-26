@@ -1,0 +1,163 @@
+/* ==========================================================================
+   Coaching Management Portal — Dark Theme (`static/css/themes/dark.css`)
+   Accessible high-contrast dark surfaces preserving readable headings,
+   labels, buttons, badges, tables, and form inputs. (Fixes SEC-049)
+   ========================================================================== */
+
+html[data-as-theme="dark"],
+html[data-as-theme="dark"][data-as-preset] {
+  --as-bg: #0f172a;
+  --as-bg-grad-end: #020617;
+  --as-surface: #1e293b;
+  --as-surface-alt: #0f172a;
+  --as-sidebar-bg: #1e293b;
+  --as-sidebar-text: #f1f5f9;
+  --as-border: #334155;
+  --as-border-subtle: #334155;
+  --as-text: #f1f5f9;
+  --as-muted: #94a3b8;
+  --as-primary-soft: rgba(56, 189, 248, 0.16);
+  --as-navy-top: #0f172a;
+  --as-navy-bot: #1e293b;
+  --as-banner-text: #e2e8f0;
+  --as-success-bg: rgba(22, 163, 74, 0.22);
+  --as-warning-bg: rgba(217, 119, 6, 0.22);
+  --as-danger-bg: rgba(220, 38, 38, 0.22);
+  --as-info-bg: rgba(2, 132, 199, 0.22);
+  --as-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+}
+
+html[data-as-theme="dark"] .as-topbar {
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+  color: #f1f5f9;
+}
+
+html[data-as-theme="dark"] body {
+  background: linear-gradient(180deg, var(--as-bg) 0%, var(--as-bg-grad-end) 100%);
+  color: var(--as-text);
+}
+
+html[data-as-theme="dark"] h1,
+html[data-as-theme="dark"] h2,
+html[data-as-theme="dark"] h3,
+html[data-as-theme="dark"] h4,
+html[data-as-theme="dark"] .as-page-title,
+html[data-as-theme="dark"] .as-kpi-value,
+html[data-as-theme="dark"] label,
+html[data-as-theme="dark"] .as-field label {
+  color: #f1f5f9;
+}
+
+html[data-as-theme="dark"] .as-breadcrumb a {
+  color: #7dd3fc;
+}
+
+html[data-as-theme="dark"] input:not([type="hidden"]),
+html[data-as-theme="dark"] select,
+html[data-as-theme="dark"] textarea {
+  background-color: #0f172a;
+  color: #f1f5f9;
+  border-color: #475569;
+}
+
+html[data-as-theme="dark"] input[type="hidden"] {
+  display: none !important;
+}
+
+html[data-as-theme="dark"] table th {
+  background-color: #0f172a;
+  color: #e2e8f0;
+}
+
+html[data-as-theme="dark"] .as-card,
+html[data-as-theme="dark"] .as-bento-card,
+html[data-as-theme="dark"] .as-modal-box,
+html[data-as-theme="dark"] .as-modal-card,
+html[data-as-theme="dark"] .as-swatch-card,
+html[data-as-theme="dark"] .as-suggest-list,
+html[data-as-theme="dark"] .as-switch-card {
+  background-color: var(--as-surface);
+  color: var(--as-text);
+  border-color: var(--as-border);
+}
+
+html[data-as-theme="dark"] .as-hub-card-title,
+html[data-as-theme="dark"] .as-footer a,
+html[data-as-theme="dark"] .as-aadhaar-badge {
+  color: #bae6fd;
+}
+
+html[data-as-theme="dark"] .as-tab {
+  background-color: #0f172a;
+  color: #e2e8f0;
+  border-color: #334155;
+}
+
+html[data-as-theme="dark"] .as-table tr:hover td,
+html[data-as-theme="dark"] .as-suggest-item:hover {
+  background-color: #334155;
+  color: #f8fafc;
+}
+
+html[data-as-theme="dark"] .as-btn-outline {
+  color: #e2e8f0;
+  border-color: #475569;
+  background-color: #1e293b;
+}
+
+html[data-as-theme="dark"] .as-nav {
+  background-color: #0f172a;
+  border-bottom-color: #334155;
+}
+
+html[data-as-theme="dark"] .as-nav-link {
+  background-color: #1e293b;
+  color: #e2e8f0;
+  border-color: #334155;
+}
+
+html[data-as-theme="dark"] .as-nav-link:hover,
+html[data-as-theme="dark"] .as-nav-link.is-active {
+  background-color: #0284c7;
+  color: #ffffff;
+  border-color: #38bdf8;
+}
+
+html[data-as-theme="dark"] .as-nav-menu {
+  background-color: #1e293b;
+  border-color: #334155;
+}
+
+html[data-as-theme="dark"] .as-nav-menu a {
+  color: #e2e8f0;
+}
+
+html[data-as-theme="dark"] .as-nav-menu a:hover,
+html[data-as-theme="dark"] .as-nav-menu a.is-active {
+  background-color: #0c4a6e;
+  color: #ffffff;
+}
+
+html[data-as-theme="dark"] .as-nav-logout {
+  background-color: #450a0a;
+  color: #fecaca;
+  border-color: #991b1b;
+}
+
+html[data-as-theme="dark"] .as-pill {
+  background-color: #1e293b;
+  color: #e2e8f0;
+  border-color: #475569;
+}
+
+html[data-as-theme="dark"] .as-pill-timer {
+  background-color: #0c4a6e;
+  color: #bae6fd;
+  border-color: #0284c7;
+}
+
+html[data-as-theme="dark"] .as-alert-success {
+  background-color: #064e3b;
+  color: #d1fae5;
+  border-color: #059669;
+}

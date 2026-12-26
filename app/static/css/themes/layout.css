@@ -1,0 +1,80 @@
+/* ==========================================================================
+   Coaching Management Portal — Layout & Navigation (`static/css/themes/layout.css`)
+   ========================================================================== */
+
+body {
+  font-family: var(--as-font-family);
+  font-size: var(--as-font-size);
+  line-height: var(--as-line-height);
+}
+
+.as-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: var(--as-space-md);
+}
+
+.as-page-title {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 800;
+  color: var(--as-primary-deep);
+}
+
+html[data-as-theme="dark"] .as-page-title,
+html[data-as-theme="dark"] .as-kpi-value {
+  color: #e2e8f0;
+}
+
+.as-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--as-muted);
+  margin-bottom: 10px;
+}
+
+.as-breadcrumb a {
+  color: var(--as-primary);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+html[data-as-sidebar="collapsed"] .as-sidebar {
+  width: 68px;
+}
+
+html[data-as-sidebar="collapsed"] .as-sidebar-label {
+  display: none;
+}
+
+.as-appearance-swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+
+.as-swatch-card {
+  border: 2px solid var(--as-border);
+  border-radius: var(--as-radius-sm);
+  padding: 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--as-surface);
+  font-weight: 700;
+  font-size: 0.86rem;
+}
+
+.as-swatch-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+}
