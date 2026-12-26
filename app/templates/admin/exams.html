@@ -40,25 +40,39 @@
     </div>
 
     <div class="as-field" style="margin-top:8px;">
-      <label>Target {{ cfg.CLASS_LABEL }}(es) — Check multiple classes for combined shuffled seating (leave unchecked for All Classes)</label>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:6px;background:var(--primary-soft);padding:10px;border:1px solid #bae6fd;border-radius:10px;">
-        {% for c in class_options %}
-        <label style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:0.82rem;cursor:pointer;white-space:nowrap;">
-          <input type="checkbox" name="target_classes[]" value="{{ c }}" /> {{ c }}
+      <label>Target {{ cfg.CLASS_LABEL }}(es) — Loaded from Database (check multiple for combined shuffled seating; leave unchecked for All Classes)</label>
+      {% if db_classes %}
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px;background:var(--primary-soft);padding:10px;border:1px solid #bae6fd;border-radius:10px;">
+        {% for c in db_classes %}
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:600;font-size:0.82rem;cursor:pointer;white-space:nowrap;padding:4px 8px;border-radius:7px;background:var(--bg-surface);border:1px solid var(--border-subtle);">
+          <span style="display:inline-flex;align-items:center;gap:6px;"><input type="checkbox" name="target_classes[]" value="{{ c.name }}" /> {{ c.name }}</span>
+          <small style="color:var(--as-muted);font-weight:600;">({{ c.student_count }})</small>
         </label>
         {% endfor %}
       </div>
+      {% else %}
+      <div style="padding:10px 12px;background:var(--bg-surface-alt);border:1px dashed var(--border-strong);border-radius:10px;font-size:0.82rem;color:var(--as-muted);">
+        No active classes found in the database yet. Enroll students or assign class teachers first, or leave unchecked for All Classes.
+      </div>
+      {% endif %}
     </div>
 
     <div class="as-field" style="margin-top:8px;">
-      <label>Initial Stored Subjects (Optional — prevents spelling mismatch &amp; auto-links Subject Teachers)</label>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:6px;background:var(--bg-surface-alt);padding:10px;border:1px solid var(--border-subtle);border-radius:10px;">
-        {% for sub in subject_options %}
-        <label style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:0.82rem;cursor:pointer;white-space:nowrap;">
-          <input type="checkbox" name="initial_subjects[]" value="{{ sub }}" /> {{ sub }}
+      <label>Initial Subjects — Loaded from Database (teachers, exams &amp; admin-saved subjects)</label>
+      {% if db_subjects %}
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:6px;background:var(--bg-surface-alt);padding:10px;border:1px solid var(--border-subtle);border-radius:10px;">
+        {% for sub in db_subjects %}
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:600;font-size:0.82rem;cursor:pointer;white-space:nowrap;padding:4px 8px;border-radius:7px;background:var(--bg-surface);border:1px solid var(--border-subtle);">
+          <span style="display:inline-flex;align-items:center;gap:6px;"><input type="checkbox" name="initial_subjects[]" value="{{ sub.name }}" /> {{ sub.name }}</span>
+          {% if sub.teacher_count > 0 %}<small style="color:var(--as-muted);font-weight:600;">({{ sub.teacher_count }}T)</small>{% endif %}
         </label>
         {% endfor %}
       </div>
+      {% else %}
+      <div style="padding:10px 12px;background:var(--bg-surface-alt);border:1px dashed var(--border-strong);border-radius:10px;font-size:0.82rem;color:var(--as-muted);">
+        No subjects saved in the database yet — type a brand-new subject below.
+      </div>
+      {% endif %}
       <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap;">
         <input name="initial_subject_new" type="text" placeholder="➕ Or type a brand-new subject to add & include (optional)" style="max-width:380px;" />
         <small style="color:var(--as-muted);">Duplicates like <code>math</code>/<code>PHYSICS</code> auto-match stored names.</small>
@@ -216,7 +230,7 @@
   <div class="as-form-grid">
     <div class="as-field">
       <label>Subject Name * (Stored Subject / Add New)</label>
-      {% with sp_name='subject_name', sp_id='asExamAddSubWrap', sp_value='', sp_required=true, sp_empty_label='-- Select Stored Subject --', sp_can_add_api=true %}
+      {% with sp_name='subject_name', sp_id='asExamAddSubWrap', sp_value='', sp_required=true, sp_empty_label='-- Select Database Subject --', sp_can_add_api=true, sp_options=db_subject_names, sp_api_scope='db' %}
       {% include "layout/_subject_picker.html" %}
       {% endwith %}
     </div>
@@ -274,7 +288,7 @@
               <input type="hidden" name="subject_id" value="{{ pr.subject_id }}" />
               <div class="as-field" style="margin:0;">
                 <label>Subject Name *</label>
-                {% with sp_name='subject_name', sp_id='asExamEditSubWrap_' ~ pr.subject_id, sp_value=pr.subject_name, sp_required=true, sp_empty_label='', sp_can_add_api=true %}
+                {% with sp_name='subject_name', sp_id='asExamEditSubWrap_' ~ pr.subject_id, sp_value=pr.subject_name, sp_required=true, sp_empty_label='', sp_can_add_api=true, sp_options=db_subject_names, sp_api_scope='db' %}
                 {% include "layout/_subject_picker.html" %}
                 {% endwith %}
               </div>
@@ -417,12 +431,16 @@ function asToggleEditSub(sid) {
     <div class="as-field" id="asClassLineOrderBox" style="{{ '' if ex.seating_mode in ('class_seat_line_same_col', 'class_bench_col_line') else 'display:none;' }}">
       <label>Class Line Order (e.g., Class 9, Class 10 — each checked class fills a vertical line front-to-back)</label>
       <div style="display:flex;flex-wrap:wrap;gap:7px;padding:9px 10px;background:var(--primary-soft);border:1px solid var(--border-strong);border-radius:10px;margin-bottom:6px;">
-        {% set _line_classes = target_classes_list if target_classes_list else class_options %}
+        {% set _line_classes = target_classes_list if target_classes_list else db_class_names %}
+        {% if _line_classes %}
         {% for lc in _line_classes %}
         <label style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:var(--bg-surface);border:1px solid var(--border-subtle);font-size:0.8rem;font-weight:600;cursor:pointer;white-space:nowrap;">
           <input type="checkbox" name="class_line_order[]" value="{{ lc }}" checked /> {{ lc }}
         </label>
         {% endfor %}
+        {% else %}
+        <span style="font-size:0.8rem;color:var(--as-muted);">No active classes found in database yet.</span>
+        {% endif %}
       </div>
       <input name="class_line_order_csv" placeholder="Optional exact order override: e.g. Class 9, Class 10, Class 11" style="font-size:0.82rem;" />
       <small style="color:var(--as-muted);">Students inside each class remain randomly shuffled with unique numeric roll numbers.</small>
@@ -744,7 +762,7 @@ function asCalcRoomCap() {
         <label>{{ cfg.CLASS_LABEL }} Scope</label>
         <select name="school_class">
           <option value="">Whole Exam (All Eligible Classes)</option>
-          {% for c in (target_classes_list or class_options) %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+          {% for c in (target_classes_list or db_class_names) %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
         </select>
       </div>
       <div class="as-field">
@@ -775,7 +793,7 @@ function asCalcRoomCap() {
         <label>{{ cfg.CLASS_LABEL }} Scope</label>
         <select name="school_class">
           <option value="">Whole Exam (All Eligible Classes)</option>
-          {% for c in (target_classes_list or class_options) %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+          {% for c in (target_classes_list or db_class_names) %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
         </select>
       </div>
       <div class="as-field">

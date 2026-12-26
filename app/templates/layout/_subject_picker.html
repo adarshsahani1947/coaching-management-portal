@@ -6,12 +6,18 @@
      sp_required   : bool (default False)
      sp_empty_label: placeholder text for empty option (e.g. '-- Select Stored Subject --')
      sp_can_add_api: bool (default True on Admin pages -> shows instant Save button calling /admin/api/subjects)
+     sp_options    : optional explicit subject list override (e.g. db_subject_names for offline exams)
+     sp_api_scope  : optional API scope query param (e.g. 'db' to keep AJAX responses DB-only)
 #}
 {% set _sp_name = sp_name or 'subject' %}
 {% set _sp_val = sp_value or '' %}
 {% set _sp_req = sp_required|default(false) %}
 {% set _sp_empty = sp_empty_label if sp_empty_label is defined else '-- Select Stored Subject --' %}
-{% set _sp_api = url_for('admin.admin_api_subjects') if sp_can_add_api|default(true) else '' %}
+{% set _sp_opts = sp_options if sp_options is defined else subject_options %}
+{% set _sp_scope = sp_api_scope if sp_api_scope is defined else '' %}
+{% set _sp_api = (url_for('admin.admin_api_subjects', scope=_sp_scope) if _sp_scope else url_for('admin.admin_api_subjects')) if sp_can_add_api|default(true) else '' %}
+{% set _sp_val_lower = _sp_val|lower %}
+{% set _sp_has_val = (_sp_opts|map('lower')|list) and (_sp_val_lower in (_sp_opts|map('lower')|list)) %}
 <div
   class="as-subject-picker"
   {% if sp_id %}id="{{ sp_id }}"{% endif %}
@@ -24,8 +30,11 @@
     {% if _sp_empty %}
     <option value="">{{ _sp_empty }}</option>
     {% endif %}
-    {% for s in subject_options %}
-    <option value="{{ s }}" {{ 'selected' if (_sp_val and s.lower() == _sp_val.lower()) else '' }}>{{ s }}</option>
+    {% if _sp_val and not _sp_has_val %}
+    <option value="{{ _sp_val }}" selected>{{ _sp_val }}</option>
+    {% endif %}
+    {% for s in _sp_opts %}
+    <option value="{{ s }}" {{ 'selected' if (_sp_val and s.lower() == _sp_val_lower) else '' }}>{{ s }}</option>
     {% endfor %}
     <option value="__NEW__">➕ Add New Subject...</option>
   </select>

@@ -3616,23 +3616,46 @@ def resolve_or_create_subject(
     if not cleaned:
         return "", False
     ck = canonical_subject_key(cleaned)
+    promote_actor = str(actor or "").strip()
+    can_promote = bool(allow_create and promote_actor and promote_actor.lower() != "system")
+
+    def _maybe_promote(matched_row: Any) -> None:
+        if not can_promote:
+            return
+        cur_owner = str(matched_row["created_by"] if "created_by" in matched_row.keys() else "System").strip()
+        if not cur_owner or cur_owner.lower() == "system":
+            matched_key = str(matched_row["canonical_key"] or "").strip()
+            if matched_key:
+                conn.execute(
+                    "UPDATE subjects_catalog SET created_by = ? WHERE canonical_key = ?",
+                    (promote_actor, matched_key),
+                )
 
     # 1. Exact canonical_key match (e.g. PHYSICS / physics -> Physics)
-    row = conn.execute("SELECT name FROM subjects_catalog WHERE canonical_key = ?", (ck,)).fetchone()
+    row = conn.execute(
+        "SELECT name, canonical_key, created_by FROM subjects_catalog WHERE canonical_key = ?",
+        (ck,),
+    ).fetchone()
     if row and row["name"]:
+        _maybe_promote(row)
         return str(row["name"]), True
 
     # 2. Synonym target match (e.g. math / maths -> Mathematics if Mathematics is stored)
     syn_key = _SUBJECT_SYNONYMS.get(ck, "")
     if syn_key and syn_key != ck:
-        row_syn = conn.execute("SELECT name FROM subjects_catalog WHERE canonical_key = ?", (syn_key,)).fetchone()
+        row_syn = conn.execute(
+            "SELECT name, canonical_key, created_by FROM subjects_catalog WHERE canonical_key = ?",
+            (syn_key,),
+        ).fetchone()
         if row_syn and row_syn["name"]:
+            _maybe_promote(row_syn)
             return str(row_syn["name"]), True
 
     # 3. Also check if any existing stored subject maps to the same synonym group
     if syn_key:
-        for r in conn.execute("SELECT name, canonical_key FROM subjects_catalog").fetchall():
+        for r in conn.execute("SELECT name, canonical_key, created_by FROM subjects_catalog").fetchall():
             if _SUBJECT_SYNONYMS.get(str(r["canonical_key"] or ""), "") == syn_key:
+                _maybe_promote(r)
                 return str(r["name"]), True
 
     display_name = format_subject_display(cleaned)
@@ -3647,3 +3670,149 @@ def resolve_or_create_subject(
         if row_after and row_after["name"]:
             return str(row_after["name"]), False
     return display_name, False
+
+
+def _natural_class_sort_key(name: str) -> Tuple[int, int, str]:
+    """Sort numeric class names (e.g. Class 9, Class 10, Class 11) before alphabetical exam tracks."""
+    s = str(name or "").strip()
+    m = re.match(r"^(?:class|grade|std|standard)?\s*(\d{1,2})\b", s, flags=re.IGNORECASE)
+    if m:
+        return (0, int(m.group(1)), s.lower())
+    return (1, 0, s.lower())
+
+
+def list_db_available_classes(conn: Any) -> List[Dict[str, Any]]:
+    """
+    Return ONLY classes actually present in the database:
+      - Active students (`students.school_class`, with active student counts)
+      - Assigned class teachers (`class_teacher_assignments.school_class`)
+    Deduplicates case-insensitively and returns NO hardcoded CLASS_OPTIONS fallbacks.
+    """
+    classes_map: Dict[str, Dict[str, Any]] = {}
+    try:
+        rows = conn.execute(
+            """
+            SELECT TRIM(school_class) AS name, COUNT(*) AS student_count
+            FROM students
+            WHERE COALESCE(status, 'Active') = 'Active'
+              AND TRIM(COALESCE(school_class, '')) <> ''
+            GROUP BY TRIM(school_class)
+            """
+        ).fetchall()
+        for r in rows:
+            nm = " ".join(str(r["name"] or "").split())
+            if not nm:
+                continue
+            key = nm.lower()
+            cnt = int(r["student_count"] or 0)
+            if key in classes_map:
+                classes_map[key]["student_count"] += cnt
+            else:
+                classes_map[key] = {"name": nm, "student_count": cnt}
+    except Exception:
+        pass
+
+    try:
+        cta_rows = conn.execute(
+            """
+            SELECT DISTINCT TRIM(school_class) AS name
+            FROM class_teacher_assignments
+            WHERE TRIM(COALESCE(school_class, '')) <> ''
+            """
+        ).fetchall()
+        for r in cta_rows:
+            nm = " ".join(str(r["name"] or "").split())
+            if not nm:
+                continue
+            key = nm.lower()
+            if key not in classes_map:
+                classes_map[key] = {"name": nm, "student_count": 0}
+    except Exception:
+        pass
+
+    result = list(classes_map.values())
+    result.sort(key=lambda item: _natural_class_sort_key(item["name"]))
+    return result
+
+
+def list_db_available_subjects(conn: Any) -> List[Dict[str, Any]]:
+    """
+    Return ONLY subjects actually saved in the database (zero hardcoded SUBJECT_OPTIONS
+    and excluding untouched pre-seeded `'System'` rows in `subjects_catalog`):
+      1. Active teachers' subjects (`teachers.subject`, split on `,` or `/`, with `teacher_count`)
+      2. Scheduled offline exam subjects (`exam_subjects.subject_name`)
+      3. Admin/user-saved catalog subjects (`subjects_catalog` where `created_by <> 'System'`)
+    Deduplicates by synonym-aware canonical key.
+    """
+    canon_names: Dict[str, str] = {}
+    try:
+        for r in conn.execute("SELECT name, canonical_key FROM subjects_catalog").fetchall():
+            nm = str(r["name"] or "").strip()
+            if not nm:
+                continue
+            mk = canonical_subject_match_key(nm)
+            if mk and mk not in canon_names:
+                canon_names[mk] = nm
+    except Exception:
+        pass
+
+    subjects_map: Dict[str, Dict[str, Any]] = {}
+
+    def _register(raw_nm: Any) -> Optional[str]:
+        cleaned = " ".join(str(raw_nm or "").strip().split())
+        if not cleaned:
+            return None
+        mk = canonical_subject_match_key(cleaned)
+        if not mk:
+            return None
+        if mk not in subjects_map:
+            display = canon_names.get(mk) or format_subject_display(cleaned)
+            subjects_map[mk] = {"name": display, "teacher_count": 0}
+        return mk
+
+    # 1. Active teachers (counting distinct teachers per subject)
+    try:
+        t_rows = conn.execute(
+            """
+            SELECT id, subject
+            FROM teachers
+            WHERE COALESCE(status, 'Active') = 'Active'
+              AND TRIM(COALESCE(subject, '')) <> ''
+            """
+        ).fetchall()
+        for tr in t_rows:
+            seen_for_teacher = set()
+            for tok in re.split(r"[,/]+", str(tr["subject"] or "")):
+                mk = _register(tok)
+                if mk and mk not in seen_for_teacher:
+                    seen_for_teacher.add(mk)
+                    subjects_map[mk]["teacher_count"] += 1
+    except Exception:
+        pass
+
+    # 2. Scheduled offline exam subjects
+    try:
+        for r in conn.execute(
+            "SELECT DISTINCT TRIM(subject_name) AS s FROM exam_subjects WHERE TRIM(COALESCE(subject_name, '')) <> ''"
+        ).fetchall():
+            _register(r["s"])
+    except Exception:
+        pass
+
+    # 3. Admin/user-added catalog subjects (exclude untouched 'System' pre-seeds)
+    try:
+        for r in conn.execute(
+            """
+            SELECT TRIM(name) AS s
+            FROM subjects_catalog
+            WHERE TRIM(COALESCE(name, '')) <> ''
+              AND LOWER(TRIM(COALESCE(created_by, 'system'))) <> 'system'
+            """
+        ).fetchall():
+            _register(r["s"])
+    except Exception:
+        pass
+
+    result = list(subjects_map.values())
+    result.sort(key=lambda item: item["name"].lower())
+    return result

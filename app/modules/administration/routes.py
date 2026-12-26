@@ -80,6 +80,8 @@ from app.services.domain import (
     invalidate_search_cache,
     is_female_record,
     list_catalog_subjects,
+    list_db_available_classes,
+    list_db_available_subjects,
     log_app,
     mask_aadhaar_value,
     mask_email_value,
@@ -1434,6 +1436,7 @@ def admin_api_subjects() -> Any:
     try:
         if request.method == "POST":
             payload = request.get_json(silent=True) or request.form
+            scope = (request.args.get("scope") or payload.get("scope") or "").strip().lower()
             raw_name = (payload.get("name") or payload.get("subject_name") or "").strip()
             if not raw_name:
                 return jsonify({"ok": False, "error": "Subject name is required."}), 400
@@ -1441,7 +1444,7 @@ def admin_api_subjects() -> Any:
                 return jsonify({"ok": False, "error": "Subject name must be under 80 characters."}), 400
             canonical_name, existed = resolve_or_create_subject(conn, raw_name, actor=actor, allow_create=True)
             conn.commit()
-            subjects = list_catalog_subjects(conn)
+            subjects = [s["name"] for s in list_db_available_subjects(conn)] if scope == "db" else list_catalog_subjects(conn)
             msg = (
                 f"Matched existing stored subject '{canonical_name}' (prevented duplicate spelling)."
                 if existed
@@ -1454,7 +1457,9 @@ def admin_api_subjects() -> Any:
                 "message": msg,
                 "subjects": subjects,
             })
-        return jsonify({"ok": True, "subjects": list_catalog_subjects(conn)})
+        scope = (request.args.get("scope") or "").strip().lower()
+        subjects = [s["name"] for s in list_db_available_subjects(conn)] if scope == "db" else list_catalog_subjects(conn)
+        return jsonify({"ok": True, "subjects": subjects})
     finally:
         conn.close()
 
@@ -2752,6 +2757,10 @@ def admin_exams() -> Any:
             else []
         )
         change_window_info = get_marks_change_window_status(selected_exam) if selected_exam else None
+        db_classes = list_db_available_classes(conn)
+        db_class_names = [c["name"] for c in db_classes]
+        db_subjects = list_db_available_subjects(conn)
+        db_subject_names = [s["name"] for s in db_subjects]
     finally:
         conn.close()
 
@@ -2779,6 +2788,10 @@ def admin_exams() -> Any:
         change_window_info=change_window_info,
         audit_logs=audit_logs,
         target_classes_list=parse_exam_target_classes(selected_exam) if selected_exam else [],
+        db_classes=db_classes,
+        db_class_names=db_class_names,
+        db_subjects=db_subjects,
+        db_subject_names=db_subject_names,
     )
 
 
