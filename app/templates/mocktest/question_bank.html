@@ -344,17 +344,7 @@
       </tbody>
     </table>
   </div>
-  {% if qb.total_pages > 1 %}
-  <div style="display:flex;justify-content:center;align-items:center;gap:8px;margin-top:14px;flex-wrap:wrap;">
-    {% if qb.page > 1 %}
-    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('mocktest.question_bank_view', page=qb.page - 1, q=request.args.get('q',''), subject=request.args.get('subject',''), difficulty=request.args.get('difficulty','')) }}">&lsaquo; Previous</a>
-    {% endif %}
-    <span style="font-size:0.84rem;font-weight:700;color:var(--as-muted);">Page {{ qb.page }} of {{ qb.total_pages }}</span>
-    {% if qb.page < qb.total_pages %}
-    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('mocktest.question_bank_view', page=qb.page + 1, q=request.args.get('q',''), subject=request.args.get('subject',''), difficulty=request.args.get('difficulty','')) }}">Next &rsaquo;</a>
-    {% endif %}
-  </div>
-  {% endif %}
+  {% with pager=qb, page_param='page' %}{% include "layout/_pagination.html" %}{% endwith %}
   {% else %}
   <p style="color:var(--as-muted);">No questions found.</p>
   {% endif %}

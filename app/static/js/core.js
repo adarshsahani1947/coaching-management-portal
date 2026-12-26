@@ -352,6 +352,33 @@
   /* ------------------------------------------------------------------------
      Reusable 5-Minute Cached 15/Page Typo-Search Student Picker
      ------------------------------------------------------------------------ */
+  function renderPaginationHtml(data, pageAttr) {
+    if (!data || !data.total) return "";
+    var attr = pageAttr || "data-pk-page";
+    var p = parseInt(data.page, 10) || 1;
+    var tp = parseInt(data.total_pages, 10) || 1;
+    var startIdx = (data.start_index != null) ? data.start_index : 1;
+    var endIdx = (data.end_index != null) ? data.end_index : data.total;
+    var html = '<nav class="as-pagination-wrap as-no-print" aria-label="Pagination">';
+    if (tp > 1) {
+      html += '<div class="as-pagination-bar">';
+      html += '<button type="button" class="as-pg-btn' + (p <= 1 ? " is-disabled" : "") + '" ' + (p <= 1 ? 'disabled aria-disabled="true" ' : "") + attr + '="1" title="First page">&laquo;</button>';
+      html += '<button type="button" class="as-pg-btn' + (p <= 1 ? " is-disabled" : "") + '" ' + (p <= 1 ? 'disabled aria-disabled="true" ' : "") + attr + '="' + Math.max(1, p - 1) + '" title="Previous page">&lsaquo;</button>';
+      (data.page_numbers || []).forEach(function (pn) {
+        if (pn === "...") html += '<span class="as-pg-ellipsis">&hellip;</span>';
+        else {
+          var isCur = (pn === p);
+          html += '<button type="button" class="as-pg-btn' + (isCur ? " is-active" : "") + '" ' + (isCur ? 'aria-current="page" ' : "") + attr + '="' + pn + '">' + pn + "</button>";
+        }
+      });
+      html += '<button type="button" class="as-pg-btn' + (p >= tp ? " is-disabled" : "") + '" ' + (p >= tp ? 'disabled aria-disabled="true" ' : "") + attr + '="' + Math.min(tp, p + 1) + '" title="Next page">&rsaquo;</button>';
+      html += '<button type="button" class="as-pg-btn' + (p >= tp ? " is-disabled" : "") + '" ' + (p >= tp ? 'disabled aria-disabled="true" ' : "") + attr + '="' + tp + '" title="Last page">&raquo;</button>';
+      html += "</div>";
+    }
+    html += '<div class="as-pagination-meta">Showing <strong>' + startIdx + "&ndash;" + endIdx + "</strong> of <strong>" + data.total + "</strong> record(s) &bull; Page " + p + " of " + tp + (data.from_cache ? ' &bull; <span class="as-badge as-badge-sky">⚡ 5-Min Cached Search</span>' : "") + "</div></nav>";
+    return html;
+  }
+
   function initStudentPicker(opts) {
     var inputEl = document.getElementById(opts.inputId);
     var resultsEl = document.getElementById(opts.resultsId);
@@ -359,34 +386,48 @@
     var selectedEl = document.getElementById(opts.selectedDisplayId);
     if (!inputEl || !resultsEl || !hiddenIdEl) return null;
 
+    var searchBtn = opts.searchBtnId
+      ? document.getElementById(opts.searchBtnId)
+      : (inputEl.closest(".as-field") ? inputEl.closest(".as-field").querySelector("[data-picker-search-btn]") : null);
     var endpoint = opts.endpoint || "/api/search/students";
-    var timer = null;
     var curQuery = "";
     var curSearchId = "";
 
-    function renderPager(data) {
-      if (!data.total_pages || data.total_pages <= 1) return "";
-      var p = data.page;
-      var tp = data.total_pages;
-      var html = '<div class="as-pagination-wrap" style="margin-top:6px;padding:8px;"><div class="as-pagination-bar">';
-      html += '<button type="button" class="as-pg-btn ' + (p <= 1 ? "is-disabled" : "") + '" data-pk-page="1">&laquo;</button>';
-      html += '<button type="button" class="as-pg-btn ' + (p <= 1 ? "is-disabled" : "") + '" data-pk-page="' + Math.max(1, p - 1) + '">&lsaquo;</button>';
-      (data.page_numbers || []).forEach(function (pn) {
-        if (pn === "...") html += '<span class="as-pg-ellipsis">&hellip;</span>';
-        else html += '<button type="button" class="as-pg-btn ' + (pn === p ? "is-active" : "") + '" data-pk-page="' + pn + '">' + pn + "</button>";
-      });
-      html += '<button type="button" class="as-pg-btn ' + (p >= tp ? "is-disabled" : "") + '" data-pk-page="' + Math.min(tp, p + 1) + '">&rsaquo;</button>';
-      html += '<button type="button" class="as-pg-btn ' + (p >= tp ? "is-disabled" : "") + '" data-pk-page="' + tp + '">&raquo;</button>';
-      html += '</div><div class="as-pagination-meta">Showing ' + data.start_index + "-" + data.end_index + " of " + data.total + (data.from_cache ? " &bull; ⚡ 5-min cache" : "") + "</div></div>";
-      return html;
+    function clearSelection() {
+      hiddenIdEl.value = "";
+      inputEl.value = "";
+      curQuery = "";
+      curSearchId = "";
+      if (selectedEl) { selectedEl.style.display = "none"; selectedEl.innerHTML = ""; }
+      resultsEl.style.display = "none";
+      resultsEl.innerHTML = "";
+      if (typeof opts.onClear === "function") opts.onClear();
+      inputEl.focus();
     }
 
     function loadPage(q, page) {
-      var url = endpoint + "?q=" + encodeURIComponent(q) + "&page=" + encodeURIComponent(page) + (curSearchId ? "&search_id=" + encodeURIComponent(curSearchId) : "");
+      var trimmed = String(q || "").trim();
+      if (!trimmed) {
+        resultsEl.innerHTML = '<div class="as-suggest-item" style="color:var(--as-muted);">Please enter a student name, admission number, roll number, or mobile, then click <strong>Search</strong>.</div>';
+        resultsEl.style.display = "block";
+        inputEl.focus();
+        return;
+      }
+      if (trimmed !== curQuery) curSearchId = "";
+      var url = endpoint + "?q=" + encodeURIComponent(trimmed) + "&page=" + encodeURIComponent(page) + (curSearchId ? "&search_id=" + encodeURIComponent(curSearchId) : "");
+      resultsEl.innerHTML = '<div class="as-suggest-item" style="color:var(--as-muted);">⏳ Searching students&hellip;</div>';
+      resultsEl.style.display = "block";
+      if (searchBtn) searchBtn.disabled = true;
       fetch(url)
         .then(function (r) { return r.json(); })
         .then(function (data) {
-          if (!data.ok) return;
+          if (!data || !data.ok) return;
+          if (data.requires_query) {
+            resultsEl.innerHTML = '<div class="as-suggest-item" style="color:var(--as-muted);">' + escapeHtml(data.message || "Enter a search term and click Search.") + "</div>";
+            resultsEl.style.display = "block";
+            return;
+          }
+          curQuery = trimmed;
           curSearchId = data.search_id || "";
           var items = data.items || data.suggestions || [];
           if (!items.length) {
@@ -406,7 +447,7 @@
               "</div>"
             );
           }).join("");
-          resultsEl.innerHTML = rowsHtml + renderPager(data);
+          resultsEl.innerHTML = rowsHtml + renderPaginationHtml(data, "data-pk-page");
           resultsEl.style.display = "block";
 
           resultsEl.querySelectorAll("[data-pk-idx]").forEach(function (el) {
@@ -422,17 +463,9 @@
                   "<div>✅ <strong>" + escapeHtml(s.name) + "</strong> (@" + escapeHtml(s.username) + ") &mdash; " +
                   escapeHtml(s.school_class || "-") + " / " + escapeHtml(s.batch || "-") +
                   " &bull; Adm #" + escapeHtml(s.admission_number || "-") + "</div>" +
-                  '<button type="button" class="as-btn as-btn-outline as-btn-sm" data-pk-clear="1">Change</button>';
+                  '<button type="button" class="as-btn as-btn-outline as-btn-sm" data-pk-clear="1">✕ Change</button>';
                 var clr = selectedEl.querySelector("[data-pk-clear]");
-                if (clr) {
-                  clr.addEventListener("click", function () {
-                    hiddenIdEl.value = "";
-                    inputEl.value = "";
-                    selectedEl.style.display = "none";
-                    if (typeof opts.onClear === "function") opts.onClear();
-                    inputEl.focus();
-                  });
-                }
+                if (clr) clr.addEventListener("click", clearSelection);
               }
               if (typeof opts.onSelect === "function") opts.onSelect(s);
             });
@@ -441,36 +474,35 @@
           resultsEl.querySelectorAll("[data-pk-page]").forEach(function (btn) {
             btn.addEventListener("click", function (e) {
               e.stopPropagation();
-              var nextP = parseInt(btn.dataset.pkPage, 10) || 1;
+              if (btn.disabled || btn.classList.contains("is-disabled")) return;
+              var nextP = parseInt(btn.getAttribute("data-pk-page"), 10) || 1;
               loadPage(curQuery, nextP);
             });
           });
         })
-        .catch(function () {});
+        .catch(function () {
+          resultsEl.innerHTML = '<div class="as-suggest-item" style="color:var(--as-danger);">Network error while searching students.</div>';
+          resultsEl.style.display = "block";
+        })
+        .finally(function () {
+          if (searchBtn) searchBtn.disabled = false;
+        });
     }
 
-    inputEl.addEventListener("input", function () {
-      clearTimeout(timer);
-      var q = (inputEl.value || "").trim();
-      curQuery = q;
-      curSearchId = "";
-      if (!q) {
-        resultsEl.style.display = "none";
-        resultsEl.innerHTML = "";
-        return;
-      }
-      timer = setTimeout(function () { loadPage(q, 1); }, 200);
-    });
-
-    inputEl.addEventListener("focus", function () {
-      var q = (inputEl.value || "").trim();
-      if (!q && !hiddenIdEl.value) {
-        curQuery = "";
-        loadPage("", 1);
+    if (searchBtn) {
+      searchBtn.addEventListener("click", function (e) {
+        e.preventDefault();
+        loadPage(inputEl.value, 1);
+      });
+    }
+    inputEl.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        loadPage(inputEl.value, 1);
       }
     });
 
-    return { reload: function () { loadPage(curQuery, 1); } };
+    return { reload: function () { loadPage(curQuery, 1); }, clear: clearSelection };
   }
 
   function initDobAgeAndPreviews() {
@@ -802,6 +834,7 @@
     togglePassword: togglePassword,
     copyText: copyText,
     initStudentPicker: initStudentPicker,
+    renderPaginationHtml: renderPaginationHtml,
     initSubjectPickers: initSubjectPickers,
     setSubjectPickerValue: setSubjectPickerValue
   };

@@ -793,14 +793,19 @@ def test_v2_upgrades_security_seating_cache_and_pdfs(test_env, monkeypatch, tmp_
     assert api_s2["ok"] is True and api_s2["from_cache"] is True
     assert get_search_cache_stats()["hits"] >= 1
 
-    # Verify 15 records/page on all 60 students (SQL fast path) + 5-min cached multi-page typo search!
-    pg_all = adm.get("/api/search/students?page=1").get_json()
+    # Verify search-only guard + explicit allow_all=1 (15 records/page) + 5-min cached multi-page typo search!
+    pg_empty = adm.get("/api/search/students?page=1").get_json()
+    assert pg_empty["ok"] is True and pg_empty["items"] == [] and pg_empty["requires_query"] is True
+    pg_all = adm.get("/api/search/students?page=1&allow_all=1").get_json()
     assert len(pg_all["items"]) == 15 and pg_all["total"] == 60 and pg_all["total_pages"] == 4
     pg1 = adm.get("/api/search/students?q=STUDEENT&page=1").get_json()
     pg4 = adm.get(f"/api/search/students?q=STUDEENT&page=4&search_id={pg1['search_id']}").get_json()
     assert len(pg1["items"]) == 15 and pg1["total"] == 59 and pg1["total_pages"] == 4
     assert len(pg4["items"]) == 14 and pg4["from_cache"] is True
-    assert b"as-pagination-bar" in adm.get("/admin/students").data
+    stu_init = adm.get("/admin/students").data
+    assert b"Search or Filter to Load Students" in stu_init
+    assert b"as-pagination-bar" not in stu_init
+    assert b"as-pagination-bar" in adm.get("/admin/students?show_all=1").data
 
     # 5.6 Zero Test-OTP Exposure + Blank OTP Rejected + Multi-Way Recovery
     otp_r = pub.post("/auth/recover-id/search", json={"role": "student", "method": "email", "query": "stu_1@example.com"}).get_json()

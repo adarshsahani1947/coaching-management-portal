@@ -376,21 +376,32 @@ def admin_students() -> Any:
     cls_filter = (request.args.get("school_class") or "").strip()
     batch_filter = (request.args.get("batch") or "").strip()
     status_filter = (request.args.get("status") or "Active").strip()
+    show_all = request.args.get("show_all") == "1"
     page = request.args.get("page", 1, type=int) or 1
     search_id = (request.args.get("search_id") or "").strip()
+    list_loaded = bool(
+        q or cls_filter or batch_filter or (request.args.get("status") is not None) or show_all or ("page" in request.args) or search_id
+    )
 
     conn = get_db_connection()
     try:
-        pager = search_students_cached(
-            conn,
-            query=q,
-            school_class=cls_filter,
-            batch=batch_filter,
-            status="" if status_filter == "All" else status_filter,
-            page=page,
-            per_page=DEFAULT_PAGE_SIZE,
-            search_id=search_id,
+        total_students_count = int(
+            conn.execute("SELECT COUNT(*) FROM students WHERE COALESCE(status,'Active')='Active'").fetchone()[0]
         )
+        db_class_names = [c["name"] for c in list_db_available_classes(conn)]
+        if list_loaded:
+            pager = search_students_cached(
+                conn,
+                query=q,
+                school_class=cls_filter,
+                batch=batch_filter,
+                status="" if status_filter == "All" else status_filter,
+                page=page,
+                per_page=DEFAULT_PAGE_SIZE,
+                search_id=search_id,
+            )
+        else:
+            pager = paginate_items([], page=1, per_page=DEFAULT_PAGE_SIZE)
     finally:
         conn.close()
 
@@ -398,6 +409,9 @@ def admin_students() -> Any:
         "admin/students.html",
         students=pager["items"],
         pager=pager,
+        list_loaded=list_loaded,
+        total_students_count=total_students_count,
+        db_class_names=db_class_names,
         search_q=q,
         cls_filter=cls_filter,
         batch_filter=batch_filter,
@@ -2956,15 +2970,19 @@ def admin_exam_export_excel(exam_id: int) -> Any:
 @require_module("module_exams")
 def admin_admit_cards() -> Any:
     q = (request.args.get("q") or "").strip()
+    show_all = request.args.get("show_all") == "1"
     page = request.args.get("page", 1, type=int) or 1
     search_id = (request.args.get("search_id") or "").strip()
+    list_loaded = bool(q or show_all or ("page" in request.args) or search_id or request.args.get("load") == "1")
     conn = get_db_connection()
     try:
         exams = [dict(r) for r in conn.execute("SELECT * FROM exams ORDER BY CASE WHEN status='Active' THEN 0 ELSE 1 END, id DESC").fetchall()]
         selected_exam_id = request.args.get("exam_id", type=int) or (exams[0]["id"] if exams else 0)
         selected_exam = next((e for e in exams if e["id"] == selected_exam_id), None)
-        all_rows = []
-        if selected_exam_id:
+        total_candidates = int(
+            conn.execute("SELECT COUNT(*) FROM students WHERE COALESCE(status,'Active')='Active'").fetchone()[0]
+        )
+        if list_loaded and selected_exam_id:
             all_rows = [
                 dict(r)
                 for r in conn.execute(
@@ -2979,18 +2997,20 @@ def admin_admit_cards() -> Any:
                     (selected_exam_id,),
                 ).fetchall()
             ]
-        pager = search_rows_cached(
-            f"admin_admit_{selected_exam_id}",
-            all_rows,
-            query=q,
-            fields=("name", "school_class", "batch", "admission_number", "exam_roll_number", "room_no"),
-            page=page,
-            per_page=DEFAULT_PAGE_SIZE,
-            search_id=search_id,
-            id_key="student_id",
-        )
-        for _ar in pager["items"]:
-            _ar["phone"] = safe_whatsapp_phone(_ar.get("phone"), _ar)
+            pager = search_rows_cached(
+                f"admin_admit_{selected_exam_id}",
+                all_rows,
+                query=q,
+                fields=("name", "school_class", "batch", "admission_number", "exam_roll_number", "room_no"),
+                page=page,
+                per_page=DEFAULT_PAGE_SIZE,
+                search_id=search_id,
+                id_key="student_id",
+            )
+            for _ar in pager["items"]:
+                _ar["phone"] = safe_whatsapp_phone(_ar.get("phone"), _ar)
+        else:
+            pager = paginate_items([], page=1, per_page=DEFAULT_PAGE_SIZE)
     finally:
         conn.close()
     return render_template(
@@ -3000,6 +3020,8 @@ def admin_admit_cards() -> Any:
         selected_exam_id=selected_exam_id,
         admit_rows=pager["items"],
         pager=pager,
+        list_loaded=list_loaded,
+        total_candidates=total_candidates,
         search_q=q,
     )
 
@@ -3124,7 +3146,11 @@ def admin_notices() -> Any:
 def admin_promotion() -> Any:
     actor, _ = get_actor_label("admin")
     from_class = (request.values.get("from_class") or "").strip()
+    q = (request.args.get("q") or "").strip()
+    show_all = request.args.get("show_all") == "1"
+    search_id = (request.args.get("search_id") or "").strip()
     page = request.args.get("page", 1, type=int) or 1
+    list_loaded = bool(from_class or q or show_all or ("page" in request.args) or search_id)
     is_april = now_in_timezone().month == 4
     conn = get_db_connection()
     try:
@@ -3145,7 +3171,22 @@ def admin_promotion() -> Any:
                 flash(f"Promoted {cnt} student(s) to {to_class} ({new_sess}) with all historical records preserved.{roll_note}", "success")
             return redirect(url_for("admin.admin_promotion", from_class=to_class))
 
-        pager = search_students_cached(conn, school_class=from_class, status="Active", page=page, per_page=DEFAULT_PAGE_SIZE)
+        total_active_count = int(
+            conn.execute("SELECT COUNT(*) FROM students WHERE COALESCE(status,'Active')='Active'").fetchone()[0]
+        )
+        db_class_names = [c["name"] for c in list_db_available_classes(conn)]
+        if list_loaded:
+            pager = search_students_cached(
+                conn,
+                query=q,
+                school_class=from_class,
+                status="Active",
+                page=page,
+                per_page=DEFAULT_PAGE_SIZE,
+                search_id=search_id,
+            )
+        else:
+            pager = paginate_items([], page=1, per_page=DEFAULT_PAGE_SIZE)
         history = [
             dict(r)
             for r in conn.execute(
@@ -3154,7 +3195,18 @@ def admin_promotion() -> Any:
         ]
     finally:
         conn.close()
-    return render_template("admin/promotion.html", students=pager["items"], pager=pager, from_class=from_class, history=history, is_april=is_april)
+    return render_template(
+        "admin/promotion.html",
+        students=pager["items"],
+        pager=pager,
+        list_loaded=list_loaded,
+        search_q=q,
+        total_active_count=total_active_count,
+        db_class_names=db_class_names,
+        from_class=from_class,
+        history=history,
+        is_april=is_april,
+    )
 
 
 @admin_bp.route("/backup")

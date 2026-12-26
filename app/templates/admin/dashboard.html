@@ -91,10 +91,9 @@
   <form method="GET" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
     <input id="asDashQuickInput" name="q" value="{{ search_q }}" class="cmp-input" style="flex:1;min-width:240px;"
            placeholder="Search student name, 5-digit admission no, roll no, or mobile…" autocomplete="off" />
-    <button type="submit" class="cmp-btn cmp-btn-primary">Search</button>
+    <button type="submit" class="cmp-btn cmp-btn-primary">🔍 Search</button>
     {% if search_q %}<a class="cmp-btn cmp-btn-secondary" href="{{ url_for('admin.admin_dashboard') }}">Clear</a>{% endif %}
   </form>
-  <div id="asDashLiveBox" style="display:none;margin-bottom:12px;"></div>
   {% if search_results %}
   <div class="cmp-table-wrap">
     <table class="cmp-table">
@@ -318,33 +317,5 @@ function asRevealSensitive(studentId) {
       body.innerHTML = '<div class="as-alert as-alert-danger">Network error while loading contact details.</div>';
     });
 }
-(function(){
-  var inp = document.getElementById("asDashQuickInput");
-  var box = document.getElementById("asDashLiveBox");
-  if (!inp || !box) return;
-  var timer = null;
-  var esc = function(v){ return String(v || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); };
-  inp.addEventListener("input", function(){
-    clearTimeout(timer);
-    var q = inp.value.trim();
-    if (!q) { box.style.display = "none"; box.innerHTML = ""; return; }
-    timer = setTimeout(function(){
-      fetch("{{ url_for('admin.admin_api_student_search') }}?q=" + encodeURIComponent(q) + "&page=1")
-        .then(function(r){ return r.json(); })
-        .then(function(data){
-          if (!data.ok || !data.results || !data.results.length) {
-            box.innerHTML = '<div class="cmp-empty" style="padding:14px;">No matching students found.</div>';
-            box.style.display = "block";
-            return;
-          }
-          var rows = data.results.map(function(s){
-            return '<tr><td><strong>' + esc(s.name) + '</strong></td><td class="tabular-nums">' + esc(s.admission_number || '-') + '</td><td>' + esc(s.school_class) + ' / ' + esc(s.batch) + '</td><td>' + esc(s.phone || '-') + '</td><td style="white-space:nowrap;"><button type="button" class="cmp-btn cmp-btn-primary cmp-btn-sm" onclick="asRevealSensitive(' + s.id + ')">👁 View</button> <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="' + esc(s.dossier_url) + '">Dossier</a></td></tr>';
-          }).join("");
-          box.innerHTML = '<div class="cmp-table-wrap"><table class="cmp-table"><thead><tr><th>Name</th><th>Adm No</th><th>Class/Batch</th><th>Mobile</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
-          box.style.display = "block";
-        }).catch(function(){});
-    }, 240);
-  });
-})();
 </script>
 {% endblock %}

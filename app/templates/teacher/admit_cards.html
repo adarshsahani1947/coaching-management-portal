@@ -2,7 +2,7 @@
 {% block title %}Class Admit Cards & Seating — {{ cfg.INSTITUTE_NAME }}{% endblock %}
 {% block content %}
 <div class="as-page-head">
-  <div><h1>🪪 Admit Cards ({{ pager.total }})</h1><p class="as-page-sub">Numeric Exam Roll Numbers &amp; Room Seating &bull; 15/page cached search.</p></div>
+  <div><h1>🪪 Admit Cards ({{ pager.total if list_loaded else total_candidates }})</h1><p class="as-page-sub">Numeric Exam Roll Numbers &amp; Room Seating &bull; Search-first, 15/page.</p></div>
   {% if selected_exam_id %}
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
     {% if modules.module_qr_scan %}
@@ -19,9 +19,17 @@
     <select name="exam_id" onchange="this.form.submit()" style="padding:8px 10px;border:1px solid var(--border-subtle);border-radius:8px;">
       {% for e in exams %}<option value="{{ e.id }}" {{ 'selected' if e.id == selected_exam_id else '' }}>{{ e.name }}</option>{% endfor %}
     </select>
-    <input name="q" value="{{ search_q }}" placeholder="🔍 Typo-search candidate, roll, or room..." style="flex:1;min-width:190px;padding:8px 10px;border:1px solid var(--border-subtle);border-radius:8px;" />
-    <button type="submit" class="as-btn as-btn-primary as-btn-sm">Search</button>
+    <input name="q" value="{{ search_q }}" placeholder="🔍 Typo-search candidate, adm no, roll, or room..." style="flex:1;min-width:190px;padding:8px 10px;border:1px solid var(--border-subtle);border-radius:8px;" />
+    <button type="submit" class="as-btn as-btn-primary as-btn-sm">🔍 Search</button>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_admit_cards', exam_id=selected_exam_id, show_all=1) }}">Show All ({{ total_candidates }})</a>
+    {% if list_loaded %}<a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_admit_cards', exam_id=selected_exam_id) }}">Clear</a>{% endif %}
   </form>
+  {% if not list_loaded %}
+  <div style="text-align:center;padding:24px 16px;background:var(--bg-surface-alt);border:1px dashed var(--border-strong);border-radius:12px;color:var(--text-secondary);">
+    <div style="font-size:1rem;font-weight:800;color:var(--primary);margin-bottom:4px;">🔍 Search Candidate or Click &ldquo;Show All&rdquo; to Load Admit Cards</div>
+    <div style="font-size:0.84rem;">Bulk print buttons above work immediately without loading rows. Zero candidate records are fetched until you click Search or Show All.</div>
+  </div>
+  {% else %}
   <div class="as-table-wrap">
     <table class="as-table">
       <thead><tr><th>Student</th><th>Admission No</th><th>Numeric Exam Roll</th><th>Room / Seat</th><th>Print</th></tr></thead>
@@ -41,5 +49,6 @@
     </table>
   </div>
   {% include "layout/_pagination.html" %}
+  {% endif %}
 </div>
 {% endblock %}

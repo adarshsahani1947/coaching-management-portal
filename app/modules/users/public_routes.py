@@ -915,6 +915,27 @@ def api_cached_student_search() -> Any:
     page = request.args.get("page", 1, type=int) or 1
     per_page = min(25, max(1, request.args.get("per_page", DEFAULT_PAGE_SIZE, type=int) or DEFAULT_PAGE_SIZE))
     search_id = (request.args.get("search_id") or "").strip()
+    allow_all = (request.args.get("allow_all") or "").strip() == "1"
+
+    if not (q or cls or batch or search_id or allow_all):
+        return jsonify({
+            "ok": True,
+            "items": [],
+            "page": 1,
+            "per_page": per_page,
+            "total": 0,
+            "total_pages": 1,
+            "has_prev": False,
+            "has_next": False,
+            "page_numbers": [],
+            "start_index": 0,
+            "end_index": 0,
+            "search_id": "",
+            "from_cache": False,
+            "cache_ttl_sec": 0,
+            "requires_query": True,
+            "message": "Enter a student name, admission number, roll number, or mobile and click Search.",
+        })
 
     conn = get_db_connection()
     try:

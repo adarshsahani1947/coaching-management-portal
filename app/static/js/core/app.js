@@ -180,6 +180,35 @@
     });
   }
 
+  function renderPaginationHtml(data, pageAttr) {
+    if (!data || !data.total) return '';
+    var attr = pageAttr || 'data-pk-page';
+    var p = parseInt(data.page, 10) || 1;
+    var tp = parseInt(data.total_pages, 10) || 1;
+    var startIdx = (data.start_index != null) ? data.start_index : 1;
+    var endIdx = (data.end_index != null) ? data.end_index : data.total;
+    var html = '<nav class="as-pagination-wrap as-no-print" aria-label="Pagination">';
+    if (tp > 1) {
+      html += '<div class="as-pagination-bar">';
+      html += '<button type="button" class="as-pg-btn' + (p <= 1 ? ' is-disabled' : '') + '" ' + (p <= 1 ? 'disabled aria-disabled="true" ' : '') + attr + '="1" title="First page">&laquo;</button>';
+      html += '<button type="button" class="as-pg-btn' + (p <= 1 ? ' is-disabled' : '') + '" ' + (p <= 1 ? 'disabled aria-disabled="true" ' : '') + attr + '="' + Math.max(1, p - 1) + '" title="Previous page">&lsaquo;</button>';
+      (data.page_numbers || []).forEach(function (pn) {
+        if (pn === '...') {
+          html += '<span class="as-pg-ellipsis">&hellip;</span>';
+        } else {
+          var isCur = (pn === p);
+          html += '<button type="button" class="as-pg-btn' + (isCur ? ' is-active' : '') + '" ' + (isCur ? 'aria-current="page" ' : '') + attr + '="' + pn + '">' + pn + '</button>';
+        }
+      });
+      html += '<button type="button" class="as-pg-btn' + (p >= tp ? ' is-disabled' : '') + '" ' + (p >= tp ? 'disabled aria-disabled="true" ' : '') + attr + '="' + Math.min(tp, p + 1) + '" title="Next page">&rsaquo;</button>';
+      html += '<button type="button" class="as-pg-btn' + (p >= tp ? ' is-disabled' : '') + '" ' + (p >= tp ? 'disabled aria-disabled="true" ' : '') + attr + '="' + tp + '" title="Last page">&raquo;</button>';
+      html += '</div>';
+    }
+    html += '<div class="as-pagination-meta">Showing <strong>' + startIdx + '&ndash;' + endIdx + '</strong> of <strong>' + data.total + '</strong> record(s) &bull; Page ' + p + ' of ' + tp + (data.from_cache ? ' &bull; <span class="as-badge as-badge-sky">⚡ 5-Min Cached Search</span>' : '') + '</div>';
+    html += '</nav>';
+    return html;
+  }
+
   function initStudentPicker(opts) {
     var inputEl = document.getElementById(opts.inputId);
     var resultsEl = document.getElementById(opts.resultsId);
@@ -187,51 +216,81 @@
     var selectedEl = document.getElementById(opts.selectedDisplayId);
     if (!inputEl || !resultsEl || !hiddenIdEl) return null;
 
+    var searchBtn = opts.searchBtnId
+      ? document.getElementById(opts.searchBtnId)
+      : (inputEl.closest('.as-field') ? inputEl.closest('.as-field').querySelector('[data-picker-search-btn]') : null);
     var endpoint = opts.endpoint || '/api/search/students';
-    var timer = null;
     var curQuery = '';
     var curSearchId = '';
 
-    function renderPager(data) {
-      if (!data.total_pages || data.total_pages <= 1) return '';
-      var p = data.page, tp = data.total_pages;
-      var html = '<div class="as-pagination-wrap" style="margin-top:6px;padding:8px;"><div class="as-pagination-bar">';
-      html += '<button type="button" class="as-pg-btn ' + (p <= 1 ? 'is-disabled' : '') + '" data-pk-page="1">&laquo;</button>';
-      html += '<button type="button" class="as-pg-btn ' + (p <= 1 ? 'is-disabled' : '') + '" data-pk-page="' + Math.max(1, p - 1) + '">&lsaquo;</button>';
-      (data.page_numbers || []).forEach(function (pn) {
-        if (pn === '...') html += '<span class="as-pg-ellipsis">&hellip;</span>';
-        else html += '<button type="button" class="as-pg-btn ' + (pn === p ? 'is-active' : '') + '" data-pk-page="' + pn + '">' + pn + '</button>';
-      });
-      html += '<button type="button" class="as-pg-btn ' + (p >= tp ? 'is-disabled' : '') + '" data-pk-page="' + Math.min(tp, p + 1) + '">&rsaquo;</button>';
-      html += '<button type="button" class="as-pg-btn ' + (p >= tp ? 'is-disabled' : '') + '" data-pk-page="' + tp + '">&raquo;</button>';
-      html += '</div></div>';
-      return html;
+    function clearSelection() {
+      hiddenIdEl.value = '';
+      if (selectedEl) {
+        selectedEl.style.display = 'none';
+        selectedEl.innerHTML = '';
+      }
+      resultsEl.style.display = 'none';
+      resultsEl.innerHTML = '';
+      inputEl.value = '';
+      curQuery = '';
+      curSearchId = '';
+      if (typeof opts.onClear === 'function') opts.onClear();
+      inputEl.focus();
     }
 
     function runSearch(page) {
       var q = (inputEl.value || '').trim();
+      if (!q) {
+        resultsEl.innerHTML = '<div style="padding:12px;color:var(--text-muted);font-size:0.83rem;">Please enter a student name, admission number, roll number, or mobile, then click <strong>Search</strong>.</div>';
+        resultsEl.style.display = 'block';
+        inputEl.focus();
+        return;
+      }
+      var isSame = (q === curQuery && !!curSearchId && (page || 1) > 1);
       var params = new URLSearchParams();
       params.set('q', q);
       params.set('page', String(page || 1));
       if (q === curQuery && curSearchId) params.set('search_id', curSearchId);
+      if (!isSame && q !== curQuery) curSearchId = '';
+
+      resultsEl.innerHTML = '<div style="padding:12px;color:var(--text-muted);font-size:0.83rem;">⏳ Searching students&hellip;</div>';
+      resultsEl.style.display = 'block';
+      if (searchBtn) searchBtn.disabled = true;
+
       fetch(endpoint + '?' + params.toString(), { credentials: 'same-origin' })
         .then(function (r) { return r.json(); })
         .then(function (data) {
-          if (!data || !data.ok) return;
+          if (!data || !data.ok) {
+            resultsEl.innerHTML = '<div style="padding:12px;color:var(--danger,#dc2626);font-size:0.83rem;">' + escapeHtml((data && data.error) || 'Could not fetch students.') + '</div>';
+            resultsEl.style.display = 'block';
+            return;
+          }
+          if (data.requires_query) {
+            resultsEl.innerHTML = '<div style="padding:12px;color:var(--text-muted);font-size:0.83rem;">' + escapeHtml(data.message || 'Enter a search term and click Search.') + '</div>';
+            resultsEl.style.display = 'block';
+            return;
+          }
           curQuery = q;
           curSearchId = data.search_id || '';
-          var items = data.items || [];
+          var items = data.items || data.suggestions || [];
           if (!items.length) {
-            resultsEl.innerHTML = '<div style="padding:10px;color:var(--text-muted);font-size:0.84rem;">No students found.</div>';
+            resultsEl.innerHTML = '<div style="padding:12px;color:var(--text-muted);font-size:0.84rem;">No students found matching &ldquo;' + escapeHtml(q) + '&rdquo;.</div>';
             resultsEl.style.display = 'block';
             return;
           }
           var html = items.map(function (st) {
-            var meta = [st.admission_number ? ('Adm ' + st.admission_number) : '', st.school_class || '', st.batch || '', st.roll_number ? ('Roll ' + st.roll_number) : ''].filter(Boolean).join(' • ');
-            return '<button type="button" class="as-picker-item" data-pk-id="' + escapeHtml(st.id) + '" style="display:block;width:100%;text-align:left;padding:8px 10px;border:0;border-bottom:1px solid var(--border-subtle);background:var(--bg-surface);color:var(--text-primary);cursor:pointer;">' +
-              '<strong>' + escapeHtml(st.name || '') + '</strong>' +
-              '<div style="font-size:0.76rem;color:var(--text-secondary);">' + escapeHtml(meta) + '</div></button>';
-          }).join('') + renderPager(data);
+            var meta = [
+              st.admission_number ? ('Adm #' + st.admission_number) : '',
+              st.school_class || '',
+              st.batch || '',
+              st.roll_number ? ('Roll ' + st.roll_number) : '',
+              st.phone ? ('📱 ' + st.phone) : ''
+            ].filter(Boolean).join(' • ');
+            return '<button type="button" class="as-picker-item" data-pk-id="' + escapeHtml(st.id) + '" style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:left;padding:9px 12px;border:0;border-bottom:1px solid var(--border-subtle);background:var(--bg-surface);color:var(--text-primary);cursor:pointer;font-family:inherit;">' +
+              '<span><strong>' + escapeHtml(st.name || '') + '</strong>' +
+              '<span style="display:block;font-size:0.76rem;color:var(--text-secondary);">' + escapeHtml(meta) + '</span></span>' +
+              '<span class="as-badge as-badge-sky">Select</span></button>';
+          }).join('') + renderPaginationHtml(data, 'data-pk-page');
           resultsEl.innerHTML = html;
           resultsEl.style.display = 'block';
           resultsEl.querySelectorAll('[data-pk-id]').forEach(function (btn) {
@@ -240,8 +299,18 @@
               if (!chosen) return;
               hiddenIdEl.value = String(chosen.id);
               if (selectedEl) {
-                selectedEl.textContent = (chosen.name || '') + ' (' + (chosen.admission_number || '') + ' • ' + (chosen.school_class || '') + ')';
-                selectedEl.style.display = 'block';
+                var smeta = [
+                  chosen.admission_number ? ('Adm #' + chosen.admission_number) : '',
+                  chosen.school_class || '',
+                  chosen.batch || ''
+                ].filter(Boolean).join(' • ');
+                selectedEl.innerHTML =
+                  '<span>✅ <strong>' + escapeHtml(chosen.name || '') + '</strong>' +
+                  (smeta ? (' <small style="font-weight:600;opacity:0.85;">(' + escapeHtml(smeta) + ')</small>') : '') + '</span>' +
+                  '<button type="button" class="as-btn as-btn-outline as-btn-sm" data-pk-clear="1">✕ Change</button>';
+                selectedEl.style.display = 'flex';
+                var clr = selectedEl.querySelector('[data-pk-clear]');
+                if (clr) clr.addEventListener('click', clearSelection);
               }
               inputEl.value = chosen.name || '';
               resultsEl.style.display = 'none';
@@ -249,23 +318,36 @@
             });
           });
           resultsEl.querySelectorAll('[data-pk-page]').forEach(function (pb) {
-            pb.addEventListener('click', function () {
-              var np = parseInt(pb.dataset.pkPage, 10) || 1;
+            pb.addEventListener('click', function (e) {
+              e.stopPropagation();
+              if (pb.disabled || pb.classList.contains('is-disabled')) return;
+              var np = parseInt(pb.getAttribute('data-pk-page'), 10) || 1;
               runSearch(np);
             });
           });
-        }).catch(function () {});
+        })
+        .catch(function () {
+          resultsEl.innerHTML = '<div style="padding:12px;color:var(--danger,#dc2626);font-size:0.83rem;">Network error while searching students.</div>';
+          resultsEl.style.display = 'block';
+        })
+        .finally(function () {
+          if (searchBtn) searchBtn.disabled = false;
+        });
     }
 
-    inputEl.addEventListener('input', function () {
-      clearTimeout(timer);
-      timer = setTimeout(function () { runSearch(1); }, 250);
+    if (searchBtn) {
+      searchBtn.addEventListener('click', function (e) {
+        e.preventDefault();
+        runSearch(1);
+      });
+    }
+    inputEl.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        runSearch(1);
+      }
     });
-    inputEl.addEventListener('focus', function () {
-      if (!resultsEl.innerHTML) runSearch(1);
-      else resultsEl.style.display = 'block';
-    });
-    return { refresh: function () { runSearch(1); } };
+    return { refresh: function () { runSearch(1); }, clear: clearSelection };
   }
 
   /* ---- 1.6. Live Lockout Countdown Banners (Max 2 mins) ---- */
@@ -911,6 +993,7 @@
     formatAadhaarValue: formatAadhaarValue,
     normalizeMobile10: normalizeMobile10,
     initStudentPicker: initStudentPicker,
+    renderPaginationHtml: renderPaginationHtml,
     initSubjectPickers: initSubjectPickers,
     setSubjectPickerValue: setSubjectPickerValue,
     initLockoutCountdowns: initLockoutCountdowns,

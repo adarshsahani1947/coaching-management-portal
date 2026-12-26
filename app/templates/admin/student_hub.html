@@ -95,7 +95,10 @@
       <div id="asRosterSelectedWrap" style="display:none;margin:10px 0;">
         <div class="as-field">
           <label>Search &amp; Add Students to Print List</label>
-          <input id="asRosterPickSearch" type="text" placeholder="Type student name, roll, or adm no..." autocomplete="off" />
+          <div class="as-picker-row">
+            <input id="asRosterPickSearch" type="text" placeholder="Enter student name, roll, or adm no..." autocomplete="off" />
+            <button type="button" id="asRosterPickBtn" class="as-btn as-btn-primary as-btn-sm">🔍 Search</button>
+          </div>
           <div id="asRosterPickResults" class="as-suggest-list" style="display:none;"></div>
         </div>
         <div id="asRosterChips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;"></div>
@@ -138,8 +141,11 @@
 
       <div id="asIdSingleWrap" style="display:none;margin:10px 0;">
         <div class="as-field">
-          <label>Search Student (5-Min Cached)</label>
-          <input id="asIdSingleSearch" type="text" placeholder="Type student name or admission no..." autocomplete="off" />
+          <label>Search Student (Click Search &bull; 5-Min Cached)</label>
+          <div class="as-picker-row">
+            <input id="asIdSingleSearch" type="text" placeholder="Enter student name, roll, or admission no..." autocomplete="off" />
+            <button type="button" id="asIdSingleBtn" class="as-btn as-btn-primary as-btn-sm">🔍 Search</button>
+          </div>
           <input type="hidden" name="student_id" id="asIdSingleHidden" value="" />
           <div id="asIdSinglePicked" style="margin-top:6px;font-size:0.82rem;color:#0369a1;font-weight:700;"></div>
           <div id="asIdSingleResults" class="as-suggest-list" style="display:none;"></div>
@@ -193,10 +199,11 @@ function asToggleIdScope() {
   var esc = function(v){ return window.ASUI ? ASUI.escapeHtml(v) : String(v || ""); };
   var selectedMap = {};
   var inp = document.getElementById("asRosterPickSearch");
+  var rbtn = document.getElementById("asRosterPickBtn");
   var box = document.getElementById("asRosterPickResults");
   var chips = document.getElementById("asRosterChips");
   var hid = document.getElementById("asRosterIds");
-  var t1 = null;
+  var rQuery = "", rSid = "";
 
   function renderChips() {
     var ids = Object.keys(selectedMap);
@@ -209,68 +216,116 @@ function asToggleIdScope() {
   }
   window._asRmRoster = function(id){ delete selectedMap[String(id)]; renderChips(); };
 
-  if (inp && box) {
-    inp.addEventListener("input", function(){
-      clearTimeout(t1);
-      var q = inp.value.trim();
-      if (!q) { box.style.display = "none"; return; }
-      t1 = setTimeout(function(){
-        fetch("/api/search/students?q=" + encodeURIComponent(q) + "&per_page=15")
-          .then(function(r){ return r.json(); })
-          .then(function(d){
-            if (!d.ok || !d.items || !d.items.length) { box.innerHTML = '<div class="as-suggest-item">No matches.</div>'; box.style.display = "block"; return; }
-            box.innerHTML = d.items.map(function(s){
-              return '<div class="as-suggest-item" style="cursor:pointer;" data-rid="' + s.id + '" data-rname="' + esc(s.name + ' (' + s.school_class + ')') + '">' +
-                '<div><strong>' + esc(s.name) + '</strong> <small>(' + esc(s.school_class) + ' &bull; Adm #' + esc(s.admission_number || '-') + ')</small></div>' +
-                '<span class="as-badge as-badge-sky">+ Add</span></div>';
-            }).join("");
-            box.style.display = "block";
-            box.querySelectorAll("[data-rid]").forEach(function(el){
-              el.addEventListener("click", function(){
-                selectedMap[el.dataset.rid] = el.dataset.rname;
-                renderChips();
-                inp.value = "";
-                box.style.display = "none";
-              });
-            });
-          }).catch(function(){});
-      }, 200);
-    });
+  function renderPager(d, attr) {
+    return (window.ASUI && ASUI.renderPaginationHtml) ? ASUI.renderPaginationHtml(d, attr) : "";
   }
 
+  function runRosterSearch(page) {
+    if (!inp || !box) return;
+    var q = inp.value.trim();
+    if (!q) {
+      box.innerHTML = '<div class="as-suggest-item" style="color:var(--text-muted);">Enter a student name, roll, or admission number and click <strong>Search</strong>.</div>';
+      box.style.display = "block";
+      inp.focus();
+      return;
+    }
+    if (q !== rQuery) rSid = "";
+    var url = "/api/search/students?q=" + encodeURIComponent(q) + "&page=" + encodeURIComponent(page || 1) + "&per_page=15" + (rSid ? "&search_id=" + encodeURIComponent(rSid) : "");
+    box.innerHTML = '<div class="as-suggest-item" style="color:var(--text-muted);">⏳ Searching students&hellip;</div>';
+    box.style.display = "block";
+    if (rbtn) rbtn.disabled = true;
+    fetch(url)
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d || !d.ok || !d.items || !d.items.length) {
+          box.innerHTML = '<div class="as-suggest-item" style="color:var(--text-muted);">No matches.</div>';
+          box.style.display = "block";
+          return;
+        }
+        rQuery = q; rSid = d.search_id || "";
+        box.innerHTML = d.items.map(function(s){
+          return '<div class="as-suggest-item" style="cursor:pointer;" data-rid="' + s.id + '" data-rname="' + esc(s.name + ' (' + s.school_class + ')') + '">' +
+            '<div><strong>' + esc(s.name) + '</strong> <small>(' + esc(s.school_class) + ' &bull; Adm #' + esc(s.admission_number || '-') + ')</small></div>' +
+            '<span class="as-badge as-badge-sky">+ Add</span></div>';
+        }).join("") + renderPager(d, "data-r-page");
+        box.style.display = "block";
+        box.querySelectorAll("[data-rid]").forEach(function(el){
+          el.addEventListener("click", function(){
+            selectedMap[el.dataset.rid] = el.dataset.rname;
+            renderChips();
+            inp.value = "";
+            box.style.display = "none";
+          });
+        });
+        box.querySelectorAll("[data-r-page]").forEach(function(pb){
+          pb.addEventListener("click", function(e){
+            e.stopPropagation();
+            if (pb.disabled || pb.classList.contains("is-disabled")) return;
+            runRosterSearch(parseInt(pb.getAttribute("data-r-page"), 10) || 1);
+          });
+        });
+      }).catch(function(){})
+      .finally(function(){ if (rbtn) rbtn.disabled = false; });
+  }
+  if (rbtn) rbtn.addEventListener("click", function(e){ e.preventDefault(); runRosterSearch(1); });
+  if (inp) inp.addEventListener("keydown", function(e){ if (e.key === "Enter") { e.preventDefault(); runRosterSearch(1); } });
+
   var sinp = document.getElementById("asIdSingleSearch");
+  var sbtn = document.getElementById("asIdSingleBtn");
   var sbox = document.getElementById("asIdSingleResults");
   var shid = document.getElementById("asIdSingleHidden");
   var spick = document.getElementById("asIdSinglePicked");
-  var t2 = null;
-  if (sinp && sbox) {
-    sinp.addEventListener("input", function(){
-      clearTimeout(t2);
-      var q = sinp.value.trim();
-      if (!q) { sbox.style.display = "none"; return; }
-      t2 = setTimeout(function(){
-        fetch("/api/search/students?q=" + encodeURIComponent(q) + "&per_page=15")
-          .then(function(r){ return r.json(); })
-          .then(function(d){
-            if (!d.ok || !d.items || !d.items.length) { sbox.innerHTML = '<div class="as-suggest-item">No matches.</div>'; sbox.style.display = "block"; return; }
-            sbox.innerHTML = d.items.map(function(s){
-              return '<div class="as-suggest-item" style="cursor:pointer;" data-sid="' + s.id + '" data-sname="' + esc(s.name + ' (' + s.school_class + ' • Adm #' + (s.admission_number || '-') + ')') + '">' +
-                '<div><strong>' + esc(s.name) + '</strong> <small>(' + esc(s.school_class) + ' &bull; Roll ' + esc(s.roll_number || '-') + ')</small></div>' +
-                '<span class="as-badge as-badge-sky">Select</span></div>';
-            }).join("");
-            sbox.style.display = "block";
-            sbox.querySelectorAll("[data-sid]").forEach(function(el){
-              el.addEventListener("click", function(){
-                shid.value = el.dataset.sid;
-                spick.textContent = "✅ Selected: " + el.dataset.sname;
-                sinp.value = el.dataset.sname;
-                sbox.style.display = "none";
-              });
-            });
-          }).catch(function(){});
-      }, 200);
-    });
+  var sQuery = "", sSid = "";
+
+  function runSingleSearch(page) {
+    if (!sinp || !sbox) return;
+    var q = sinp.value.trim();
+    if (!q) {
+      sbox.innerHTML = '<div class="as-suggest-item" style="color:var(--text-muted);">Enter a student name, roll, or admission number and click <strong>Search</strong>.</div>';
+      sbox.style.display = "block";
+      sinp.focus();
+      return;
+    }
+    if (q !== sQuery) sSid = "";
+    var url = "/api/search/students?q=" + encodeURIComponent(q) + "&page=" + encodeURIComponent(page || 1) + "&per_page=15" + (sSid ? "&search_id=" + encodeURIComponent(sSid) : "");
+    sbox.innerHTML = '<div class="as-suggest-item" style="color:var(--text-muted);">⏳ Searching students&hellip;</div>';
+    sbox.style.display = "block";
+    if (sbtn) sbtn.disabled = true;
+    fetch(url)
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d || !d.ok || !d.items || !d.items.length) {
+          sbox.innerHTML = '<div class="as-suggest-item" style="color:var(--text-muted);">No matches.</div>';
+          sbox.style.display = "block";
+          return;
+        }
+        sQuery = q; sSid = d.search_id || "";
+        sbox.innerHTML = d.items.map(function(s){
+          return '<div class="as-suggest-item" style="cursor:pointer;" data-sid="' + s.id + '" data-sname="' + esc(s.name + ' (' + s.school_class + ' • Adm #' + (s.admission_number || '-') + ')') + '">' +
+            '<div><strong>' + esc(s.name) + '</strong> <small>(' + esc(s.school_class) + ' &bull; Roll ' + esc(s.roll_number || '-') + ')</small></div>' +
+            '<span class="as-badge as-badge-sky">Select</span></div>';
+        }).join("") + renderPager(d, "data-s-page");
+        sbox.style.display = "block";
+        sbox.querySelectorAll("[data-sid]").forEach(function(el){
+          el.addEventListener("click", function(){
+            shid.value = el.dataset.sid;
+            spick.textContent = "✅ Selected: " + el.dataset.sname;
+            sinp.value = el.dataset.sname;
+            sbox.style.display = "none";
+          });
+        });
+        sbox.querySelectorAll("[data-s-page]").forEach(function(pb){
+          pb.addEventListener("click", function(e){
+            e.stopPropagation();
+            if (pb.disabled || pb.classList.contains("is-disabled")) return;
+            runSingleSearch(parseInt(pb.getAttribute("data-s-page"), 10) || 1);
+          });
+        });
+      }).catch(function(){})
+      .finally(function(){ if (sbtn) sbtn.disabled = false; });
   }
+  if (sbtn) sbtn.addEventListener("click", function(e){ e.preventDefault(); runSingleSearch(1); });
+  if (sinp) sinp.addEventListener("keydown", function(e){ if (e.key === "Enter") { e.preventDefault(); runSingleSearch(1); } });
   asToggleRosterScope();
   asToggleIdScope();
 })();

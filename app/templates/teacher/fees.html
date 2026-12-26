@@ -21,14 +21,17 @@
     <h2>💳 Collect Fee / Update Period Status</h2>
 
     <div class="as-field">
-      <label>⚡ Step 1: Search &amp; Select Student (5-Min Cached Typo Search, 15/Page) *</label>
-      <input type="text" id="asTchrPickerInput" placeholder="Type student name, admission no, roll, or mobile..." autocomplete="off" />
+      <label>⚡ Step 1: Search &amp; Select Student (Click Search &bull; 5-Min Cached, 15/Page) *</label>
+      <div class="as-picker-row">
+        <input type="text" id="asTchrPickerInput" placeholder="Enter student name, 5-digit admission no, roll, or mobile..." autocomplete="off" />
+        <button type="button" id="asTchrPickerSearchBtn" class="as-btn as-btn-primary as-btn-sm" data-picker-search-btn="1">🔍 Search</button>
+      </div>
       <div id="asTchrPickerSelected" class="as-picker-selected" style="display:none;"></div>
       <div id="asTchrPickerResults" class="as-suggest-list" style="display:none;"></div>
     </div>
 
     <div id="asTchrFeeHint" style="padding:12px;background:var(--bg-surface-alt);border:1px dashed #94a3b8;border-radius:10px;font-size:0.84rem;color:var(--text-secondary);margin-top:8px;">
-      🔍 Search and select a student above to expand the fee entry form.
+      🔍 Type a student's name, 5-digit admission number, roll number, or mobile above and click <strong>Search</strong>. Zero student records are fetched until you click Search.
     </div>
 
     <div id="asTchrFeeDetailsWrap" style="display:none;margin-top:12px;padding-top:12px;border-top:2px solid #bae6fd;">
@@ -323,6 +326,7 @@ document.addEventListener("DOMContentLoaded", function(){
   if (window.ASUI && ASUI.initStudentPicker) {
     ASUI.initStudentPicker({
       inputId: "asTchrPickerInput",
+      searchBtnId: "asTchrPickerSearchBtn",
       resultsId: "asTchrPickerResults",
       hiddenInputId: "asTchrFeeStudentId",
       selectedDisplayId: "asTchrPickerSelected",

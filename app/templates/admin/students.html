@@ -3,12 +3,12 @@
 {% block content %}
 <div class="as-page-head">
   <div>
-    <h1>👨‍🎓 Students Directory ({{ pager.total }})</h1>
-    <p class="as-page-sub">Paginated 15/page cached directory. Select rows to print an unpaginated list or dense A4 ID cards. Female contacts are masked for privacy.</p>
+    <h1>👨‍🎓 Students Directory ({{ pager.total if list_loaded else total_students_count }})</h1>
+    <p class="as-page-sub">Search-first 15/page cached directory. Select rows to print an unpaginated list or dense A4 ID cards. Female contacts are masked for privacy.</p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
     <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_student_hub') }}">&larr; Student Hub</a>
-    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_students_print_list', scope=('class' if cls_filter else 'all'), school_class=cls_filter, batch=batch_filter, status=status_filter) }}" target="_blank">🖨️ Print All ({{ pager.total }})</a>
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_students_print_list', scope=('class' if cls_filter else 'all'), school_class=cls_filter, batch=batch_filter, status=status_filter) }}" target="_blank">🖨️ Print All ({{ pager.total if list_loaded else total_students_count }})</a>
     <a class="as-btn as-btn-secondary" href="{{ url_for('admin.admin_id_cards_batch_print', scope=('class' if cls_filter else 'all'), school_class=cls_filter, batch=batch_filter) }}" target="_blank">🪪 Print ID Cards</a>
     <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_students_export_csv') }}">⬇️ Export CSV</a>
     <a class="as-btn as-btn-primary" href="{{ url_for('admin.admin_student_form') }}">➕ Enroll Student</a>
@@ -22,7 +22,7 @@
       <label>{{ cfg.CLASS_LABEL }}</label>
       <select name="school_class">
         <option value="">All Classes</option>
-        {% for c in class_options %}<option value="{{ c }}" {{ 'selected' if cls_filter == c else '' }}>{{ c }}</option>{% endfor %}
+        {% for c in (db_class_names or class_options) %}<option value="{{ c }}" {{ 'selected' if cls_filter == c else '' }}>{{ c }}</option>{% endfor %}
       </select>
     </div>
     <div class="as-field">
@@ -38,9 +38,19 @@
         {% for st in ('Active', 'Inactive', 'Pending', 'All') %}<option value="{{ st }}" {{ 'selected' if status_filter == st else '' }}>{{ st }}</option>{% endfor %}
       </select>
     </div>
-    <div class="as-field" style="justify-content:end;"><button type="submit" class="as-btn as-btn-primary">Filter</button></div>
+    <div class="as-field" style="flex-direction:row;gap:6px;align-items:center;flex-wrap:wrap;">
+      <button type="submit" class="as-btn as-btn-primary">🔍 Search / Filter</button>
+      <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_students', show_all=1) }}">Show All ({{ total_students_count }})</a>
+      {% if list_loaded %}<a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_students') }}">Clear</a>{% endif %}
+    </div>
   </form>
 
+  {% if not list_loaded %}
+  <div style="text-align:center;padding:26px 16px;background:var(--bg-surface-alt);border:1px dashed var(--border-strong);border-radius:12px;color:var(--text-secondary);">
+    <div style="font-size:1.02rem;font-weight:800;color:var(--primary);margin-bottom:4px;">🔍 Search or Filter to Load Students</div>
+    <div style="font-size:0.84rem;">Zero student records are loaded automatically for faster performance. Enter a search query, choose filters and click <strong>Search / Filter</strong>, or click <strong>Show All ({{ total_students_count }})</strong> (15/page).</div>
+  </div>
+  {% else %}
   <div id="asStuSelBar" style="display:none;margin-bottom:12px;padding:8px 12px;background:var(--primary-soft);border:1px solid #bae6fd;border-radius:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
     <span style="font-size:0.84rem;font-weight:700;color:#0c4a6e;"><span id="asStuSelCount">0</span> student(s) selected</span>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -87,6 +97,7 @@
   </div>
 
   {% include "layout/_pagination.html" %}
+  {% endif %}
 </div>
 
 <script>

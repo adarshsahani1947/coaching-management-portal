@@ -17,13 +17,25 @@
 </div>
 
 <form method="GET" class="as-card" style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;">
+  <div class="as-field" style="flex:1;min-width:200px;">
+    <label>Search Student (Optional)</label>
+    <input name="q" value="{{ search_q or '' }}" placeholder="Name, admission no, roll..." />
+  </div>
   <div class="as-field" style="min-width:220px;">
     <label>Filter Current {{ cfg.CLASS_LABEL }}</label>
-    <select name="from_class"><option value="">All Classes</option>{% for c in class_options %}<option value="{{ c }}" {{ 'selected' if from_class == c else '' }}>{{ c }}</option>{% endfor %}</select>
+    <select name="from_class"><option value="">All Classes</option>{% for c in (db_class_names or class_options) %}<option value="{{ c }}" {{ 'selected' if from_class == c else '' }}>{{ c }}</option>{% endfor %}</select>
   </div>
-  <button type="submit" class="as-btn as-btn-outline">Filter</button>
+  <button type="submit" class="as-btn as-btn-primary">🔍 Load Students</button>
+  <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_promotion', show_all=1) }}">Show All ({{ total_active_count }})</a>
+  {% if list_loaded %}<a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_promotion') }}">Clear</a>{% endif %}
 </form>
 
+{% if not list_loaded %}
+<div class="as-card" style="text-align:center;padding:24px 16px;background:var(--bg-surface-alt);border:1px dashed var(--border-strong);color:var(--text-secondary);">
+  <div style="font-size:1rem;font-weight:800;color:var(--primary);margin-bottom:4px;">🔍 Select a Class or Search to Load Promotion List</div>
+  <div style="font-size:0.84rem;">Zero student records are loaded automatically. Choose a current class, enter a search term, and click <strong>Load Students</strong> — or click <strong>Show All ({{ total_active_count }})</strong>.</div>
+</div>
+{% else %}
 <form method="POST" class="as-card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
   <h2>Promote Selected Students</h2>
@@ -59,6 +71,7 @@
   {% if students %}<button type="submit" class="as-btn as-btn-primary" style="margin-top:12px;">🚀 Promote Selected Students</button>{% endif %}
   {% include "layout/_pagination.html" %}
 </form>
+{% endif %}
 
 {% if history %}
 <div class="as-card">

@@ -97,7 +97,7 @@ def test_female_mobile_never_leaked_on_whatsapp_forms_or_pdf(priv_env):
     MAL_PHONE = "9123409988"
 
     # 1. Admit cards: female phone absent, male phone allowed for WhatsApp
-    admit_html = c_adm.get(f"/admin/admit-cards?exam_id={e_id}").get_data(as_text=True)
+    admit_html = c_adm.get(f"/admin/admit-cards?exam_id={e_id}&show_all=1").get_data(as_text=True)
     assert FEM_PHONE not in admit_html
     assert f'data-wa-phone="{MAL_PHONE}"' in admit_html
 

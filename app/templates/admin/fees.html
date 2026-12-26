@@ -24,14 +24,17 @@
     <h2>💳 Collect Fee / Update Period Status</h2>
 
     <div class="as-field">
-      <label>⚡ Step 1: Search &amp; Select Student (5-Min Cached Typo Search, 15/Page) *</label>
-      <input type="text" id="asFeePickerInput" value="{{ search_q }}" placeholder="Type student name (typo-tolerant), admission no, roll, or mobile..." autocomplete="off" />
+      <label>⚡ Step 1: Search &amp; Select Student (Click Search &bull; 5-Min Cached, 15/Page) *</label>
+      <div class="as-picker-row">
+        <input type="text" id="asFeePickerInput" value="{{ search_q }}" placeholder="Enter student name, 5-digit admission no, roll, or mobile..." autocomplete="off" />
+        <button type="button" id="asFeePickerSearchBtn" class="as-btn as-btn-primary as-btn-sm" data-picker-search-btn="1">🔍 Search</button>
+      </div>
       <div id="asFeePickerSelected" class="as-picker-selected" style="display:none;"></div>
       <div id="asFeePickerResults" class="as-suggest-list" style="display:none;"></div>
     </div>
 
     <div id="asFeePickerHint" style="padding:12px;background:var(--bg-surface-alt);border:1px dashed #94a3b8;border-radius:10px;font-size:0.84rem;color:var(--text-secondary);margin-top:8px;">
-      🔍 Start typing a student's name, roll number, or admission number above. Selecting a student expands the fee collection form pre-filled with their tuition &amp; transport fees.
+      🔍 Type a student's name, 5-digit admission number, roll number, or mobile above and click <strong>Search</strong>. Zero student records are fetched until you click Search.
     </div>
 
     <!-- Expanded ONLY after selecting a student -->
@@ -456,6 +459,7 @@ document.addEventListener("DOMContentLoaded", function(){
   if (window.ASUI && ASUI.initStudentPicker) {
     ASUI.initStudentPicker({
       inputId: "asFeePickerInput",
+      searchBtnId: "asFeePickerSearchBtn",
       resultsId: "asFeePickerResults",
       hiddenInputId: "asFeeStudentId",
       selectedDisplayId: "asFeePickerSelected",

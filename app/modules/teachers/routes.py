@@ -1370,14 +1370,18 @@ def teacher_exam_offline_roster_print(exam_id: int) -> Any:
 @require_module("module_exams")
 def teacher_admit_cards() -> Any:
     q = (request.args.get("q") or "").strip()
+    show_all = request.args.get("show_all") == "1"
     page = request.args.get("page", 1, type=int) or 1
     search_id = (request.args.get("search_id") or "").strip()
+    list_loaded = bool(q or show_all or ("page" in request.args) or search_id or request.args.get("load") == "1")
     conn = get_db_connection()
     try:
         exams = [dict(r) for r in conn.execute("SELECT * FROM exams ORDER BY CASE WHEN status='Active' THEN 0 ELSE 1 END, id DESC").fetchall()]
         selected_exam_id = request.args.get("exam_id", type=int) or (exams[0]["id"] if exams else 0)
-        all_rows = []
-        if selected_exam_id:
+        total_candidates = int(
+            conn.execute("SELECT COUNT(*) FROM students WHERE COALESCE(status,'Active')='Active'").fetchone()[0]
+        )
+        if list_loaded and selected_exam_id:
             all_rows = [
                 dict(r)
                 for r in conn.execute(
@@ -1392,16 +1396,18 @@ def teacher_admit_cards() -> Any:
                     (selected_exam_id,),
                 ).fetchall()
             ]
-        pager = search_rows_cached(
-            f"teacher_admit_{selected_exam_id}",
-            all_rows,
-            query=q,
-            fields=("name", "school_class", "batch", "admission_number", "exam_roll_number", "room_no"),
-            page=page,
-            per_page=DEFAULT_PAGE_SIZE,
-            search_id=search_id,
-            id_key="student_id",
-        )
+            pager = search_rows_cached(
+                f"teacher_admit_{selected_exam_id}",
+                all_rows,
+                query=q,
+                fields=("name", "school_class", "batch", "admission_number", "exam_roll_number", "room_no"),
+                page=page,
+                per_page=DEFAULT_PAGE_SIZE,
+                search_id=search_id,
+                id_key="student_id",
+            )
+        else:
+            pager = paginate_items([], page=1, per_page=DEFAULT_PAGE_SIZE)
     finally:
         conn.close()
     return render_template(
@@ -1410,6 +1416,8 @@ def teacher_admit_cards() -> Any:
         selected_exam_id=selected_exam_id,
         admit_rows=pager["items"],
         pager=pager,
+        list_loaded=list_loaded,
+        total_candidates=total_candidates,
         search_q=q,
     )
 

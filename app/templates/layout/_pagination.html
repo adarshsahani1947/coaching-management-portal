@@ -10,27 +10,27 @@
 {% if request.view_args %}{% set _ = base_args.update(request.view_args) %}{% endif %}
 {% set _ = base_args.update(request.args.to_dict(flat=True)) %}
 {% if pager.search_id %}{% set _ = base_args.update({'search_id': pager.search_id}) %}{% endif %}
-<div class="as-pagination-wrap as-no-print" aria-label="Pagination">
+<nav class="as-pagination-wrap as-no-print" aria-label="Pagination">
   {% if pager.total_pages > 1 %}
   <div class="as-pagination-bar">
     {% set first_args = base_args.copy() %}{% set _ = first_args.update({p_param: 1}) %}
     {% set prev_args = base_args.copy() %}{% set _ = prev_args.update({p_param: pager.page - 1 if pager.page > 1 else 1}) %}
-    <a class="as-pg-btn {{ 'is-disabled' if not pager.has_prev else '' }}" href="{{ url_for(request.endpoint, **first_args) }}" title="First page">&laquo;</a>
-    <a class="as-pg-btn {{ 'is-disabled' if not pager.has_prev else '' }}" href="{{ url_for(request.endpoint, **prev_args) }}" title="Previous page">&lsaquo;</a>
+    <a class="as-pg-btn{{ ' is-disabled' if not pager.has_prev else '' }}" href="{{ url_for(request.endpoint, **first_args) }}" title="First page"{% if not pager.has_prev %} aria-disabled="true" tabindex="-1"{% endif %}>&laquo;</a>
+    <a class="as-pg-btn{{ ' is-disabled' if not pager.has_prev else '' }}" href="{{ url_for(request.endpoint, **prev_args) }}" title="Previous page"{% if not pager.has_prev %} aria-disabled="true" tabindex="-1"{% endif %}>&lsaquo;</a>
 
     {% for pn in pager.page_numbers %}
       {% if pn == '...' %}
         <span class="as-pg-ellipsis">&hellip;</span>
       {% else %}
         {% set p_args = base_args.copy() %}{% set _ = p_args.update({p_param: pn}) %}
-        <a class="as-pg-btn {{ 'is-active' if pn == pager.page else '' }}" href="{{ url_for(request.endpoint, **p_args) }}">{{ pn }}</a>
+        <a class="as-pg-btn{{ ' is-active' if pn == pager.page else '' }}" href="{{ url_for(request.endpoint, **p_args) }}"{% if pn == pager.page %} aria-current="page"{% endif %}>{{ pn }}</a>
       {% endif %}
     {% endfor %}
 
     {% set next_args = base_args.copy() %}{% set _ = next_args.update({p_param: pager.page + 1 if pager.page < pager.total_pages else pager.total_pages}) %}
     {% set last_args = base_args.copy() %}{% set _ = last_args.update({p_param: pager.total_pages}) %}
-    <a class="as-pg-btn {{ 'is-disabled' if not pager.has_next else '' }}" href="{{ url_for(request.endpoint, **next_args) }}" title="Next page">&rsaquo;</a>
-    <a class="as-pg-btn {{ 'is-disabled' if not pager.has_next else '' }}" href="{{ url_for(request.endpoint, **last_args) }}" title="Last page">&raquo;</a>
+    <a class="as-pg-btn{{ ' is-disabled' if not pager.has_next else '' }}" href="{{ url_for(request.endpoint, **next_args) }}" title="Next page"{% if not pager.has_next %} aria-disabled="true" tabindex="-1"{% endif %}>&rsaquo;</a>
+    <a class="as-pg-btn{{ ' is-disabled' if not pager.has_next else '' }}" href="{{ url_for(request.endpoint, **last_args) }}" title="Last page"{% if not pager.has_next %} aria-disabled="true" tabindex="-1"{% endif %}>&raquo;</a>
   </div>
   {% endif %}
   <div class="as-pagination-meta">
@@ -38,5 +38,5 @@
     &bull; Page {{ pager.page }} of {{ pager.total_pages }}
     {% if pager.from_cache %}&bull; <span class="as-badge as-badge-sky">⚡ 5-Min Cached Search</span>{% endif %}
   </div>
-</div>
+</nav>
 {% endif %}

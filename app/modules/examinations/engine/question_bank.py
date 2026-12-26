@@ -392,10 +392,21 @@ def list_questions(
         item = get_question(int(r["id"]), include_answers=include_answers)
         if item:
             items.append(item)
+    from app.services.domain import build_page_numbers
+
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
     return {
         "items": items,
         "total": total,
         "page": page,
         "per_page": per_page,
-        "total_pages": max(1, (total + per_page - 1) // per_page),
+        "total_pages": total_pages,
+        "has_prev": page > 1,
+        "has_next": page < total_pages,
+        "page_numbers": build_page_numbers(page, total_pages),
+        "start_index": (offset + 1) if total > 0 else 0,
+        "end_index": min(total, offset + len(items)),
+        "search_id": "",
+        "from_cache": False,
     }
