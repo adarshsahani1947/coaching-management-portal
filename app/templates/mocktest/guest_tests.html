@@ -46,22 +46,64 @@
   {% if available_tests %}
   <div class="cbt-series-grid">
     {% for t in available_tests %}
-    <div class="cbt-series-card">
-      <div class="cbt-series-head">
-        <span class="cbt-series-icon">{{ (t.subject or 'T')[:1]|upper }}</span>
-        <span class="cmp-badge cmp-badge-primary">{{ (t.duration_sec // 60) }} Mins</span>
-      </div>
-      <div class="cbt-series-body">
-        <div style="font-size:0.74rem;font-weight:700;color:var(--primary);text-transform:uppercase;">{{ t.subject or 'General' }}</div>
-        <h3 style="margin:0;font-size:1rem;line-height:1.35;">{{ t.title }}</h3>
-        <p style="margin:0;font-size:0.82rem;color:var(--text-secondary);">
-          {{ t.total_questions }} Questions &bull; {{ t.total_marks|int }} Marks
-          {% if t.negative_marking_enabled and t.default_neg_marks %}&bull; -{{ t.default_neg_marks }} neg{% endif %}
-        </p>
-        <div style="font-size:0.76rem;color:var(--text-muted);">🌐 English &amp; Hindi</div>
-        <a href="{{ url_for('mocktest.pre_exam_instructions', test_id=t.id) }}" class="cmp-btn cmp-btn-primary" style="width:100%;margin-top:auto;">Start Test →</a>
-      </div>
-    </div>
+      {% if t.latest_completed_attempt and not t.open_attempt %}
+        {% set la = t.latest_completed_attempt %}
+        <div class="cbt-series-card cbt-completed-card">
+          <div class="cbt-cc-head">
+            <div style="min-width:0;">
+              <div style="font-size:0.72rem;font-weight:700;color:var(--primary);text-transform:uppercase;">{{ t.subject or 'General' }}</div>
+              <h3 class="cbt-cc-title">{{ t.title }}</h3>
+            </div>
+            <span class="cmp-badge cmp-badge-success tabular-nums">Attempted {{ t.attempts_used }}×</span>
+          </div>
+          <div class="cbt-cc-meta tabular-nums">
+            {% if t.results_visible and la.total_score is not none %}
+              <span><strong>{{ t.latest_rank or 1 }}/{{ t.total_candidates or 1 }}</strong> Rank</span>
+              <span class="cbt-cc-sep">|</span>
+              <span><strong>{{ la.total_score }}/{{ la.max_marks|int }}</strong> Marks</span>
+            {% else %}
+              <span>Results pending release</span>
+            {% endif %}
+          </div>
+          <div class="cbt-cc-actions">
+            <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.result_view', attempt_uid=la.attempt_uid, view='solutions') }}">Solutions</a>
+            <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('mocktest.result_view', attempt_uid=la.attempt_uid) }}">Analysis</a>
+          </div>
+          <div class="cbt-cc-progress-wrap">
+            <div class="cbt-cc-progress-track">
+              <span class="cbt-cc-progress-fill" style="width:{{ t.score_pct or 0 }}%;"></span>
+              <span class="cbt-cc-cutoff-flag" style="left:{{ t.cutoff_pct or 40 }}%;" title="Cutoff: {{ t.cutoff_marks }} marks">⚑</span>
+            </div>
+          </div>
+          <div class="cbt-cc-footer">
+            <span>Attempted on {{ t.attempted_date_label }}</span>
+            <div class="cbt-cc-footer-right">
+              {% if t.can_reattempt %}
+                <a class="cbt-cc-reattempt-link" href="{{ url_for('mocktest.pre_exam_instructions', test_id=t.id) }}">Reattempt →</a>
+              {% else %}
+                <span style="color:var(--text-muted);font-size:0.75rem;">Max {{ t.max_attempts }} reached</span>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      {% else %}
+        <div class="cbt-series-card">
+          <div class="cbt-series-head">
+            <span class="cbt-series-icon">{{ (t.subject or 'T')[:1]|upper }}</span>
+            <span class="cmp-badge cmp-badge-primary">{{ (t.duration_sec // 60) }} Mins</span>
+          </div>
+          <div class="cbt-series-body">
+            <div style="font-size:0.74rem;font-weight:700;color:var(--primary);text-transform:uppercase;">{{ t.subject or 'General' }}</div>
+            <h3 style="margin:0;font-size:1rem;line-height:1.35;">{{ t.title }}</h3>
+            <p style="margin:0;font-size:0.82rem;color:var(--text-secondary);">
+              {{ t.total_questions }} Questions &bull; {{ t.total_marks|int }} Marks
+              {% if t.negative_marking_enabled and t.default_neg_marks %}&bull; -{{ t.default_neg_marks }} neg{% endif %}
+            </p>
+            <div style="font-size:0.76rem;color:var(--text-muted);">🌐 English &amp; Hindi</div>
+            <a href="{{ url_for('mocktest.pre_exam_instructions', test_id=t.id) }}" class="cmp-btn cmp-btn-primary" style="width:100%;margin-top:auto;">Start Test →</a>
+          </div>
+        </div>
+      {% endif %}
     {% endfor %}
   </div>
   {% else %}
@@ -74,16 +116,22 @@
   <div class="cmp-card-title"><h2>Completed Attempts</h2></div>
   <div class="cmp-table-wrap">
     <table class="cmp-table">
-      <thead><tr><th>Test</th><th>Status</th><th>Action</th></tr></thead>
+      <thead><tr><th>Test</th><th>Attempts</th><th>Action</th></tr></thead>
       <tbody>
         {% for t in completed_tests %}
         <tr>
           <td><strong>{{ t.title }}</strong><div style="font-size:0.78rem;color:var(--text-muted);">{{ t.total_questions }} Qs &bull; {{ t.total_marks|int }} Marks</div></td>
-          <td><span class="cmp-badge cmp-badge-success">Completed</span></td>
+          <td><span class="cmp-badge cmp-badge-success tabular-nums">Attempted {{ t.attempts_used }}×</span></td>
           <td>
-            {% if t.latest_completed_attempt %}
-              <a href="{{ url_for('mocktest.result_view', attempt_uid=t.latest_completed_attempt.attempt_uid) }}" class="cmp-btn cmp-btn-outline cmp-btn-sm">Analysis &amp; Solutions</a>
-            {% endif %}
+            <div style="display:inline-flex;gap:6px;flex-wrap:wrap;">
+              {% if t.latest_completed_attempt %}
+                <a href="{{ url_for('mocktest.result_view', attempt_uid=t.latest_completed_attempt.attempt_uid) }}" class="cmp-btn cmp-btn-primary cmp-btn-sm">Analysis</a>
+                <a href="{{ url_for('mocktest.result_view', attempt_uid=t.latest_completed_attempt.attempt_uid, view='solutions') }}" class="cmp-btn cmp-btn-outline cmp-btn-sm">Solutions</a>
+              {% endif %}
+              {% if t.can_reattempt %}
+                <a href="{{ url_for('mocktest.pre_exam_instructions', test_id=t.id) }}" class="cmp-btn cmp-btn-secondary cmp-btn-sm">Reattempt →</a>
+              {% endif %}
+            </div>
           </td>
         </tr>
         {% endfor %}

@@ -1,37 +1,35 @@
 {% extends "layout/base.html" %}
-{% from "components/ui.html" import kpi_card %}
-{% block title %}Result &amp; Solutions — {{ result.test_title }}{% endblock %}
-{% block extra_head %}
-<style nonce="{{ csp_nonce }}">
-  .rc-jump-grid { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px; padding:10px; background:var(--bg-surface-alt); border-radius:var(--radius-md); border:1px solid var(--border-subtle); }
-  .rc-jump-btn { min-width:30px; height:28px; border-radius:6px; font-size:0.76rem; font-weight:800; display:inline-flex; align-items:center; justify-content:center; border:1px solid var(--border-strong); color:var(--text-primary); background:var(--bg-surface); }
-  .rc-jump-btn.is-correct { background:var(--mint-soft); color:#047857; border-color:var(--mint); }
-  .rc-jump-btn.is-incorrect { background:var(--danger-soft); color:var(--danger); border-color:var(--danger); }
-  .rc-q-card { border:1px solid var(--border-subtle); border-radius:var(--radius-md); padding:16px; margin-bottom:12px; background:var(--bg-surface); }
-  .rc-q-card.is-correct { border-left:4px solid var(--mint-dark); }
-  .rc-q-card.is-incorrect { border-left:4px solid var(--danger); }
-  .rc-q-card.is-unattempted { border-left:4px solid var(--text-muted); }
-  .rc-opt { display:flex; align-items:flex-start; gap:10px; padding:9px 12px; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); margin-top:7px; background:var(--bg-surface-alt); font-size:0.89rem; }
-  .rc-opt.opt-correct { background:var(--mint-soft); border-color:var(--mint); font-weight:700; }
-  .rc-opt.opt-wrong { background:var(--danger-soft); border-color:var(--danger); font-weight:700; }
-  .rc-q-card.reattempt-masked .rc-opt { background:var(--bg-surface-alt) !important; border-color:var(--border-strong) !important; font-weight:400 !important; cursor:pointer; }
-  .rc-q-card.reattempt-masked .rc-sol-badge, .rc-q-card.reattempt-masked .rc-exp-box { display:none !important; }
-</style>
-{% endblock %}
+{% block title %}Analysis — {{ result.test_title }}{% endblock %}
 {% block content %}
-<div class="cmp-page-head">
-  <div>
-    <h1>{{ result.test_title }}</h1>
-    <p class="cmp-page-sub">
-      Attempt #{{ result.attempt_number }} &bull; Submitted (UTC): {{ result.submitted_at_utc }}
-      {% if result.is_practice_incorrect %} &bull; <span class="cmp-badge cmp-badge-pink">Incorrect Drill</span>{% endif %}
-    </p>
+{% set s = result.summary or {} %}
+{% set ps = result.peer_stats or {} %}
+{% set cwt = result.compare_with_topper or {} %}
+{% set rp = result.rank_predictor or {} %}
+{% set ch = result.chapters or {} %}
+
+<!-- Top Analysis Action Bar (No inline solutions on this page) -->
+<div class="cbt-analysis-bar">
+  <div class="cbt-analysis-bar-left">
+    {% if result.can_reattempt %}
+      <a class="cmp-btn cmp-btn-primary cmp-btn-sm cbt-reattempt-pill" href="{{ url_for('mocktest.pre_exam_instructions', test_id=result.test_id) }}">Reattempt This Test →</a>
+    {% else %}
+      <span class="cmp-badge">Max Attempts Used ({{ result.attempt_count }}/{{ result.max_attempts }})</span>
+    {% endif %}
+    <div style="min-width:0;">
+      <h1 class="cbt-analysis-title">{{ result.test_title }}</h1>
+      {% if result.is_practice_incorrect %}
+        <span class="cmp-badge cmp-badge-pink">Incorrect Questions Drill</span>
+      {% endif %}
+    </div>
   </div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap;">
-    <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ url_for('mocktest.guest_exam_tests') if actor.get('is_guest') else url_for('mocktest.student_dashboard') }}">← Go to Tests</a>
-    <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('mocktest.pre_exam_instructions', test_id=result.test_id) }}">🔄 Reattempt</a>
-    {% if not result.result_hidden and (result.summary.incorrect_count + result.summary.unattempted_count) > 0 %}
-      <a class="cmp-btn cmp-btn-mint cmp-btn-sm" href="{{ url_for('mocktest.take_test_view', test_id=result.test_id, practice_incorrect_from=result.attempt_uid) }}">🎯 Practice Missed Qs</a>
+  <div class="cbt-analysis-bar-right">
+    <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ back_tests_url }}">Go to Tests</a>
+    {% if not result.result_hidden %}
+      <a class="cmp-btn cmp-btn-outline cmp-btn-sm cbt-solutions-cta" href="{{ url_for('mocktest.result_view', attempt_uid=result.attempt_uid, view='solutions') }}">Solutions</a>
+      <button type="button" class="cmp-btn cmp-btn-mint cmp-btn-sm" id="cbtShareResultBtn"
+              data-share-msg="I scored {{ s.total_score }}/{{ s.max_marks|int }} (Rank #{{ ps.rank or 1 }}/{{ ps.total_candidates or 1 }}, Accuracy {{ s.accuracy_pct }}%) in {{ result.test_title }} — {{ cfg.INSTITUTE_NAME }}!">
+        💬 Share
+      </button>
     {% endif %}
   </div>
 </div>
@@ -39,165 +37,354 @@
 {% if result.result_hidden %}
   <div class="as-alert as-alert-info">{{ result.message }}</div>
 {% else %}
-  {% set s = result.summary %}
-  {% set ps = result.peer_stats or {} %}
-  <div class="cmp-kpi-grid">
-    {{ kpi_card('Total Score', (s.total_score|string) ~ ' / ' ~ (s.max_marks|int|string), s.percentage|string ~ '% Overall', '🏆', 'lavender') }}
-    {{ kpi_card('Rank & Percentile', '#' ~ (ps.rank or 1), (ps.percentile or 100)|string ~ 'th Percentile', '🥇', 'yellow') }}
-    {{ kpi_card('Accuracy', (s.accuracy_pct|string) ~ '%', s.correct_count ~ ' ✓  |  ' ~ s.incorrect_count ~ ' ✗  |  ' ~ s.unattempted_count ~ ' Skip', '🎯', 'mint') }}
-    {{ kpi_card('Time Taken', ((s.time_taken_sec // 60)|string) ~ 'm ' ~ ((s.time_taken_sec % 60)|string) ~ 's', 'Avg ' ~ s.avg_time_per_question_sec ~ 's / Q', '⏱️', 'pink') }}
-  </div>
 
-  <!-- Analytics Grid: Score Distribution + Top Rankers -->
-  <div class="cmp-grid-2" style="margin-bottom:18px;">
-    <div class="cmp-card" style="margin-bottom:0;">
-      <div class="cmp-card-title"><h2>Score Distribution</h2><span class="cmp-badge cmp-badge-primary">{{ 'PASSED' if s.passed else 'PRACTICE MORE' }}</span></div>
-      <div id="cbtScoreDistChart" class="cmp-chart-box"
-           data-buckets='{{ (ps.distribution or [])|tojson }}'
-           data-avg="{{ ps.average_score if ps.average_score is defined else '' }}"
-           data-median="{{ ps.median_score if ps.median_score is defined else '' }}"></div>
-    </div>
-
-    <div class="cmp-card" style="margin-bottom:0;">
-      <div class="cmp-card-title"><h2>Top Rankers</h2><span class="cmp-badge">{{ (ps.top_rankers or [])|length }} Shown</span></div>
-      {% if ps.top_rankers %}
-      <div class="cmp-table-wrap">
-        <table class="cmp-table">
-          <thead><tr><th>Rank</th><th>Candidate</th><th>Score</th><th>Accuracy</th></tr></thead>
-          <tbody>
-            {% for r in ps.top_rankers %}
-            <tr {% if r.is_me %}style="background:var(--primary-soft);font-weight:700;"{% endif %}>
-              <td>#{{ r.rank }}</td>
-              <td>{{ r.name }}{% if r.is_me %} <span class="cmp-badge cmp-badge-primary">You</span>{% endif %}</td>
-              <td class="tabular-nums">{{ r.score }} / {{ r.max_marks|int }}</td>
-              <td class="tabular-nums">{{ r.accuracy_pct }}%</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
+  <!-- Attempt Switcher Tabs (Attempt 1 | Attempt 2 | ...) -->
+  {% if result.full_attempt_history %}
+  <div class="cbt-attempt-tabs-wrap">
+    <nav class="cbt-attempt-tabs" aria-label="Attempt History">
+      {% for ah in result.full_attempt_history %}
+        <a href="{{ url_for('mocktest.result_view', attempt_uid=ah.attempt_uid) }}"
+           class="cbt-attempt-tab {{ 'is-active' if ah.is_current else '' }}">
+          Attempt {{ ah.attempt_number }}
+        </a>
+      {% endfor %}
+    </nav>
+    <div class="cbt-attempt-meta-row">
+      <div class="cbt-attempt-date-pill">
+        <span aria-hidden="true">ⓘ</span>
+        <span>Attempt {{ result.attempt_number }} was made on <strong>{{ result.submitted_date_label }}</strong></span>
+        {% if result.attempt_count > 1 %}
+          <span class="cmp-badge cmp-badge-primary">{{ result.attempt_count }} Total Attempts</span>
+        {% endif %}
       </div>
-      {% else %}
-        <div class="cmp-empty" style="padding:20px;">No peer rankers available yet.</div>
+      {% if (s.incorrect_count + s.unattempted_count) > 0 %}
+        <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.take_test_view', test_id=result.test_id, practice_incorrect_from=result.attempt_uid) }}">
+          🎯 Practice Missed Qs ({{ s.incorrect_count + s.unattempted_count }})
+        </a>
       {% endif %}
     </div>
   </div>
+  {% endif %}
 
-  <!-- Section Breakdown -->
-  <div class="cmp-card">
-    <div class="cmp-card-title"><h2>Sectional &amp; Subject Breakdown</h2></div>
+  <!-- Overall Performance Summary (5 circular KPIs) -->
+  <section class="cmp-card cbt-section-card" aria-labelledby="perfHeading">
+    <div class="cmp-card-title" style="margin-bottom:16px;">
+      <h2 id="perfHeading">Overall Performance Summary</h2>
+      <span class="cmp-badge {{ 'cmp-badge-success' if s.passed else 'cmp-badge-danger' }}">{{ 'CLEARED CUTOFF' if s.cutoff_gap >= 0 else 'BELOW CUTOFF' }}</span>
+    </div>
+    <div class="cbt-perf-row">
+      <div class="cbt-perf-item">
+        <span class="cbt-perf-circle is-rose" aria-hidden="true">🏅</span>
+        <div>
+          <div class="cbt-perf-val tabular-nums"><strong>{{ ps.rank or 1 }}</strong> <span class="cbt-perf-of">/ {{ ps.total_candidates or 1 }}</span></div>
+          <div class="cbt-perf-lbl">Rank</div>
+        </div>
+      </div>
+      <div class="cbt-perf-item">
+        <span class="cbt-perf-circle is-indigo" aria-hidden="true">🏆</span>
+        <div>
+          <div class="cbt-perf-val tabular-nums"><strong>{{ s.total_score }}</strong> <span class="cbt-perf-of">/ {{ s.max_marks|int }}</span></div>
+          <div class="cbt-perf-lbl">Score</div>
+        </div>
+      </div>
+      <div class="cbt-perf-item">
+        <span class="cbt-perf-circle is-sky" aria-hidden="true">📝</span>
+        <div>
+          <div class="cbt-perf-val tabular-nums"><strong>{{ s.attempted_count }}</strong> <span class="cbt-perf-of">/ {{ s.total_questions }}</span></div>
+          <div class="cbt-perf-lbl">Attempted</div>
+        </div>
+      </div>
+      <div class="cbt-perf-item">
+        <span class="cbt-perf-circle is-mint" aria-hidden="true">🎯</span>
+        <div>
+          <div class="cbt-perf-val tabular-nums"><strong>{{ s.accuracy_pct }}%</strong></div>
+          <div class="cbt-perf-lbl">Accuracy</div>
+        </div>
+      </div>
+      <div class="cbt-perf-item">
+        <span class="cbt-perf-circle is-violet" aria-hidden="true">📊</span>
+        <div>
+          <div class="cbt-perf-val tabular-nums"><strong>{{ ps.percentile or 100 }}%</strong></div>
+          <div class="cbt-perf-lbl">Percentile</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Cutoff Gap Banner -->
+  {% set gap_abs = (s.cutoff_gap if s.cutoff_gap >= 0 else -s.cutoff_gap)|round(2) %}
+  <section class="cbt-cutoff-banner {{ 'is-above' if s.cutoff_gap >= 0 else 'is-below' }}">
+    <div class="cbt-cutoff-left">
+      <span class="cbt-cutoff-icon" aria-hidden="true">{{ '▲' if s.cutoff_gap >= 0 else '▼' }}</span>
+      <div>
+        <div class="cbt-cutoff-ratio tabular-nums"><strong>{{ s.total_score }}</strong> / {{ s.cutoff_marks }}</div>
+        <div class="cbt-cutoff-sub">Cutoff Gap{% if s.cutoff_is_default %} (40% ref){% endif %}</div>
+      </div>
+    </div>
+    <div class="cbt-cutoff-chevrons" aria-hidden="true">›››</div>
+    <div class="cbt-cutoff-msg">
+      {% if s.cutoff_gap >= 0 %}
+        You scored <span class="cbt-gap-pos tabular-nums">{{ gap_abs }} Marks ▲</span> more than cutoff!
+      {% else %}
+        You scored <span class="cbt-gap-neg tabular-nums">{{ gap_abs }} Marks ▼</span> less than cutoff!
+      {% endif %}
+    </div>
+  </section>
+
+  <!-- Sectional Summary Table -->
+  <section class="cmp-card cbt-section-card">
+    <div class="cmp-card-title">
+      <h2>Sectional Summary</h2>
+      <span class="cmp-badge">{{ (result.sectional_rows or [])|length }} Section{{ '' if (result.sectional_rows or [])|length == 1 else 's' }}</span>
+    </div>
     <div class="cmp-table-wrap">
-      <table class="cmp-table">
-        <thead><tr><th>Section / Subject</th><th>Score</th><th>Correct</th><th>Incorrect</th><th>Skipped</th><th>Time</th></tr></thead>
-        <tbody>
-          {% for name, bd in result.subject_breakdown.items() %}
+      <table class="cbt-metric-table">
+        <thead>
           <tr>
-            <td><strong>{{ name }}</strong></td>
-            <td class="tabular-nums"><strong>{{ bd.score }}</strong> / {{ bd.max_marks }}</td>
-            <td style="color:var(--mint-dark);font-weight:700;">{{ bd.correct }}</td>
-            <td style="color:var(--danger);font-weight:700;">{{ bd.incorrect }}</td>
-            <td>{{ bd.unattempted }}</td>
-            <td class="tabular-nums">{{ (bd.time_sec or 0) // 60 }}m {{ (bd.time_sec or 0) % 60 }}s</td>
+            <th>Section Name</th>
+            <th>Score</th>
+            <th>Attempted</th>
+            <th>Accuracy</th>
+            <th>Time</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for sec in result.sectional_rows %}
+            {% set sc_pct = 0 if sec.max_marks <= 0 else ([0, [(sec.score / sec.max_marks) * 100, 100]|min]|max) %}
+            {% set at_pct = 0 if sec.total <= 0 else ([0, [(sec.attempted / sec.total) * 100, 100]|min]|max) %}
+            {% set tm_pct = 0 if sec.duration_sec <= 0 else ([0, [(sec.time_sec / sec.duration_sec) * 100, 100]|min]|max) %}
+            <tr>
+              <td><strong>{{ sec.name }}</strong></td>
+              <td class="cbt-tint-cell is-violet">
+                <span class="cbt-tint-fill" style="width:{{ sc_pct }}%;"></span>
+                <div class="cbt-tint-content">
+                  <div class="tabular-nums"><strong>{{ sec.score }}</strong> <span class="cbt-perf-of">/ {{ sec.max_marks|int }}</span></div>
+                  <div class="cbt-cutoff-pill tabular-nums">! {{ sec.cutoff }} cut-off</div>
+                </div>
+              </td>
+              <td class="cbt-tint-cell is-sky">
+                <span class="cbt-tint-fill" style="width:{{ at_pct }}%;"></span>
+                <div class="cbt-tint-content tabular-nums"><strong>{{ sec.attempted }}</strong> <span class="cbt-perf-of">/ {{ sec.total }}</span></div>
+              </td>
+              <td class="cbt-tint-cell is-mint">
+                <span class="cbt-tint-fill" style="width:{{ [0, [sec.accuracy_pct, 100]|min]|max }}%;"></span>
+                <div class="cbt-tint-content tabular-nums"><strong>{{ sec.accuracy_pct }}%</strong></div>
+              </td>
+              <td class="cbt-tint-cell is-amber">
+                <span class="cbt-tint-fill" style="width:{{ tm_pct }}%;"></span>
+                <div class="cbt-tint-content tabular-nums"><strong>{{ '%02d:%02d'|format(sec.time_sec // 60, sec.time_sec % 60) }}</strong> <span class="cbt-perf-of">/ {{ (sec.duration_sec // 60) }} min</span></div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Your Weakness and Strengths -->
+  <section class="cmp-card cbt-section-card" id="cbtChaptersCard">
+    <div class="cmp-card-title" style="margin-bottom:8px;">
+      <h2>Your Weakness and Strengths</h2>
+      <span style="font-size:0.78rem;color:var(--text-muted);">Click any question badge to open its solution</span>
+    </div>
+    <div class="cbt-underline-tabs" role="tablist" aria-label="Chapter strengths and weaknesses">
+      <button type="button" class="cbt-utab is-active" data-ch-tab="weak" role="tab" aria-selected="true">Weak Chapters ({{ (ch.weak or [])|length }})</button>
+      <button type="button" class="cbt-utab" data-ch-tab="strong" role="tab" aria-selected="false">Strong Chapters ({{ (ch.strong or [])|length }})</button>
+      <button type="button" class="cbt-utab" data-ch-tab="uncategorized" role="tab" aria-selected="false">Uncategorized Chapters ({{ (ch.uncategorized or [])|length }})</button>
+    </div>
+
+    {% for tab_key, tab_list, bar_cls in [('weak', ch.weak or [], 'is-rose'), ('strong', ch.strong or [], 'is-mint'), ('uncategorized', ch.uncategorized or [], 'is-indigo')] %}
+      <div class="cbt-ch-panel {{ 'is-active' if tab_key == 'weak' else '' }}" data-ch-panel="{{ tab_key }}">
+        {% if tab_list %}
+          {% for g in tab_list %}
+          <div class="cbt-chapter-row">
+            <div class="cbt-chapter-info">
+              <div class="cbt-chapter-name">{{ loop.index }}. {{ g.name }}</div>
+              <div class="cbt-chapter-meter">
+                <span class="cbt-chapter-lbl">Correct %</span>
+                <div class="cbt-progress-track">
+                  <span class="cbt-progress-fill {{ bar_cls }}" style="width:{{ g.correct_pct }}%;"></span>
+                </div>
+                <span class="cbt-chapter-pct tabular-nums">{{ g.correct_pct }}%</span>
+              </div>
+            </div>
+            <div class="cbt-qchip-list">
+              {% for q in g.questions %}
+                <a class="cbt-qchip is-{{ q.status }}"
+                   href="{{ url_for('mocktest.result_view', attempt_uid=result.attempt_uid, view='solutions') }}#q-{{ q.number }}"
+                   title="View Solution for Question {{ q.number }} ({{ q.status }})">{{ q.number }}</a>
+              {% endfor %}
+            </div>
+          </div>
+          {% endfor %}
+        {% else %}
+          <div class="cmp-empty" style="padding:20px;">
+            {% if tab_key == 'weak' %}No weak chapters recorded in this attempt. Great job!{% elif tab_key == 'strong' %}No strong chapters (≥70% accuracy) yet. Keep practicing!{% else %}All questions in this test are categorized by topic/chapter.{% endif %}
+          </div>
+        {% endif %}
+      </div>
+    {% endfor %}
+  </section>
+
+  <!-- Rank Predictor -->
+  <section class="cmp-card cbt-section-card">
+    <div class="cmp-card-title">
+      <h2>Rank Predictor</h2>
+      <span class="cmp-badge">Based on {{ rp.total_candidates or 1 }} real attempt{{ '' if (rp.total_candidates or 1) == 1 else 's' }}</span>
+    </div>
+    <div class="cbt-rank-predictor" id="cbtRankPredictor"
+         data-min="{{ rp.min_marks if rp.min_marks is defined else 0 }}"
+         data-max="{{ rp.max_marks if rp.max_marks is defined else s.max_marks }}"
+         data-my-score="{{ rp.my_score if rp.my_score is defined else s.total_score }}"
+         data-scores='{{ (rp.peer_scores_desc or [])|tojson }}'>
+      <div class="cbt-rp-stage">
+        <div class="cbt-rp-bubble" id="cbtRpBubble">
+          <div class="cbt-rp-pill tabular-nums" id="cbtRpRankLabel">Rank {{ rp.my_rank or 1 }}</div>
+        </div>
+        <input type="range" id="cbtRpSlider" class="cbt-rp-slider"
+               min="{{ rp.min_marks if rp.min_marks is defined else 0 }}"
+               max="{{ rp.max_marks if rp.max_marks is defined else s.max_marks }}"
+               step="0.5"
+               value="{{ rp.my_score if rp.my_score is defined else s.total_score }}"
+               aria-label="Simulate score to predict rank" />
+        <div class="cbt-rp-ticks" id="cbtRpTicks"></div>
+        <div class="cbt-rp-caption">
+          Slide to preview rank at score: <strong class="tabular-nums" id="cbtRpScoreVal">{{ rp.my_score if rp.my_score is defined else s.total_score }}</strong> / {{ s.max_marks|int }} Marks
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Compare with Topper -->
+  {% if cwt.you and cwt.topper and cwt.average %}
+  <section class="cmp-card cbt-section-card">
+    <div class="cmp-card-title">
+      <h2>Compare with Topper</h2>
+      <span class="cmp-badge">{{ result.test_subject or 'Overall' }}</span>
+    </div>
+    <div class="cmp-table-wrap">
+      <table class="cbt-metric-table cbt-compare-table">
+        <thead>
+          <tr>
+            <th>Candidate</th>
+            <th>Score</th>
+            <th>Accuracy</th>
+            <th>Correct</th>
+            <th>Wrong</th>
+            <th>Time</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row_label, row in [('You', cwt.you), ('Topper', cwt.topper), ('Avg', cwt.average)] %}
+          {% set r_sc_pct = 0 if row.max_marks <= 0 else ([0, [(row.score / row.max_marks) * 100, 100]|min]|max) %}
+          {% set r_co_pct = 0 if row.total_q <= 0 else ([0, [(row.correct / row.total_q) * 100, 100]|min]|max) %}
+          {% set r_wr_pct = 0 if row.total_q <= 0 else ([0, [(row.wrong / row.total_q) * 100, 100]|min]|max) %}
+          {% set r_tm_pct = 0 if row.duration_sec <= 0 else ([0, [(row.time_sec / row.duration_sec) * 100, 100]|min]|max) %}
+          <tr class="{{ 'is-me-row' if row_label == 'You' else '' }}">
+            <td><strong>{{ row_label }}</strong>{% if row_label == 'Topper' and row.name %}<div class="cbt-topper-sub">{{ row.name }}</div>{% endif %}</td>
+            <td class="cbt-tint-cell is-violet">
+              <span class="cbt-tint-fill" style="width:{{ r_sc_pct }}%;"></span>
+              <div class="cbt-tint-content tabular-nums"><strong>{{ row.score }}</strong> <span class="cbt-perf-of">/ {{ row.max_marks|int }}</span></div>
+            </td>
+            <td class="cbt-tint-cell is-mint">
+              <span class="cbt-tint-fill" style="width:{{ [0, [row.accuracy_pct, 100]|min]|max }}%;"></span>
+              <div class="cbt-tint-content tabular-nums"><strong>{{ row.accuracy_pct }}%</strong></div>
+            </td>
+            <td class="cbt-tint-cell is-mint">
+              <span class="cbt-tint-fill" style="width:{{ r_co_pct }}%;"></span>
+              <div class="cbt-tint-content tabular-nums"><strong>{{ row.correct }}</strong> <span class="cbt-perf-of">/ {{ row.total_q }}</span></div>
+            </td>
+            <td class="cbt-tint-cell is-rose">
+              <span class="cbt-tint-fill" style="width:{{ r_wr_pct }}%;"></span>
+              <div class="cbt-tint-content tabular-nums"><strong>{{ row.wrong }}</strong> <span class="cbt-perf-of">/ {{ row.total_q }}</span></div>
+            </td>
+            <td class="cbt-tint-cell is-amber">
+              <span class="cbt-tint-fill" style="width:{{ r_tm_pct }}%;"></span>
+              <div class="cbt-tint-content tabular-nums"><strong>{{ '%02d:%02d'|format(row.time_sec // 60, row.time_sec % 60) }}</strong> <span class="cbt-perf-of">/ {{ (row.duration_sec // 60) }} mins</span></div>
+            </td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
-  </div>
+  </section>
+  {% endif %}
 
-  <!-- Solution Review -->
-  <div class="cmp-card">
-    <div class="cmp-card-title" style="flex-wrap:wrap;">
-      <h2>Detailed Solutions &amp; Review</h2>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.8rem;font-weight:700;padding:5px 11px;border-radius:var(--radius-pill);background:var(--bg-surface-alt);cursor:pointer;">
-          <input type="checkbox" id="reattemptModeSwitch" /> Re-attempt Questions
-        </label>
-        <div class="cmp-tabs" style="margin:0;">
-          <button type="button" class="cmp-tab rc-tab is-active" data-rc-filter="all">All ({{ result.questions_review|length }})</button>
-          <button type="button" class="cmp-tab rc-tab" data-rc-filter="correct">Correct ({{ s.correct_count }})</button>
-          <button type="button" class="cmp-tab rc-tab" data-rc-filter="incorrect">Incorrect ({{ s.incorrect_count }})</button>
-          <button type="button" class="cmp-tab rc-tab" data-rc-filter="unattempted">Skipped ({{ s.unattempted_count }})</button>
-        </div>
-        <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" id="rcLangToggle" data-default-lang="{{ result.selected_lang or 'en' }}">EN | हिं</button>
+  <!-- Marks Distribution (SVG Line Chart) -->
+  <section class="cmp-card cbt-section-card">
+    <div class="cmp-card-title">
+      <h2>Marks Distribution</h2>
+      <span class="cmp-badge cmp-badge-primary">Avg: {{ ps.average_score }} &bull; Median: {{ ps.median_score }}</span>
+    </div>
+    <div id="cbtScoreDistChart" class="cbt-line-chart-wrap"
+         data-buckets='{{ (ps.distribution or [])|tojson }}'
+         data-avg="{{ ps.average_score if ps.average_score is defined else '' }}"
+         data-median="{{ ps.median_score if ps.median_score is defined else '' }}"
+         data-my-score="{{ s.total_score }}"></div>
+  </section>
+
+  <!-- Question Distribution + Top Rankers -->
+  <div class="cmp-grid-2" style="margin-bottom:18px;">
+    <section class="cmp-card cbt-section-card" style="margin-bottom:0;">
+      <div class="cmp-card-title">
+        <h2>Question Distribution</h2>
+        <span class="cmp-badge tabular-nums">{{ s.total_questions }} Total</span>
       </div>
-    </div>
+      {% set tot_qd = s.total_questions if s.total_questions > 0 else 1 %}
+      {% set p_corr = ((s.correct_count / tot_qd) * 100)|round(1) %}
+      {% set p_inc = ((s.incorrect_count / tot_qd) * 100)|round(1) %}
+      {% set p_skip = ((s.unattempted_count / tot_qd) * 100)|round(1) %}
+      <div class="cbt-qdist-legend">
+        <span><i class="cbt-dot is-rose"></i> Incorrect ({{ s.incorrect_count }})</span>
+        <span><i class="cbt-dot is-mint"></i> Correct ({{ s.correct_count }})</span>
+        <span><i class="cbt-dot is-slate"></i> Skipped ({{ s.unattempted_count }})</span>
+      </div>
+      <div class="cbt-qdist-bar" role="img" aria-label="Question distribution: {{ s.correct_count }} correct, {{ s.incorrect_count }} incorrect, {{ s.unattempted_count }} skipped">
+        {% if s.incorrect_count > 0 %}<span class="is-rose" style="width:{{ p_inc }}%;" title="Incorrect: {{ s.incorrect_count }} ({{ p_inc }}%)"></span>{% endif %}
+        {% if s.correct_count > 0 %}<span class="is-mint" style="width:{{ p_corr }}%;" title="Correct: {{ s.correct_count }} ({{ p_corr }}%)"></span>{% endif %}
+        {% if s.unattempted_count > 0 %}<span class="is-slate" style="width:{{ p_skip }}%;" title="Skipped: {{ s.unattempted_count }} ({{ p_skip }}%)"></span>{% endif %}
+      </div>
+      <div class="cbt-qdist-stats">
+        <div class="cbt-qdist-tile is-mint"><strong class="tabular-nums">{{ s.correct_count }}</strong><span>Correct ({{ p_corr }}%)</span></div>
+        <div class="cbt-qdist-tile is-rose"><strong class="tabular-nums">{{ s.incorrect_count }}</strong><span>Incorrect ({{ p_inc }}%)</span></div>
+        <div class="cbt-qdist-tile is-slate"><strong class="tabular-nums">{{ s.unattempted_count }}</strong><span>Skipped ({{ p_skip }}%)</span></div>
+      </div>
+    </section>
 
-    <div class="rc-jump-grid" aria-label="Jump to question">
-      {% for q in result.questions_review %}
-        {% set qcat = 'correct' if q.is_correct == true else ('incorrect' if q.is_correct == false else 'unattempted') %}
-        <a class="rc-jump-btn is-{{ qcat }}" href="#review-q-{{ q.number }}" data-rc-cat="{{ qcat }}">{{ q.number }}</a>
-      {% endfor %}
-    </div>
-
-    <div id="rcQuestionsList">
-      {% for q in result.questions_review %}
-      {% set qcat = 'correct' if q.is_correct == true else ('incorrect' if q.is_correct == false else 'unattempted') %}
-      {% set speed = 'Superfast' if (q.is_correct == true and q.time_spent_sec <= 20) else ('On Time' if (q.is_correct == true and q.time_spent_sec <= 60) else ('Slow' if q.is_correct == true else ('Incorrect' if q.is_correct == false else 'Skipped'))) %}
-      <div class="rc-q-card is-{{ qcat }}" id="review-q-{{ q.number }}" data-rc-cat="{{ qcat }}">
-        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-          <div>
-            <strong>Q{{ q.number }}.</strong>
-            <span class="cmp-badge">{{ q.subject }}</span>
-            <span class="cmp-badge {{ 'cmp-badge-success' if q.is_correct == true else ('cmp-badge-danger' if q.is_correct == false else '') }}">{{ speed }} &bull; {{ q.time_spent_sec }}s</span>
+    <section class="cmp-card cbt-section-card" style="margin-bottom:0;">
+      <div class="cmp-card-title">
+        <h2>Top Rankers</h2>
+        <span class="cmp-badge">{{ (ps.top_rankers or [])|length }} Shown</span>
+      </div>
+      {% if ps.top_rankers %}
+      <ol class="cbt-ranker-list">
+        {% for r in ps.top_rankers %}
+        <li class="cbt-ranker-row {{ 'is-me' if r.is_me else '' }}">
+          <span class="cbt-ranker-pos tabular-nums">{{ r.rank }}.</span>
+          <span class="cbt-ranker-avatar" aria-hidden="true">{{ (r.name or 'C')[:1]|upper }}</span>
+          <div class="cbt-ranker-info">
+            <div class="cbt-ranker-name">{{ r.name }}{% if r.is_me %} <span class="cmp-badge cmp-badge-primary">You</span>{% endif %}</div>
+            <div class="cbt-ranker-score tabular-nums">{{ r.score }}/{{ r.max_marks|int }} &bull; {{ r.accuracy_pct }}% acc</div>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;">
-            <span class="rc-sol-badge cmp-badge {{ 'cmp-badge-success' if qcat == 'correct' else ('cmp-badge-danger' if qcat == 'incorrect' else '') }}">{{ '%+.2g'|format(q.marks_awarded) }} M</span>
-            <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm rc-reveal-btn" style="display:none;">👁 View Solution</button>
-          </div>
-        </div>
-
-        {% if q.passage_text %}
-        {% set pp = q.passage_text.split('|||') %}
-        <div class="rc-bilingual" style="margin-bottom:10px;padding:10px 13px;background:var(--bg-surface-alt);border-left:3px solid var(--primary);border-radius:var(--radius-xs);font-size:0.86rem;line-height:1.6;">
-          <div style="font-size:0.72rem;font-weight:800;color:var(--primary);text-transform:uppercase;margin-bottom:4px;">Passage / Directions</div>
-          <span class="rc-text-en cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}">{{ pp[0]|trim }}</span>
-          {% if pp|length > 1 %}<span class="rc-text-hi cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}" style="display:none;">{{ pp[1]|trim }}</span>{% endif %}
-        </div>
-        {% endif %}
-
-        <div class="rc-bilingual" style="margin-bottom:8px;font-size:0.96rem;">
-          <span class="rc-text-en cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}">{{ q.question_text_en or q.question_text_hi }}</span>
-          {% if q.question_text_hi %}<span class="rc-text-hi cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}" style="display:none;">{{ q.question_text_hi }}</span>{% endif %}
-        </div>
-        {% if q.image_url and (q.image_url.startswith('/') or q.image_url.startswith('http://') or q.image_url.startswith('https://') or q.image_url.startswith('data:image/')) %}
-          <img src="{{ q.image_url }}" alt="Question diagram" class="cbt-qimg" />
-        {% endif %}
-        {% if q.table_en_json or q.table_hi_json %}
-          <div class="rc-qtable-wrap" data-table-en='{{ q.table_en_json or "" }}' data-table-hi='{{ q.table_hi_json or "" }}'></div>
-        {% endif %}
-
-        {% for opt in q.options %}
-          {% set is_sel = opt.option_key in q.selected_options %}
-          {% set is_corr = result.explanations_visible and (opt.option_key in q.correct_options) %}
-          <div class="rc-opt {{ 'opt-correct' if is_corr else ('opt-wrong' if (is_sel and not is_corr) else '') }}">
-            <strong>({{ opt.option_key }})</strong>
-            <div class="rc-bilingual" style="flex:1;">
-              <span class="rc-text-en cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}">{{ opt.option_text_en or opt.option_text_hi }}</span>
-              {% if opt.option_text_hi %}<span class="rc-text-hi cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}" style="display:none;">{{ opt.option_text_hi }}</span>{% endif %}
-              {% if opt.image_url and (opt.image_url.startswith('/') or opt.image_url.startswith('http://') or opt.image_url.startswith('https://') or opt.image_url.startswith('data:image/')) %}
-                <img src="{{ opt.image_url }}" alt="Option {{ opt.option_key }}" style="display:block;max-height:100px;margin-top:6px;border-radius:6px;background:var(--bg-surface);padding:2px;" />
-              {% endif %}
-            </div>
-            {% if is_corr %}<span class="rc-sol-badge cmp-badge cmp-badge-success">✓ Correct</span>{% elif is_sel %}<span class="rc-sol-badge cmp-badge cmp-badge-danger">Your attempt</span>{% endif %}
-          </div>
+        </li>
         {% endfor %}
-
-        {% if result.explanations_visible and (q.explanation_en or q.explanation_hi or q.solution_image_url) %}
-        {% set exp_blob = ((q.explanation_en or '') ~ ' ' ~ (q.explanation_hi or ''))|lower %}
-        {% set is_ai_sol = ('[ai generated]' in exp_blob) or ('[ai जनरेटेड]' in exp_blob) %}
-        <div class="rc-exp-box rc-bilingual" style="margin-top:10px;padding:10px 14px;background:var(--bg-surface-alt);border-left:3px solid var(--primary);border-radius:var(--radius-xs);font-size:0.86rem;">
-          <strong>💡 Solution:</strong>{% if is_ai_sol %} <span class="cmp-badge cmp-badge-info" style="font-size:0.7rem;vertical-align:middle;">🤖 AI Generated</span>{% endif %}
-          <span class="rc-text-en cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}">{{ q.explanation_en or q.explanation_hi }}</span>
-          {% if q.explanation_hi %}<span class="rc-text-hi cmp-math-target" data-math="{{ '1' if q.math_enabled else '0' }}" style="display:none;">{{ q.explanation_hi }}</span>{% endif %}
-          {% if q.solution_image_url and (q.solution_image_url.startswith('/') or q.solution_image_url.startswith('http://') or q.solution_image_url.startswith('https://') or q.solution_image_url.startswith('data:image/')) %}
-            <img src="{{ q.solution_image_url }}" alt="Solution diagram" class="cbt-qimg" />
-          {% endif %}
-        </div>
-        {% endif %}
-      </div>
-      {% endfor %}
-    </div>
+      </ol>
+      {% else %}
+        <div class="cmp-empty" style="padding:20px;">No peer rankers available yet.</div>
+      {% endif %}
+    </section>
   </div>
+
+  <!-- Bottom CTA to open dedicated Solutions Workspace -->
+  <section class="cmp-card cbt-sol-footer-cta">
+    <div>
+      <h2 style="margin:0 0 4px;font-size:1.05rem;">Ready to review every question &amp; explanation?</h2>
+      <p style="margin:0;color:var(--text-secondary);font-size:0.86rem;">Open the dedicated split Solutions Workspace with speed indicators, bilingual toggle &amp; re-attempt mode.</p>
+    </div>
+    <a class="cmp-btn cmp-btn-primary" href="{{ url_for('mocktest.result_view', attempt_uid=result.attempt_uid, view='solutions') }}">View Solutions →</a>
+  </section>
 {% endif %}
 {% endblock %}
-{% block extra_js %}<script src="{{ static_v('js/components/math_render.js') }}"></script><script src="{{ static_v('js/pages/cbt_review.js') }}"></script>{% endblock %}
+{% block extra_js %}
+<script src="{{ static_v('js/pages/cbt_review.js') }}"></script>
+{% endblock %}

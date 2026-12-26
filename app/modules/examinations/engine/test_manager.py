@@ -587,8 +587,39 @@ def list_tests_for_student(user_role: str, user_id: int) -> Dict[str, Any]:
             """,
             (user_role, int(user_id)),
         ).fetchall()
+
+        done_test_ids = sorted({
+            int(r["test_id"]) for r in att_rows
+            if r["status"] in ("submitted", "auto_submitted") and int(r["is_practice_incorrect"] or 0) == 0
+        })
+        peer_scores_by_test: Dict[int, List[float]] = {}
+        if done_test_ids:
+            ph = ",".join("?" for _ in done_test_ids)
+            sc_rows = conn.execute(
+                f"""
+                SELECT r.test_id, r.total_score
+                FROM mock_test_results r
+                JOIN mock_test_attempts a ON a.id = r.attempt_id
+                WHERE r.test_id IN ({ph}) AND a.is_practice_incorrect = 0
+                """,
+                done_test_ids,
+            ).fetchall()
+            for sr in sc_rows:
+                peer_scores_by_test.setdefault(int(sr["test_id"]), []).append(float(sr["total_score"] or 0.0))
     finally:
         conn.close()
+
+    from datetime import datetime as _dt
+
+    def _fmt_short_date(iso_str: str) -> str:
+        dt = parse_utc_iso(iso_str)
+        if not dt:
+            raw = str(iso_str or "")[:10]
+            try:
+                dt = _dt.strptime(raw, "%Y-%m-%d")
+            except Exception:
+                return raw
+        return f"{dt.day} {dt.strftime('%b %Y')}"
 
     attempts_by_test: Dict[int, List[Dict[str, Any]]] = {}
     all_attempts: List[Dict[str, Any]] = []
@@ -636,15 +667,42 @@ def list_tests_for_student(user_role: str, user_id: int) -> Dict[str, Any]:
                         a[k] = None
                     a["result_hidden"] = True
 
-        done_atts = [a for a in t_atts if a["status"] in ("submitted", "auto_submitted")]
+        done_atts = [
+            a for a in t_atts
+            if a["status"] in ("submitted", "auto_submitted") and int(a.get("is_practice_incorrect") or 0) == 0
+        ]
         open_att = next((a for a in t_atts if a["status"] in ("in_progress", "paused")), None)
         max_att = int(t.get("max_attempts") or 0)
         can_reattempt = (max_att == 0) or (len(done_atts) < max_att)
 
         t["attempts_used"] = len(done_atts)
         t["open_attempt"] = open_att
-        t["latest_completed_attempt"] = done_atts[0] if done_atts else None
+        latest_done = done_atts[0] if done_atts else None
+        t["latest_completed_attempt"] = latest_done
         t["can_reattempt"] = can_reattempt
+
+        total_m = max(1.0, float(t.get("total_marks") or 1.0))
+        raw_cut = float(t.get("passing_marks") or 0.0)
+        cut_m = round(raw_cut, 2) if raw_cut > 0 else round(total_m * 0.40, 2)
+        t["cutoff_marks"] = cut_m
+        t["cutoff_pct"] = max(0.0, min(100.0, round((cut_m / total_m) * 100.0, 1)))
+        if latest_done:
+            t["attempted_date_label"] = _fmt_short_date(str(latest_done.get("submitted_at_utc") or latest_done.get("started_at_utc") or ""))
+            if results_visible and latest_done.get("total_score") is not None:
+                my_sc = float(latest_done["total_score"])
+                all_sc = peer_scores_by_test.get(tid, [my_sc])
+                t["latest_rank"] = 1 + sum(1 for sc in all_sc if sc > my_sc)
+                t["total_candidates"] = max(1, len(all_sc))
+                t["score_pct"] = max(0.0, min(100.0, round((my_sc / max(1.0, float(latest_done.get("max_marks") or total_m))) * 100.0, 1)))
+            else:
+                t["latest_rank"] = None
+                t["total_candidates"] = len(peer_scores_by_test.get(tid, [])) or None
+                t["score_pct"] = 0.0
+        else:
+            t["attempted_date_label"] = ""
+            t["latest_rank"] = None
+            t["total_candidates"] = None
+            t["score_pct"] = 0.0
 
         if open_att:
             t["cta"] = "resume"

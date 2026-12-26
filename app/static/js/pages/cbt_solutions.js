@@ -1,0 +1,472 @@
+/* ============================================================================
+   Dedicated Full-Screen Split Solutions Workspace (`js/pages/cbt_solutions.js`)
+   - Renders ONLY when user explicitly opens `?view=solutions`
+   - Bilingual EN / HI switch, passage split-pane, offline math & tables
+   - Interactive Re-attempt Questions toggle with View Solution reveal
+   - "Your first attempt" badge & speed indicators
+   - Right palette with Filter dropdown, Question Paper & Summary modals
+   ============================================================================ */
+(function () {
+  'use strict';
+
+  var root = document.getElementById('solRunnerRoot');
+  var stateEl = document.getElementById('solStateJson');
+  if (!root || !stateEl) return;
+
+  var DATA;
+  try { DATA = JSON.parse(stateEl.textContent || '{}'); } catch (e) { return; }
+
+  var QUESTIONS = DATA.questions || [];
+  var SECTIONS = DATA.sections || [];
+  var EXPL_VISIBLE = !!DATA.explanations_visible;
+  var ATTEMPT_UID = DATA.attempt_uid || '';
+  var SAVED_KEY = 'cmp_sol_saved_' + ATTEMPT_UID;
+
+  var curIdx = 0;
+  var activeLang = DATA.selected_lang === 'hi' ? 'hi' : 'en';
+  var filterMode = 'all';
+  var curSecFilter = null;
+  var reattemptOn = false;
+  var revealedMap = {};
+  var reattemptPick = {};
+  var savedMap = {};
+
+  try {
+    savedMap = JSON.parse(localStorage.getItem(SAVED_KEY) || '{}') || {};
+  } catch (e) {
+    savedMap = {};
+  }
+
+  // Deep link support: `#q-5` jumps straight to Question 5
+  var hashMatch = String(window.location.hash || '').match(/^#q-(\d+)$/i);
+  if (hashMatch) {
+    var targetNo = Number(hashMatch[1]);
+    var foundIdx = QUESTIONS.findIndex(function (q) { return Number(q.number) === targetNo; });
+    if (foundIdx >= 0) curIdx = foundIdx;
+  }
+
+  function esc(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function safeUrl(u) {
+    u = String(u || '').trim();
+    if (!u) return '';
+    if (u.startsWith('/') || u.startsWith('http://') || u.startsWith('https://') ||
+        u.startsWith('data:image/png;base64,') || u.startsWith('data:image/jpeg;base64,') ||
+        u.startsWith('data:image/webp;base64,')) return u;
+    return '';
+  }
+
+  function fmtMMSS(sec) {
+    sec = Math.max(0, Math.round(Number(sec || 0)));
+    return String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+  }
+
+  function renderRich(raw, forceMath) {
+    if (window.CMPMath && window.CMPMath.renderToHtml) {
+      return window.CMPMath.renderToHtml(String(raw || ''), !!forceMath);
+    }
+    return esc(raw).replace(/\n/g, '<br>');
+  }
+
+  function renderTableHtml(rawJson, mathEnabled) {
+    if (!rawJson) return '';
+    try {
+      var tbl = JSON.parse(rawJson);
+      if (!tbl || !Array.isArray(tbl.rows)) return '';
+      var fmtCell = function (val) {
+        var s = String(val || '');
+        if ((mathEnabled || s.indexOf('$') !== -1) && window.CMPMath && window.CMPMath.renderToHtml) {
+          return window.CMPMath.renderToHtml(s, !!mathEnabled);
+        }
+        return esc(s);
+      };
+      var html = '<table class="cbt-qtable">';
+      if (Array.isArray(tbl.headers) && tbl.headers.length) {
+        html += '<thead><tr>' + tbl.headers.map(function (h) { return '<th>' + fmtCell(h) + '</th>'; }).join('') + '</tr></thead>';
+      }
+      html += '<tbody>' + tbl.rows.map(function (row) {
+        return '<tr>' + (row || []).map(function (cell) { return '<td>' + fmtCell(cell) + '</td>'; }).join('') + '</tr>';
+      }).join('') + '</tbody></table>';
+      return html;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function qCategory(q) {
+    if (q.is_correct === true) return 'correct';
+    if (q.is_correct === false) return 'incorrect';
+    return 'unattempted';
+  }
+
+  function matchesFilter(q) {
+    if (curSecFilter !== null && String(q.section_id) !== String(curSecFilter)) return false;
+    if (filterMode === 'all') return true;
+    if (filterMode === 'saved') return !!savedMap[String(q.question_id)];
+    return qCategory(q) === filterMode;
+  }
+
+  function renderSectionTabs() {
+    var wrap = document.getElementById('solSectionTabs');
+    if (!wrap) return;
+    var html = '<button type="button" class="cbt-sec-tab' + (curSecFilter === null ? ' is-active' : '') + '" data-sol-sec="all">All</button>';
+    SECTIONS.forEach(function (sec) {
+      var act = curSecFilter !== null && String(curSecFilter) === String(sec.id);
+      html += '<button type="button" class="cbt-sec-tab' + (act ? ' is-active' : '') + '" data-sol-sec="' + esc(sec.id) + '">' + esc(sec.name) + '</button>';
+    });
+    wrap.innerHTML = html;
+    wrap.querySelectorAll('.cbt-sec-tab').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var sid = btn.getAttribute('data-sol-sec');
+        curSecFilter = sid === 'all' ? null : sid;
+        var first = QUESTIONS.findIndex(function (q) { return matchesFilter(q); });
+        if (first >= 0) curIdx = first;
+        renderAll();
+      });
+    });
+  }
+
+  function renderCountsAndPalette() {
+    var cCorr = 0, cWrong = 0, cUn = 0;
+    QUESTIONS.forEach(function (q) {
+      var cat = qCategory(q);
+      if (cat === 'correct') cCorr++;
+      else if (cat === 'incorrect') cWrong++;
+      else cUn++;
+    });
+    var setC = function (id, v) { var el = document.getElementById(id); if (el) el.textContent = String(v); };
+    setC('solCntCorrect', cCorr);
+    setC('solCntWrong', cWrong);
+    setC('solCntUnatt', cUn);
+
+    var banner = document.getElementById('solPalSecBanner');
+    var q = QUESTIONS[curIdx];
+    if (banner && q) {
+      var secObj = SECTIONS.find(function (s) { return String(s.id) === String(q.section_id); });
+      banner.textContent = 'SECTION: ' + (secObj ? secObj.name : (q.subject || 'Test'));
+    }
+
+    var grid = document.getElementById('solPalGrid');
+    if (!grid) return;
+    grid.innerHTML = '';
+    QUESTIONS.forEach(function (item, idx) {
+      if (!matchesFilter(item)) return;
+      var cat = qCategory(item);
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cbt-pal-btn sol-pal-btn is-' + cat + (idx === curIdx ? ' is-current' : '');
+      btn.textContent = String(item.number);
+      btn.setAttribute('aria-label', 'Question ' + item.number + ' ' + cat);
+      btn.addEventListener('click', function () {
+        curIdx = idx;
+        renderAll();
+        var ws = document.getElementById('solWorkspace');
+        if (ws) ws.classList.remove('is-mobile-palette-open');
+      });
+      grid.appendChild(btn);
+    });
+  }
+
+  function renderQuestion() {
+    var q = QUESTIONS[curIdx];
+    if (!q) return;
+
+    try {
+      history.replaceState(null, '', '#q-' + q.number);
+    } catch (e) {}
+
+    var cat = qCategory(q);
+    var masked = reattemptOn && !revealedMap[String(q.question_id)];
+
+    var titleEl = document.getElementById('solQTitle');
+    if (titleEl) titleEl.textContent = 'Question No. ' + q.number;
+
+    var stBadge = document.getElementById('solQStatusBadge');
+    if (stBadge) {
+      stBadge.textContent = cat === 'correct' ? 'Correct' : (cat === 'incorrect' ? 'Incorrect' : 'Unattempted');
+      stBadge.className = 'cmp-badge ' + (cat === 'correct' ? 'cmp-badge-success' : (cat === 'incorrect' ? 'cmp-badge-danger' : ''));
+    }
+
+    var tMeta = document.getElementById('solQTimeMeta');
+    if (tMeta) {
+      var spMap = { superfast: '⚡', on_time: '⏱', slow: '🐢', on_time_wrong: '⚠', slow_wrong: '⏰', unattempted: '⏱' };
+      tMeta.textContent = (spMap[q.speed_tag] || '⏱') + ' You: ' + fmtMMSS(q.time_spent_sec) + ' | Avg: ' + fmtMMSS(q.avg_time_sec);
+    }
+
+    var mBadge = document.getElementById('solQMarksBadge');
+    if (mBadge) {
+      var mw = Number(q.marks_awarded || 0);
+      mBadge.textContent = (mw > 0 ? '+' : '') + mw;
+      mBadge.className = 'cmp-badge ' + (mw > 0 ? 'cmp-badge-success' : (mw < 0 ? 'cmp-badge-danger' : ''));
+    }
+
+    var pBadge = document.getElementById('solQPctBadge');
+    if (pBadge) {
+      pBadge.textContent = Number(q.pct_answered_correctly || 0).toFixed(2) + '% answered correctly';
+      pBadge.style.display = EXPL_VISIBLE ? 'inline-flex' : 'none';
+    }
+
+    var saveBtn = document.getElementById('solSaveBtn');
+    if (saveBtn) {
+      var isSaved = !!savedMap[String(q.question_id)];
+      saveBtn.textContent = isSaved ? '★ Saved' : '🔖 Save';
+      saveBtn.classList.toggle('is-saved', isSaved);
+    }
+
+    var langSel = document.getElementById('solLangSelect');
+    if (langSel) langSel.value = activeLang;
+
+    // Passage split-pane
+    var qScroll = document.getElementById('solQScroll');
+    var pPane = document.getElementById('solPassagePane');
+    var rawPassage = String(q.passage_text || '').trim();
+    var hasPassage = !!rawPassage;
+    if (qScroll) qScroll.classList.toggle('has-passage', hasPassage);
+    if (pPane) {
+      pPane.style.display = hasPassage ? 'block' : 'none';
+      if (hasPassage) {
+        var parts = rawPassage.split('|||');
+        var pText = (activeLang === 'hi' && parts.length > 1 && parts[1].trim()) ? parts[1].trim() : parts[0].trim();
+        var pb = document.getElementById('solPassageBody');
+        if (pb) pb.innerHTML = renderRich(pText, q.math_enabled);
+        var pm = document.getElementById('solPassageMedia');
+        if (pm) {
+          var pmHtml = '';
+          var pImg = safeUrl(q.image_url);
+          if (pImg) pmHtml += '<img class="cbt-qimg" src="' + esc(pImg) + '" alt="Passage diagram" />';
+          var pTbl = (activeLang === 'hi' && q.table_hi_json) ? q.table_hi_json : (q.table_en_json || q.table_hi_json || '');
+          pmHtml += renderTableHtml(pTbl, q.math_enabled);
+          pm.innerHTML = pmHtml;
+        }
+      }
+    }
+
+    var qTextEl = document.getElementById('solQText');
+    var stem = (activeLang === 'hi' && q.question_text_hi) ? q.question_text_hi : (q.question_text_en || q.question_text_hi || '');
+    if (qTextEl) qTextEl.innerHTML = renderRich(stem, q.math_enabled);
+
+    var qMedia = document.getElementById('solQMedia');
+    if (qMedia) {
+      if (hasPassage) {
+        qMedia.innerHTML = '';
+      } else {
+        var mHtml = '';
+        var img = safeUrl(q.image_url);
+        if (img) mHtml += '<img class="cbt-qimg" src="' + esc(img) + '" alt="Question diagram" />';
+        var tbl = (activeLang === 'hi' && q.table_hi_json) ? q.table_hi_json : (q.table_en_json || q.table_hi_json || '');
+        mHtml += renderTableHtml(tbl, q.math_enabled);
+        qMedia.innerHTML = mHtml;
+      }
+    }
+
+    // Options
+    var optWrap = document.getElementById('solOptions');
+    if (optWrap) {
+      optWrap.innerHTML = '';
+      var origSel = q.selected_options || [];
+      var corrKeys = q.correct_options || [];
+      var newPick = reattemptPick[String(q.question_id)] || '';
+
+      (q.options || []).forEach(function (opt) {
+        var key = opt.option_key;
+        var isOrig = origSel.indexOf(key) !== -1;
+        var isCorr = EXPL_VISIBLE && corrKeys.indexOf(key) !== -1;
+        var isNewPick = newPick === key;
+
+        var row = document.createElement(masked ? 'button' : 'div');
+        if (masked) row.type = 'button';
+        var cls = 'sol-opt';
+        if (!masked && EXPL_VISIBLE) {
+          if (isCorr) cls += ' is-correct';
+          else if ((reattemptOn && isNewPick && !isCorr) || (!reattemptOn && isOrig && !isCorr)) cls += ' is-wrong';
+          else if (reattemptOn && isOrig && !isCorr) cls += ' is-orig-wrong';
+        }
+        if (masked) cls += ' is-interactive';
+        row.className = cls;
+
+        var iconHtml = '';
+        if (!masked && EXPL_VISIBLE) {
+          if (isCorr) iconHtml = '<span class="sol-opt-mark">✓</span>';
+          else if (reattemptOn && isNewPick && !isCorr) iconHtml = '<span class="sol-opt-mark">↺</span>';
+          else if (isOrig && !isCorr) iconHtml = '<span class="sol-opt-mark">✗</span>';
+          else iconHtml = '<span class="sol-opt-key">' + esc(key) + '</span>';
+        } else {
+          iconHtml = '<span class="sol-opt-radio" aria-hidden="true"></span>';
+        }
+
+        var oTxt = (activeLang === 'hi' && opt.option_text_hi) ? opt.option_text_hi : (opt.option_text_en || opt.option_text_hi || '');
+        var oImg = safeUrl(opt.image_url);
+        var badgeHtml = '';
+        if (!masked && EXPL_VISIBLE) {
+          if (isCorr) {
+            badgeHtml += '<span class="sol-opt-pill is-corr tabular-nums">' + Number(q.pct_answered_correctly || 0).toFixed(2) + '% answered correctly</span>';
+          }
+          if (reattemptOn && isOrig && !isCorr) {
+            badgeHtml += '<span class="sol-opt-pill is-first">Your first attempt</span>';
+          } else if (!reattemptOn && isOrig && !isCorr) {
+            badgeHtml += '<span class="sol-opt-pill is-first">Your attempt</span>';
+          }
+        }
+
+        row.innerHTML = iconHtml +
+          '<div class="sol-opt-body">' +
+          '<div>' + renderRich(oTxt, q.math_enabled) + '</div>' +
+          (oImg ? '<img src="' + esc(oImg) + '" alt="Option ' + esc(key) + '" class="sol-opt-img" />' : '') +
+          '</div>' +
+          '<div class="sol-opt-badges">' + badgeHtml + '</div>';
+
+        if (masked) {
+          row.addEventListener('click', function () {
+            reattemptPick[String(q.question_id)] = key;
+            revealedMap[String(q.question_id)] = true;
+            renderQuestion();
+          });
+        }
+        optWrap.appendChild(row);
+      });
+    }
+
+    // Reattempt banner
+    var reBanner = document.getElementById('solReattemptBanner');
+    if (reBanner) reBanner.style.display = (masked && EXPL_VISIBLE) ? 'flex' : 'none';
+
+    // Explanation block
+    var expBox = document.getElementById('solExplanationBox');
+    if (expBox) {
+      if (!EXPL_VISIBLE) {
+        expBox.style.display = 'block';
+        expBox.innerHTML = '<div class="as-alert as-alert-info" style="margin:0;">Detailed solutions and correct answers will be released according to the examination visibility settings.</div>';
+      } else if (masked) {
+        expBox.style.display = 'none';
+      } else {
+        var expTxt = (activeLang === 'hi' && q.explanation_hi) ? q.explanation_hi : (q.explanation_en || q.explanation_hi || '');
+        var solImg = safeUrl(q.solution_image_url);
+        var expBlob = ((q.explanation_en || '') + ' ' + (q.explanation_hi || '')).toLowerCase();
+        var isAi = expBlob.indexOf('[ai generated]') !== -1 || expBlob.indexOf('[ai जनरेटेड]') !== -1;
+        var corrLabel = (q.correct_options || []).join(', ');
+
+        expBox.style.display = 'block';
+        expBox.innerHTML =
+          '<div class="sol-exp-head"><span>Solution</span>' +
+          (isAi ? ' <span class="cmp-badge cmp-badge-info" style="font-size:0.7rem;">🤖 AI Generated</span>' : '') +
+          '</div>' +
+          (corrLabel ? '<p class="sol-exp-ans">Correct Answer: <strong>Option ' + esc(corrLabel) + '</strong></p>' : '') +
+          (expTxt ? '<div class="sol-exp-body">' + renderRich(expTxt, q.math_enabled) + '</div>' : '<div class="sol-exp-body" style="color:var(--text-muted);">No additional text explanation provided for this question.</div>') +
+          (solImg ? '<img class="cbt-qimg" src="' + esc(solImg) + '" alt="Solution diagram" />' : '');
+      }
+    }
+
+    var prevBtn = document.getElementById('solPrevBtn');
+    var nextBtn = document.getElementById('solNextBtn');
+    if (prevBtn) prevBtn.disabled = curIdx <= 0;
+    if (nextBtn) nextBtn.disabled = curIdx >= QUESTIONS.length - 1;
+  }
+
+  function renderAll() {
+    renderSectionTabs();
+    renderCountsAndPalette();
+    renderQuestion();
+  }
+
+  function bind(id, ev, fn) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener(ev, fn);
+  }
+
+  bind('solPrevBtn', 'click', function () {
+    if (curIdx > 0) { curIdx--; renderAll(); }
+  });
+  bind('solNextBtn', 'click', function () {
+    if (curIdx < QUESTIONS.length - 1) { curIdx++; renderAll(); }
+  });
+  bind('solLangSelect', 'change', function (ev) {
+    activeLang = ev.target.value === 'hi' ? 'hi' : 'en';
+    renderQuestion();
+  });
+  bind('solFilterSelect', 'change', function (ev) {
+    filterMode = ev.target.value || 'all';
+    var first = QUESTIONS.findIndex(function (q) { return matchesFilter(q); });
+    if (first >= 0) curIdx = first;
+    renderAll();
+  });
+  bind('solReattemptToggle', 'change', function (ev) {
+    reattemptOn = !!ev.target.checked;
+    if (reattemptOn) {
+      revealedMap = {};
+      reattemptPick = {};
+    }
+    renderQuestion();
+  });
+  bind('solRevealBtn', 'click', function () {
+    var q = QUESTIONS[curIdx];
+    if (!q) return;
+    revealedMap[String(q.question_id)] = true;
+    renderQuestion();
+  });
+  bind('solSaveBtn', 'click', function () {
+    var q = QUESTIONS[curIdx];
+    if (!q) return;
+    var k = String(q.question_id);
+    if (savedMap[k]) delete savedMap[k];
+    else savedMap[k] = true;
+    try { localStorage.setItem(SAVED_KEY, JSON.stringify(savedMap)); } catch (e) {}
+    renderQuestion();
+    renderCountsAndPalette();
+  });
+  bind('solAttemptSwitch', 'change', function (ev) {
+    if (ev.target.value) window.location.href = ev.target.value;
+  });
+  bind('solPalToggleHandle', 'click', function () {
+    var ws = document.getElementById('solWorkspace');
+    if (!ws) return;
+    if (window.innerWidth <= 900) {
+      ws.classList.toggle('is-mobile-palette-open');
+    } else {
+      ws.classList.toggle('is-palette-collapsed');
+      var h = document.getElementById('solPalToggleHandle');
+      if (h) h.textContent = ws.classList.contains('is-palette-collapsed') ? '‹' : '›';
+    }
+  });
+  bind('solMobilePalBtn', 'click', function () {
+    var ws = document.getElementById('solWorkspace');
+    if (ws) ws.classList.toggle('is-mobile-palette-open');
+  });
+  bind('solOpenPaperBtn', 'click', function () {
+    var list = document.getElementById('solPaperList');
+    if (list) {
+      list.innerHTML = QUESTIONS.map(function (q) {
+        var t = (activeLang === 'hi' && q.question_text_hi) ? q.question_text_hi : (q.question_text_en || '');
+        var cat = qCategory(q);
+        return '<div style="padding:10px 0;border-bottom:1px solid var(--border-subtle);display:flex;justify-content:space-between;gap:10px;">' +
+          '<div><strong>Q' + q.number + '.</strong> ' + renderRich(t, q.math_enabled) + '</div>' +
+          '<span class="cmp-badge ' + (cat === 'correct' ? 'cmp-badge-success' : (cat === 'incorrect' ? 'cmp-badge-danger' : '')) + '" style="flex-shrink:0;align-self:flex-start;">' + cat + '</span>' +
+          '</div>';
+      }).join('');
+    }
+    if (window.CMPUI) window.CMPUI.openModal('solPaperModal');
+  });
+  bind('solOpenSummaryBtn', 'click', function () {
+    var tbody = document.getElementById('solSummaryBody');
+    if (tbody) {
+      var rows = DATA.sectional_rows || [];
+      tbody.innerHTML = rows.map(function (s) {
+        return '<tr><td><strong>' + esc(s.name) + '</strong></td><td>' + s.total + '</td>' +
+          '<td style="color:#059669;font-weight:700;">' + s.correct + '</td>' +
+          '<td style="color:#dc2626;font-weight:700;">' + s.incorrect + '</td>' +
+          '<td>' + s.unattempted + '</td>' +
+          '<td><strong>' + s.score + ' / ' + Math.round(s.max_marks) + '</strong></td></tr>';
+      }).join('');
+    }
+    if (window.CMPUI) window.CMPUI.openModal('solSummaryModal');
+  });
+
+  document.addEventListener('keydown', function (ev) {
+    if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA' || ev.target.tagName === 'SELECT')) return;
+    if (ev.key === 'ArrowRight' && curIdx < QUESTIONS.length - 1) { curIdx++; renderAll(); }
+    else if (ev.key === 'ArrowLeft' && curIdx > 0) { curIdx--; renderAll(); }
+  });
+
+  renderAll();
+})();

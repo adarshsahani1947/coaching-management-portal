@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="{{ lang or 'en' }}" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Solutions — {{ result.test_title }}</title>
+  <link rel="stylesheet" href="{{ static_v('css/core/tokens.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/core/base.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/core/layout.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/components/ui.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/pages/cbt.css') }}" />
+</head>
+<body>
+  <div class="cbt-runner sol-workspace" id="solRunnerRoot">
+    <!-- Top Solutions Header Bar -->
+    <header class="cbt-topbar sol-topbar">
+      <div class="sol-topbar-left">
+        <a class="sol-back-link" href="{{ back_tests_url }}" title="Back to Tests">← Tests</a>
+        <div style="min-width:0;">
+          <div class="sol-test-title">{{ result.test_title }}</div>
+          <div class="sol-test-sub">
+            Attempt #{{ result.attempt_number }}
+            {% if result.submitted_date_label %} &bull; {{ result.submitted_date_label }}{% endif %}
+          </div>
+        </div>
+      </div>
+
+      <div class="sol-topbar-right">
+        {% if result.full_attempt_history and result.full_attempt_history|length > 1 %}
+        <select id="solAttemptSwitch" class="cmp-select sol-attempt-select" aria-label="Switch attempt">
+          {% for ah in result.full_attempt_history %}
+            <option value="{{ url_for('mocktest.result_view', attempt_uid=ah.attempt_uid, view='solutions') }}" {{ 'selected' if ah.is_current else '' }}>
+              Attempt {{ ah.attempt_number }} ({{ ah.total_score }}/{{ ah.max_marks|int }})
+            </option>
+          {% endfor %}
+        </select>
+        {% endif %}
+        <button type="button" class="cmp-icon-btn" id="cmpThemeToggleBtn" title="Toggle Dark Mode">🌙</button>
+        <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" id="solMobilePalBtn" style="display:none;">Palette</button>
+        <a class="cmp-btn cmp-btn-primary cmp-btn-sm sol-analytics-btn" href="{{ url_for('mocktest.result_view', attempt_uid=result.attempt_uid) }}">ANALYTICS</a>
+      </div>
+    </header>
+
+    <!-- Split Workspace -->
+    <div class="cbt-workspace" id="solWorkspace">
+      <div class="cbt-left">
+        <!-- Section Tabs + Language -->
+        <div class="cbt-sections-bar sol-sections-bar">
+          <span style="font-size:0.72rem;font-weight:800;color:var(--text-muted);margin-right:4px;">SECTIONS</span>
+          <div id="solSectionTabs" style="display:flex;align-items:center;gap:6px;"></div>
+          <label class="sol-lang-wrap">
+            <span>View in</span>
+            <select id="solLangSelect" class="cmp-select" style="padding:3px 8px;width:auto;font-size:0.78rem;">
+              <option value="en">English</option>
+              <option value="hi">Hindi</option>
+            </select>
+          </label>
+        </div>
+
+        <!-- Question Metadata Header -->
+        <div class="cbt-qhead sol-qhead">
+          <div class="sol-qhead-left">
+            <strong id="solQTitle" style="font-size:0.94rem;">Question No. 1</strong>
+            <span id="solQStatusBadge" class="cmp-badge">Unattempted</span>
+            <span id="solQTimeMeta" class="sol-meta-pill tabular-nums">⏱ You: 00:00 | Avg: 00:00</span>
+            <span id="solQMarksBadge" class="cmp-badge">0</span>
+            <span id="solQPctBadge" class="sol-pct-badge tabular-nums"></span>
+          </div>
+          <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" id="solSaveBtn">🔖 Save</button>
+        </div>
+
+        <!-- Scrollable Question, Options & Solution -->
+        <div class="cbt-qscroll" id="solQScroll">
+          <div class="cbt-passage-pane" id="solPassagePane" style="display:none;">
+            <div class="cbt-passage-head">
+              <span id="solPassageTitle">Directions / Passage</span>
+            </div>
+            <div id="solPassageBody"></div>
+            <div id="solPassageMedia"></div>
+          </div>
+          <div class="cbt-question-pane">
+            <div class="cbt-qtext" id="solQText"></div>
+            <div id="solQMedia"></div>
+            <div id="solOptions" class="sol-options"></div>
+
+            <!-- Re-attempt banner & reveal button -->
+            <div id="solReattemptBanner" class="sol-reattempt-banner" style="display:none;">
+              <div>
+                <strong>Re-attempt mode: ON</strong>
+                <div style="font-size:0.8rem;">Select an option above to test yourself, or reveal the answer below.</div>
+              </div>
+              <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" id="solRevealBtn">👁 View Solution</button>
+            </div>
+
+            <!-- Solution Box -->
+            <div id="solExplanationBox" class="sol-explanation-box" style="display:none;"></div>
+          </div>
+        </div>
+
+        <!-- Collapse Palette Handle -->
+        <button type="button" class="cbt-pal-handle" id="solPalToggleHandle" title="Toggle question palette">›</button>
+
+        <!-- Bottom Bar -->
+        <div class="cbt-bottombar sol-bottombar">
+          <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" id="solPrevBtn">← Previous</button>
+          <label class="sol-toggle-label">
+            <span>Re-attempt Questions</span>
+            <input type="checkbox" id="solReattemptToggle" class="sol-toggle-input" />
+            <span class="sol-toggle-track" aria-hidden="true"></span>
+          </label>
+          <button type="button" class="cmp-btn cmp-btn-primary cmp-btn-sm" id="solNextBtn">Next →</button>
+        </div>
+      </div>
+
+      <!-- Right Panel -->
+      <aside class="cbt-right" aria-label="Solutions Question Palette">
+        <div class="cbt-pal-head" style="justify-content:space-between;">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+            <span class="cmp-avatar-btn" style="width:30px;height:30px;font-size:0.76rem;">{{ (result.candidate_name or 'C')[:1]|upper }}</span>
+            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ result.candidate_name }}</span>
+          </div>
+          <select id="solFilterSelect" class="cmp-select sol-filter-select" aria-label="Filter questions">
+            <option value="all">Filter: All</option>
+            <option value="correct">Correct</option>
+            <option value="incorrect">Incorrect</option>
+            <option value="unattempted">Unattempted</option>
+            <option value="saved">Saved</option>
+          </select>
+        </div>
+
+        <div class="sol-pal-counts">
+          <span class="sol-cnt-chip is-correct"><strong id="solCntCorrect">0</strong> Correct</span>
+          <span class="sol-cnt-chip is-unatt"><strong id="solCntUnatt">0</strong> Unattempted</span>
+          <span class="sol-cnt-chip is-wrong"><strong id="solCntWrong">0</strong> Incorrect</span>
+        </div>
+
+        <div class="sol-speed-legend">
+          <div class="sol-speed-title">SPEED INDICATORS</div>
+          <div class="sol-speed-grid">
+            <span><i class="sol-sp-dot is-super"></i> Superfast</span>
+            <span><i class="sol-sp-dot is-ontime"></i> On Time</span>
+            <span><i class="sol-sp-dot is-slow"></i> Slow</span>
+            <span><i class="sol-sp-dot is-wrong"></i> On Time (Wrong)</span>
+          </div>
+        </div>
+
+        <div class="cbt-pal-sec-banner" id="solPalSecBanner">SECTION</div>
+        <div class="cbt-pal-grid" id="solPalGrid"></div>
+
+        <div class="cbt-pal-footer">
+          <div class="cbt-pal-footer-row">
+            <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" id="solOpenPaperBtn">Question Paper</button>
+            <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" id="solOpenSummaryBtn">Summary</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Question Paper Modal -->
+  <div id="solPaperModal" class="cmp-modal-backdrop" aria-hidden="true">
+    <div class="cmp-modal-box" style="max-width:740px;" role="dialog" aria-modal="true">
+      <button type="button" class="cmp-modal-close" data-close-modal="solPaperModal">✕ Close</button>
+      <h3 style="margin:0 0 12px;">Full Question Paper</h3>
+      <div id="solPaperList" style="font-size:0.9rem;"></div>
+    </div>
+  </div>
+
+  <!-- Summary Modal -->
+  <div id="solSummaryModal" class="cmp-modal-backdrop" aria-hidden="true">
+    <div class="cmp-modal-box" style="max-width:660px;" role="dialog" aria-modal="true">
+      <button type="button" class="cmp-modal-close" data-close-modal="solSummaryModal">✕ Close</button>
+      <h3 style="margin:0 0 12px;">Attempt #{{ result.attempt_number }} Summary</h3>
+      <div class="cmp-table-wrap">
+        <table class="cbt-summary-table">
+          <thead>
+            <tr>
+              <th>Section</th>
+              <th>Total</th>
+              <th>Correct</th>
+              <th>Incorrect</th>
+              <th>Unattempted</th>
+              <th>Score</th>
+            </tr>
+          </thead>
+          <tbody id="solSummaryBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script id="solStateJson" type="application/json">{{ result_json|safe }}</script>
+  <script src="{{ static_v('js/core/app.js') }}"></script>
+  <script src="{{ static_v('js/components/math_render.js') }}"></script>
+  <script src="{{ static_v('js/pages/cbt_solutions.js') }}"></script>
+</body>
+</html>

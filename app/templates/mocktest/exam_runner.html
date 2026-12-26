@@ -265,6 +265,20 @@
     </div>
   </div>
 
+  <!-- Last Question Wrap-Around Modal -->
+  <div id="cbtLastQuestionModal" class="cmp-modal-backdrop" aria-hidden="true">
+    <div class="cmp-modal-box" style="max-width:440px;text-align:center;" role="alertdialog" aria-modal="true" aria-labelledby="cbtLastQTitle">
+      <h3 id="cbtLastQTitle" style="margin:0 0 10px;">Last Question Reached</h3>
+      <p style="font-size:0.94rem;color:var(--text-secondary);margin:0 0 20px;">
+        You have reached the last question of the exam. Do you want to go to the first question?
+      </p>
+      <div style="display:flex;justify-content:center;gap:12px;">
+        <button type="button" class="cmp-btn cmp-btn-secondary" data-close-modal="cbtLastQuestionModal">No</button>
+        <button type="button" class="cmp-btn cmp-btn-primary" id="cbtWrapFirstYesBtn">Yes</button>
+      </div>
+    </div>
+  </div>
+
   <script id="cbtStateJson" type="application/json">{{ attempt_state_json|safe }}</script>
   <script src="{{ static_v('js/core/app.js') }}"></script>
   <script src="{{ static_v('js/components/math_render.js') }}"></script>

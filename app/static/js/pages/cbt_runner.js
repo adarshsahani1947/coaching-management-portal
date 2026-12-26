@@ -449,6 +449,9 @@
 
     if (opts.advance && curIdx < QUESTIONS.length - 1) {
       navigateTo(curIdx + 1);
+    } else if (opts.advance && QUESTIONS.length > 1 && curIdx === QUESTIONS.length - 1) {
+      renderQuestion();
+      if (window.CMPUI) window.CMPUI.openModal('cbtLastQuestionModal');
     } else {
       renderQuestion();
     }
@@ -538,6 +541,10 @@
   function bind(id, ev, fn) { var el = document.getElementById(id); if (el) el.addEventListener(ev, fn); }
 
   bind('cbtSaveNextBtn', 'click', function () { saveCurrent({ advance: true }); });
+  bind('cbtWrapFirstYesBtn', 'click', function () {
+    if (window.CMPUI) window.CMPUI.closeModal('cbtLastQuestionModal');
+    navigateTo(0);
+  });
   bind('cbtMarkNextBtn', 'click', function () { saveCurrent({ markReview: true, advance: true }); });
   bind('cbtClearBtn', 'click', function () { saveCurrent({ clear: true, advance: false }); });
   bind('cbtPrevBtn', 'click', function () { if (curIdx > 0) navigateTo(curIdx - 1); });

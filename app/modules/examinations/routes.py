@@ -413,10 +413,32 @@ def pre_exam_instructions(test_id: int) -> Any:
     if deny:
         return deny
     test = test_manager.get_test(test_id, include_questions=False, include_answers=False)
+    back_url = url_for("mocktest.guest_exam_tests") if actor.get("is_guest") else url_for("mocktest.student_dashboard")
     if not test or (test["status"] != "published" and actor["role"] not in ("admin", "teacher")):
         flash("Examination not found or unavailable.", "warning")
-        return redirect(url_for("mocktest.guest_exam_tests" if actor.get("is_guest") else "mocktest.student_dashboard"))
-    back_url = url_for("mocktest.guest_exam_tests") if actor.get("is_guest") else url_for("mocktest.student_dashboard")
+        return redirect(back_url)
+    # Fail fast if max_attempts is already exhausted and there is no open attempt
+    max_att = int(test.get("max_attempts") or 0)
+    if max_att > 0 and actor["role"] not in ("admin", "teacher"):
+        econn = get_exam_db_connection()
+        try:
+            open_cnt = int(
+                econn.execute(
+                    "SELECT COUNT(*) FROM mock_test_attempts WHERE test_id = ? AND user_role = ? AND user_id = ? AND status IN ('in_progress','paused') AND is_practice_incorrect = 0",
+                    (int(test_id), actor["role"], int(actor["id"])),
+                ).fetchone()[0]
+            )
+            done_cnt = int(
+                econn.execute(
+                    "SELECT COUNT(*) FROM mock_test_attempts WHERE test_id = ? AND user_role = ? AND user_id = ? AND is_practice_incorrect = 0",
+                    (int(test_id), actor["role"], int(actor["id"])),
+                ).fetchone()[0]
+            )
+        finally:
+            econn.close()
+        if open_cnt == 0 and done_cnt >= max_att:
+            flash(f"Maximum attempt limit ({max_att}) reached for this test. You can review your Analysis and Solutions.", "info")
+            return redirect(back_url)
     return render_template("mocktest/pre_exam_instructions.html", actor=actor, test=test, back_url=back_url)
 
 
@@ -548,11 +570,42 @@ def result_view(attempt_uid: str) -> Any:
     actor, deny = _require_authenticated_user()
     if deny:
         return deny
+    back_tests_url = url_for("mocktest.guest_exam_tests") if actor.get("is_guest") else url_for("mocktest.student_dashboard")
     data, err, _code = analytics.get_attempt_result_and_review(attempt_uid, actor["role"], actor["id"])
     if err or not data:
         flash(err or "Result not available.", "danger")
-        return redirect(url_for("mocktest.guest_exam_tests" if actor.get("is_guest") else "mocktest.student_dashboard"))
-    return render_template("mocktest/result_review.html", actor=actor, result=data)
+        return redirect(back_tests_url)
+    view_mode = (request.args.get("view") or "analysis").strip().lower()
+    if view_mode == "solutions" and not data.get("result_hidden"):
+        sol_payload = {
+            "attempt_uid": data["attempt_uid"],
+            "test_id": data["test_id"],
+            "test_title": data["test_title"],
+            "attempt_number": data["attempt_number"],
+            "attempt_count": data.get("attempt_count", 1),
+            "selected_lang": data.get("selected_lang", "en"),
+            "candidate_name": data.get("candidate_name", "Candidate"),
+            "explanations_visible": bool(data.get("explanations_visible")),
+            "sections": data.get("sections") or [],
+            "sectional_rows": data.get("sectional_rows") or [],
+            "summary": data.get("summary") or {},
+            "questions": data.get("questions_review") or [],
+            "analytics_url": url_for("mocktest.result_view", attempt_uid=attempt_uid),
+            "back_tests_url": back_tests_url,
+        }
+        return render_template(
+            "mocktest/result_solutions.html",
+            actor=actor,
+            result=data,
+            back_tests_url=back_tests_url,
+            result_json=json.dumps(sol_payload, ensure_ascii=False),
+        )
+    return render_template(
+        "mocktest/result_review.html",
+        actor=actor,
+        result=data,
+        back_tests_url=back_tests_url,
+    )
 
 
 # ------------------------------------------------------------------------------
