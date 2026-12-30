@@ -24,7 +24,7 @@
         </div>
         <div>
           <div class="landing-eyebrow">
-            {{ cfg.INSTITUTE_TYPE }} &bull; {{ t('session_label', 'Session') }} {{ default_academic_session }}
+            {% if lang == 'hi' %}अकादमिक व प्रतियोगी संस्थान &bull; सत्र {{ default_academic_session }}{% else %}{{ cfg.INSTITUTE_TYPE }} &bull; {{ t('session_label', 'Session') }} {{ default_academic_session }}{% endif %}
           </div>
           <h1>{{ cfg.INSTITUTE_FULL_NAME }}</h1>
           <div class="landing-tagline">{{ cfg.INSTITUTE_TAGLINE }}</div>
@@ -53,12 +53,12 @@
       <!-- Live Configured Classes & Batches Strip -->
       {% if class_options %}
       <div class="landing-pill-strip">
-        <span class="landing-pill-lbl">Active {{ cfg.CLASS_LABEL }}es:</span>
+        <span class="landing-pill-lbl">{% if lang == 'hi' %}सक्रिय कक्षाएँ:{% else %}Active {{ cfg.CLASS_LABEL }}es:{% endif %}</span>
         {% for c in class_options[:8] %}
           <span class="landing-pill">{{ c }}</span>
         {% endfor %}
         {% if class_options|length > 8 %}
-          <span class="landing-pill">+{{ class_options|length - 8 }} more</span>
+          <span class="landing-pill">{% if lang == 'hi' %}+{{ class_options|length - 8 }} और{% else %}+{{ class_options|length - 8 }} more{% endif %}</span>
         {% endif %}
       </div>
       {% endif %}
@@ -85,9 +85,13 @@
 
     <!-- Right Sign-In Card -->
     <section class="auth-login-card" id="loginCard">
-      <h2 style="margin:0 0 4px;font-size:1.35rem;">Sign In to {{ cfg.INSTITUTE_NAME }}</h2>
+      <h2 style="margin:0 0 4px;font-size:1.35rem;">{% if lang == 'hi' %}{{ cfg.INSTITUTE_NAME }} में साइन इन करें{% else %}Sign In to {{ cfg.INSTITUTE_NAME }}{% endif %}</h2>
       <p style="margin:0 0 16px;color:var(--text-secondary);font-size:0.85rem;">
-        Select your workspace role. Sessions auto-sign-out after {{ inactivity_timeout_sec // 60 }} mins of inactivity.
+        {% if lang == 'hi' %}
+          अपनी भूमिका चुनें। {{ inactivity_timeout_sec // 60 }} मिनट निष्क्रिय रहने पर सत्र अपने आप लॉग आउट हो जाता है।
+        {% else %}
+          Select your workspace role. Sessions auto-sign-out after {{ inactivity_timeout_sec // 60 }} mins of inactivity.
+        {% endif %}
       </p>
 
       <div class="as-role-tabs" role="tablist">
@@ -112,14 +116,14 @@
         {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}" />{% endif %}
 
         <div class="cmp-field">
-          <label for="loginUsername">Username / Email / Mobile / Admission No</label>
-          <input id="loginUsername" name="username" type="text" class="cmp-input" required autocomplete="username" placeholder="e.g., 26351 or 261000" />
+          <label for="loginUsername">{% if lang == 'hi' %}यूज़रनेम / ईमेल / मोबाइल / प्रवेश संख्या{% else %}Username / Email / Mobile / Admission No{% endif %}</label>
+          <input id="loginUsername" name="username" type="text" class="cmp-input" required autocomplete="username" placeholder="{% if lang == 'hi' %}जैसे: 26351 या 261000{% else %}e.g., 26351 or 261000{% endif %}" />
         </div>
 
         <div class="cmp-field">
-          <label for="loginPassword">Password</label>
+          <label for="loginPassword">{% if lang == 'hi' %}पासवर्ड{% else %}Password{% endif %}</label>
           <div class="as-pw-wrap">
-            <input id="loginPassword" name="password" type="password" class="cmp-input" required autocomplete="current-password" placeholder="Enter your password" />
+            <input id="loginPassword" name="password" type="password" class="cmp-input" required autocomplete="current-password" placeholder="{% if lang == 'hi' %}अपना पासवर्ड दर्ज करें{% else %}Enter your password{% endif %}" />
             <button type="button" class="as-pw-eye" onclick="CMPUI.togglePassword('loginPassword', this)" aria-label="Toggle password visibility">👁</button>
           </div>
         </div>
@@ -145,10 +149,18 @@
         <div class="landing-service-icon">🎯</div>
         <h3>Online CBT Practice</h3>
         <p>
-          {% if public_cbt_count > 0 %}
-            <strong>{{ public_cbt_count }}</strong> published mock test{{ '' if public_cbt_count == 1 else 's' }} ready in English &amp; Hindi with timer, palette &amp; solutions.
+          {% if lang == 'hi' %}
+            {% if public_cbt_count > 0 %}
+              <strong>{{ public_cbt_count }}</strong> प्रकाशित मॉक टेस्ट English और हिन्दी में टाइमर, पैलेट व समाधान के साथ तैयार हैं।
+            {% else %}
+              सर्वर-सिंक टाइमर, प्रश्न पैलेट और तुरंत स्कोर विश्लेषण के साथ द्विभाषी मॉक टेस्ट दें।
+            {% endif %}
           {% else %}
-            Attempt bilingual mock tests with server-synced timers, question palette &amp; instant score analysis.
+            {% if public_cbt_count > 0 %}
+              <strong>{{ public_cbt_count }}</strong> published mock test{{ '' if public_cbt_count == 1 else 's' }} ready in English &amp; Hindi with timer, palette &amp; solutions.
+            {% else %}
+              Attempt bilingual mock tests with server-synced timers, question palette &amp; instant score analysis.
+            {% endif %}
           {% endif %}
         </p>
         <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.public_catalog') }}">Explore Tests →</a>
@@ -158,15 +170,22 @@
         <div class="landing-service-icon">🎓</div>
         <h3>Online Admissions</h3>
         <p>
-          Register online with automatic Hindi name transliteration — zero Aadhaar required.
-          {% if class_options %}
-            Open for: <strong>{{ class_options[:4]|join(', ') }}</strong>{% if class_options|length > 4 %}…{% endif %}.
+          {% if lang == 'hi' %}
+            ऑटो हिन्दी नाम अनुवाद के साथ ऑनलाइन रजिस्ट्रेशन करें — कोई आधार ज़रूरी नहीं।
+            {% if class_options %}
+              उपलब्ध कक्षाएँ: <strong>{{ class_options[:4]|join(', ') }}</strong>{% if class_options|length > 4 %}…{% endif %}।
+            {% endif %}
+          {% else %}
+            Register online with automatic Hindi name transliteration — zero Aadhaar required.
+            {% if class_options %}
+              Open for: <strong>{{ class_options[:4]|join(', ') }}</strong>{% if class_options|length > 4 %}…{% endif %}.
+            {% endif %}
           {% endif %}
         </p>
         {% if modules.module_admissions and settings.student_registration_open %}
           <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('public.student_register_step1') }}">Apply Now →</a>
         {% else %}
-          <span class="as-badge as-badge-warning">Admissions Closed</span>
+          <span class="as-badge as-badge-warning">{% if lang == 'hi' %}एडमिशन बंद हैं{% else %}Admissions Closed{% endif %}</span>
         {% endif %}
       </div>
 
@@ -179,7 +198,7 @@
               <option value="receipt">Fee Receipt</option>
               <option value="admit">Admit Card</option>
             </select>
-            <input id="quickVerifyToken" type="text" class="cmp-input" placeholder="Paste verification token" aria-label="Verification token" style="width:100%;" />
+            <input id="quickVerifyToken" type="text" class="cmp-input" placeholder="{% if lang == 'hi' %}वेरिफ़िकेशन टोकन पेस्ट करें{% else %}Paste verification token{% endif %}" aria-label="Verification token" style="width:100%;" />
           </div>
           <div id="quickVerifyErr" style="display:none;color:var(--danger, #dc2626);font-size:0.75rem;margin-top:4px;"></div>
           <button type="submit" class="cmp-btn cmp-btn-secondary cmp-btn-sm" style="margin-top:8px;width:100%;">Verify Receipt / Admit Card</button>
@@ -211,7 +230,7 @@
       <div style="margin-bottom:14px;">
         {% if class_options %}
         <div class="landing-meta-row">
-          <strong>{{ cfg.CLASS_LABEL }}es:</strong>
+          <strong>{% if lang == 'hi' %}कक्षाएँ:{% else %}{{ cfg.CLASS_LABEL }}es:{% endif %}</strong>
           <div class="landing-chip-wrap">
             {% for c in class_options %}<span class="as-badge as-badge-info">{{ c }}</span>{% endfor %}
           </div>
@@ -219,7 +238,7 @@
         {% endif %}
         {% if batch_options %}
         <div class="landing-meta-row" style="margin-top:8px;">
-          <strong>{{ cfg.GROUP_LABEL }}es:</strong>
+          <strong>{% if lang == 'hi' %}बैच:{% else %}{{ cfg.GROUP_LABEL }}es:{% endif %}</strong>
           <div class="landing-chip-wrap">
             {% for b in batch_options %}<span class="as-badge as-badge-sky">{{ b }}</span>{% endfor %}
           </div>
@@ -243,10 +262,14 @@
           <div>
             <strong>{{ ft.title }}</strong>
             <div style="font-size:0.78rem;color:var(--text-secondary);">
-              {{ ft.subject or 'General' }} &bull; {{ ft.total_questions or 0 }} Qs &bull; {{ ft.total_marks or 0 }} Marks &bull; {{ ((ft.duration_sec or 3600) // 60) }} min
+              {% if lang == 'hi' %}
+                {{ ft.subject or 'सामान्य' }} &bull; {{ ft.total_questions or 0 }} प्रश्न &bull; {{ ft.total_marks or 0 }} अंक &bull; {{ ((ft.duration_sec or 3600) // 60) }} मिनट
+              {% else %}
+                {{ ft.subject or 'General' }} &bull; {{ ft.total_questions or 0 }} Qs &bull; {{ ft.total_marks or 0 }} Marks &bull; {{ ((ft.duration_sec or 3600) // 60) }} min
+              {% endif %}
             </div>
           </div>
-          <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('mocktest.guest_exam_entry') }}">Start →</a>
+          <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('mocktest.guest_exam_entry') }}">{% if lang == 'hi' %}शुरू करें →{% else %}Start →{% endif %}</a>
         </div>
         {% endfor %}
       </div>
@@ -278,16 +301,16 @@
   {% if cfg.INSTITUTE_ADDRESS or cfg.INSTITUTE_PHONE or cfg.INSTITUTE_EMAIL or cfg.INSTITUTE_WEBSITE %}
   <section class="landing-contact-strip">
     {% if cfg.INSTITUTE_ADDRESS %}
-      <div><strong>📍 Campus Address:</strong> {{ cfg.INSTITUTE_ADDRESS }}</div>
+      <div><strong>📍 {% if lang == 'hi' %}कैंपस पता:{% else %}Campus Address:{% endif %}</strong> {{ cfg.INSTITUTE_ADDRESS }}</div>
     {% endif %}
     {% if cfg.INSTITUTE_PHONE %}
-      <div><strong>📞 Phone:</strong> {{ cfg.INSTITUTE_PHONE }}</div>
+      <div><strong>📞 {% if lang == 'hi' %}फ़ोन:{% else %}Phone:{% endif %}</strong> {{ cfg.INSTITUTE_PHONE }}</div>
     {% endif %}
     {% if cfg.INSTITUTE_EMAIL %}
-      <div><strong>✉️ Email:</strong> {{ cfg.INSTITUTE_EMAIL }}</div>
+      <div><strong>✉️ {% if lang == 'hi' %}ईमेल:{% else %}Email:{% endif %}</strong> {{ cfg.INSTITUTE_EMAIL }}</div>
     {% endif %}
     {% if cfg.INSTITUTE_WEBSITE %}
-      <div><strong>🌐 Website:</strong> {{ cfg.INSTITUTE_WEBSITE }}</div>
+      <div><strong>🌐 {% if lang == 'hi' %}वेबसाइट:{% else %}Website:{% endif %}</strong> {{ cfg.INSTITUTE_WEBSITE }}</div>
     {% endif %}
   </section>
   {% endif %}
