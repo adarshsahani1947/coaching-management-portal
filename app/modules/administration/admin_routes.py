@@ -595,7 +595,14 @@ def admin_student_form(student_id: int | None = None) -> Any:
     actor, _ = get_actor_label("admin")
     conn = get_db_connection()
     try:
-        student = dict(conn.execute("SELECT * FROM students WHERE id = ?", (student_id,)).fetchone() or {}) if student_id else {}
+        if student_id:
+            s_row = conn.execute("SELECT * FROM students WHERE id = ?", (student_id,)).fetchone()
+            if not s_row:
+                flash("Student record not found.", "warning")
+                return redirect(url_for("admin.admin_students"))
+            student = dict(s_row)
+        else:
+            student = {}
         bus_routes = [dict(r) for r in conn.execute("SELECT * FROM bus_routes WHERE status='Active' ORDER BY route_name ASC").fetchall()]
 
         if request.method == "POST":
@@ -620,16 +627,18 @@ def admin_student_form(student_id: int | None = None) -> Any:
                 emergency_phone, ep_err = validate_phone(ephone_raw, required=False)
             email = (request.form.get("email") or "").strip().lower()
             national_id, nid_err = validate_aadhaar_12(request.form.get("national_id"), required=False)
+            from app.core.encryption_service import encrypt_sensitive as _enc_stu_pii
+            national_id_enc = _enc_stu_pii(national_id, purpose="pii") if national_id else ""
             school_class = (request.form.get("school_class") or "").strip()
             batch = (request.form.get("batch") or "").strip()
             stream = (request.form.get("stream") or "").strip()
             academic_session = (request.form.get("academic_session") or get_default_academic_session()).strip()
             admission_date = (request.form.get("admission_date") or now_in_timezone().strftime("%Y-%m-%d")).strip()
-            monthly_fee = safe_float(request.form.get("monthly_fee"), 0.0)
+            monthly_fee = max(0.0, safe_float(request.form.get("monthly_fee"), 0.0))
             status = (request.form.get("status") or "Active").strip()
             bus_route_id = request.form.get("bus_route_id", type=int) or None
             bus_stop = (request.form.get("bus_stop") or "").strip()
-            bus_monthly_fee = safe_float(request.form.get("bus_monthly_fee"), 0.0)
+            bus_monthly_fee = max(0.0, safe_float(request.form.get("bus_monthly_fee"), 0.0))
             addr = normalize_address(request.form, fallback=student, default_country=cfg.get("DEFAULT_COUNTRY", "India"))
             addr_err = validate_address_fields(
                 addr,
@@ -697,7 +706,7 @@ def admin_student_form(student_id: int | None = None) -> Any:
                     """,
                     (
                         username, pw_hash, email, name, father_name, mother_name,
-                        dob, gender, phone, emergency_phone, national_id,
+                        dob, gender, phone, emergency_phone, national_id_enc or (student.get("national_id") if not (request.form.get("national_id") or "").strip() else ""),
                         roll_no, adm_no, academic_session, batch, school_class,
                         stream, monthly_fee, admission_date,
                         addr["address_line"], addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
@@ -760,7 +769,7 @@ def admin_student_form(student_id: int | None = None) -> Any:
                     """,
                     (
                         username, hash_password(raw_pw), email, name, father_name, mother_name,
-                        dob, gender, phone, emergency_phone, national_id,
+                        dob, gender, phone, emergency_phone, national_id_enc,
                         roll_no, adm_no, academic_session, batch, school_class,
                         stream, monthly_fee, admission_date,
                         addr["address_line"], addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
@@ -1216,73 +1225,93 @@ def admin_admissions() -> Any:
                     flash(f"Rejected admission application for {reg['name']}.", "info")
 
             elif item_type == "teacher_reg" and item_id:
-                if decision == "approve":
+                t_check = conn.execute("SELECT id, subject FROM teachers WHERE id=? AND status='Pending'", (item_id,)).fetchone()
+                if not t_check:
+                    flash("This faculty application is no longer pending.", "warning")
+                elif decision == "approve":
                     raw_assign_sub = (request.form.get("assign_subject") or "").strip()
                     if raw_assign_sub == "__NEW__":
                         raw_assign_sub = (request.form.get("assign_subject_new") or "").strip()
                     assign_subject, _ = resolve_or_create_subject(conn, raw_assign_sub, actor=actor) if raw_assign_sub else ("", False)
                     assign_ct_class = (request.form.get("assign_class_teacher_class") or "").strip()
                     assign_ct_batch = (request.form.get("assign_class_teacher_batch") or "").strip()
-                    if assign_subject:
-                        conn.execute(
-                            "UPDATE teachers SET status='Active', subject=?, approved_by=?, approved_at=?, updated_at=? WHERE id=?",
-                            (assign_subject, actor, now_str, now_str, item_id),
-                        )
+                    final_sub = assign_subject
+                    if not final_sub:
+                        norm_existing, _ = resolve_or_create_subject(conn, (t_check["subject"] or "") or "General", actor=actor)
+                        final_sub = norm_existing or "General"
+                    cur_t = conn.execute(
+                        "UPDATE teachers SET status='Active', subject=?, approved_by=?, approved_at=?, updated_at=? WHERE id=? AND status='Pending'",
+                        (final_sub, actor, now_str, now_str, item_id),
+                    )
+                    if cur_t.rowcount == 1:
+                        extras: List[str] = []
+                        if assign_subject:
+                            extras.append(f"Subject Teacher: {assign_subject}")
+                        if assign_ct_class:
+                            conn.execute(
+                                "INSERT OR IGNORE INTO class_teacher_assignments (teacher_id, school_class, batch, assigned_by, assigned_at) VALUES (?, ?, ?, ?, ?)",
+                                (item_id, assign_ct_class, assign_ct_batch, actor, now_str),
+                            )
+                            extras.append(f"Class Teacher: {assign_ct_class}" + (f" ({assign_ct_batch})" if assign_ct_batch else ""))
+                        conn.commit()
+                        invalidate_search_cache()
+                        note_txt = f" — Assigned {', '.join(extras)}." if extras else "."
+                        flash(f"Faculty account approved{note_txt}", "success")
                     else:
-                        # Normalize the applicant's existing applied subject into canonical catalog on approval
-                        t_existing = conn.execute("SELECT subject FROM teachers WHERE id=?", (item_id,)).fetchone()
-                        norm_existing, _ = resolve_or_create_subject(conn, (t_existing["subject"] if t_existing else "") or "General", actor=actor)
-                        conn.execute(
-                            "UPDATE teachers SET status='Active', subject=?, approved_by=?, approved_at=?, updated_at=? WHERE id=?",
-                            (norm_existing or "General", actor, now_str, now_str, item_id),
-                        )
-                    extras: List[str] = []
-                    if assign_subject:
-                        extras.append(f"Subject Teacher: {assign_subject}")
-                    if assign_ct_class:
-                        conn.execute(
-                            "INSERT OR IGNORE INTO class_teacher_assignments (teacher_id, school_class, batch, assigned_by, assigned_at) VALUES (?, ?, ?, ?, ?)",
-                            (item_id, assign_ct_class, assign_ct_batch, actor, now_str),
-                        )
-                        extras.append(f"Class Teacher: {assign_ct_class}" + (f" ({assign_ct_batch})" if assign_ct_batch else ""))
-                    conn.commit()
-                    invalidate_search_cache()
-                    note_txt = f" — Assigned {', '.join(extras)}." if extras else "."
-                    flash(f"Faculty account approved{note_txt}", "success")
+                        conn.rollback()
+                        flash("Faculty application was already processed.", "warning")
                 elif decision == "reject":
-                    conn.execute("UPDATE teachers SET status='Rejected', updated_at=? WHERE id=?", (now_str, item_id))
+                    conn.execute("UPDATE teachers SET status='Rejected', updated_at=? WHERE id=? AND status='Pending'", (now_str, item_id))
                     conn.commit()
                     flash("Faculty application rejected.", "info")
 
             elif item_type == "student_edit" and item_id:
-                req = conn.execute("SELECT * FROM profile_edit_requests WHERE id=?", (item_id,)).fetchone()
-                if req and decision == "approve":
-                    updates = {col: req[col] for col in ("name", "father_name", "mother_name", "dob", "gender", "school_class", "batch", "stream", "national_id") if req[col]}
-                    if updates:
-                        set_clause = ", ".join(f"{k}=?" for k in updates) + ", updated_at=?"
-                        conn.execute(f"UPDATE students SET {set_clause} WHERE id=?", (*updates.values(), now_str, req["student_id"]))
-                    conn.execute("UPDATE profile_edit_requests SET status='Approved', approved_by_role='Admin', approved_by_name=?, approved_at=? WHERE id=?", (actor, now_str, item_id))
-                    conn.commit()
-                    invalidate_search_cache()
-                    flash("Student profile edit approved.", "success")
-                elif req and decision == "reject":
-                    conn.execute("UPDATE profile_edit_requests SET status='Rejected' WHERE id=?", (item_id,))
+                req = conn.execute("SELECT * FROM profile_edit_requests WHERE id=? AND status='Pending'", (item_id,)).fetchone()
+                if not req:
+                    flash("This student edit request is no longer pending.", "warning")
+                elif decision == "approve":
+                    cur_e = conn.execute(
+                        "UPDATE profile_edit_requests SET status='Approved', approved_by_role='Admin', approved_by_name=?, approved_at=? WHERE id=? AND status='Pending'",
+                        (actor, now_str, item_id),
+                    )
+                    if cur_e.rowcount == 1:
+                        updates = {col: req[col] for col in ("name", "father_name", "mother_name", "dob", "gender", "school_class", "batch", "stream", "national_id") if req[col]}
+                        if updates:
+                            set_clause = ", ".join(f"{k}=?" for k in updates) + ", updated_at=?"
+                            conn.execute(f"UPDATE students SET {set_clause} WHERE id=?", (*updates.values(), now_str, req["student_id"]))
+                        conn.commit()
+                        invalidate_search_cache()
+                        flash("Student profile edit approved.", "success")
+                    else:
+                        conn.rollback()
+                        flash("Student profile edit was already processed.", "warning")
+                elif decision == "reject":
+                    conn.execute("UPDATE profile_edit_requests SET status='Rejected' WHERE id=? AND status='Pending'", (item_id,))
                     conn.commit()
                     flash("Student profile edit rejected.", "info")
 
             elif item_type == "teacher_edit" and item_id:
-                req = conn.execute("SELECT * FROM teacher_edit_requests WHERE id=?", (item_id,)).fetchone()
-                if req and decision == "approve":
-                    updates = {col: req[col] for col in ("full_name", "phone", "email", "subject", "qualification", "national_id") if col in req.keys() and req[col]}
-                    if updates:
-                        set_clause = ", ".join(f"{k}=?" for k in updates) + ", updated_at=?"
-                        conn.execute(f"UPDATE teachers SET {set_clause} WHERE id=?", (*updates.values(), now_str, req["teacher_id"]))
-                    conn.execute("UPDATE teacher_edit_requests SET status='Approved', reviewed_by=?, reviewed_at=? WHERE id=?", (actor, now_str, item_id))
-                    conn.commit()
-                    invalidate_search_cache()
-                    flash("Faculty profile edit approved.", "success")
-                elif req and decision == "reject":
-                    conn.execute("UPDATE teacher_edit_requests SET status='Rejected', reviewed_by=?, reviewed_at=? WHERE id=?", (actor, now_str, item_id))
+                req = conn.execute("SELECT * FROM teacher_edit_requests WHERE id=? AND status='Pending'", (item_id,)).fetchone()
+                if not req:
+                    flash("This faculty edit request is no longer pending.", "warning")
+                elif decision == "approve":
+                    cur_te = conn.execute(
+                        "UPDATE teacher_edit_requests SET status='Approved', reviewed_by=?, reviewed_at=? WHERE id=? AND status='Pending'",
+                        (actor, now_str, item_id),
+                    )
+                    if cur_te.rowcount == 1:
+                        updates = {col: req[col] for col in ("full_name", "phone", "email", "subject", "qualification", "national_id") if col in req.keys() and req[col]}
+                        if updates:
+                            set_clause = ", ".join(f"{k}=?" for k in updates) + ", updated_at=?"
+                            conn.execute(f"UPDATE teachers SET {set_clause} WHERE id=?", (*updates.values(), now_str, req["teacher_id"]))
+                        conn.commit()
+                        invalidate_search_cache()
+                        flash("Faculty profile edit approved.", "success")
+                    else:
+                        conn.rollback()
+                        flash("Faculty profile edit was already processed.", "warning")
+                elif decision == "reject":
+                    conn.execute("UPDATE teacher_edit_requests SET status='Rejected', reviewed_by=?, reviewed_at=? WHERE id=? AND status='Pending'", (actor, now_str, item_id))
                     conn.commit()
                     flash("Faculty profile edit rejected.", "info")
 
@@ -1394,7 +1423,14 @@ def admin_faculty() -> Any:
             if action == "add_teacher":
                 full_name = (request.form.get("full_name") or "").strip().upper()
                 username = (request.form.get("username") or "").strip()
-                password = (request.form.get("password") or "Teacher@123").strip()
+                raw_pw = (request.form.get("password") or "").strip()
+                generated_pw = False
+                if not raw_pw:
+                    import secrets as _sec
+                    password = _sec.token_urlsafe(10)
+                    generated_pw = True
+                else:
+                    password = raw_pw
                 raw_sub = (request.form.get("subject") or "").strip()
                 if raw_sub == "__NEW__":
                     raw_sub = (request.form.get("subject_new") or "").strip()
@@ -1404,14 +1440,18 @@ def admin_faculty() -> Any:
                 phone, _ = validate_phone(request.form.get("phone"), required=False)
                 email = (request.form.get("email") or "").strip().lower()
                 national_id, nid_err = validate_aadhaar_12(request.form.get("national_id"), required=False)
+                from app.core.encryption_service import encrypt_sensitive as _enc_pii
+                national_id_enc = _enc_pii(national_id, purpose="pii") if national_id else ""
                 salary = safe_float(request.form.get("salary_amount"), 0.0)
+                if salary < 0:
+                    salary = 0.0
                 addr = normalize_address(request.form, default_country=cfg.get("DEFAULT_COUNTRY", "India"))
                 perms = {
                     k: (1 if request.form.get(k, "1") == "1" else 0)
                     for k, _ in TEACHER_PERMISSION_FIELDS
                 }
-                if not full_name or not username or nid_err:
-                    flash(nid_err or "Faculty name and username are required.", "danger")
+                if not full_name or not username or nid_err or (not generated_pw and len(password) < 8):
+                    flash(nid_err or ("Faculty password must be at least 8 characters." if not generated_pw and len(password) < 8 else "Faculty name and username are required."), "danger")
                 elif conn.execute("SELECT 1 FROM teachers WHERE LOWER(username)=LOWER(?)", (username,)).fetchone():
                     flash(f"Username '{username}' already exists.", "danger")
                 else:
@@ -1425,7 +1465,7 @@ def admin_faculty() -> Any:
                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, ?, ?, 1, ?, ?)
                         """,
                         (
-                            username, hash_password(password), full_name, phone, email, national_id, subject, qualification, salary,
+                            username, hash_password(password), full_name, phone, email, national_id_enc, subject, qualification, salary,
                             addr["address_line"], addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
                             addr["district"], addr["state"], addr["country"], addr["postal_code"],
                             perms["can_add_student"], perms["can_edit_student"], perms["can_approve_admissions"],
@@ -1442,7 +1482,11 @@ def admin_faculty() -> Any:
                             (new_tid, ct_cls, ct_bch, actor, now_str),
                         )
                     conn.commit()
-                    flash(f"Added faculty member {full_name} (@{username}).", "success")
+                    invalidate_search_cache()
+                    flash(
+                        f"Added faculty member {full_name} (@{username})." + (f" One-time temp password: {password}" if generated_pw else ""),
+                        "success",
+                    )
 
             elif action == "save_permissions":
                 tid = request.form.get("teacher_id", type=int)
@@ -1498,8 +1542,14 @@ def admin_faculty() -> Any:
                 tid = request.form.get("teacher_id", type=int)
                 new_status = (request.form.get("status") or "Active").strip()
                 if tid and new_status in ("Active", "Inactive", "Left"):
-                    conn.execute("UPDATE teachers SET status=?, updated_at=? WHERE id=?", (new_status, now_str, tid))
+                    conn.execute(
+                        "UPDATE teachers SET status=?, active_session_token=CASE WHEN ? IN ('Inactive','Left') THEN '' ELSE active_session_token END, updated_at=? WHERE id=?",
+                        (new_status, new_status, now_str, tid),
+                    )
                     conn.commit()
+                    if new_status in ("Inactive", "Left"):
+                        from app.core.sessions import revoke_all_user_web_sessions
+                        revoke_all_user_web_sessions("teacher", tid)
                     invalidate_search_cache()
                     flash("Faculty status updated.", "success")
             return redirect(url_for("admin.admin_faculty"))
@@ -2226,7 +2276,9 @@ def admin_attendance_pdf() -> Any:
         att_map = {int(r["student_id"]): r["status"] for r in conn.execute("SELECT student_id, status FROM attendance WHERE att_date=?", (att_date,)).fetchall()}
     finally:
         conn.close()
-    return Response(build_attendance_register_pdf(att_date, cls_filter, batch_filter, students, att_map), mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="attendance_{att_date}.pdf"'})
+    from werkzeug.utils import secure_filename as _sf
+    safe_att_date = _sf(att_date) or "register"
+    return Response(build_attendance_register_pdf(att_date, cls_filter, batch_filter, students, att_map), mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="attendance_{safe_att_date}.pdf"'})
 
 
 # ------------------------------------------------------------------------------
@@ -2498,7 +2550,9 @@ def admin_fee_receipt(fee_id: int) -> Any:
     else:
         pdf = build_candidate_receipts_pdf([row], [v_url], layout=layout)
         fname = f"{row['receipt_no'] or fee_id}_student_{layout}.pdf"
-    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="{fname}"'})
+    from werkzeug.utils import secure_filename as _sf
+    safe_fname = _sf(fname) or f"receipt_{fee_id}.pdf"
+    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="{safe_fname}"'})
 
 
 @admin_bp.route("/fees/receipts/batch")
@@ -2550,7 +2604,9 @@ def admin_fee_receipts_batch() -> Any:
     base = request.host_url.rstrip("/")
     urls = [f"{base}/verify/receipt/{r.get('verify_token') or ''}" for r in fee_list]
     pdf = build_candidate_receipts_pdf(fee_list, urls, layout=layout)
-    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="candidate_batch_{layout}.pdf"'})
+    from werkzeug.utils import secure_filename as _sf
+    safe_layout = _sf(layout) or "2up"
+    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="candidate_batch_{safe_layout}.pdf"'})
 
 
 @admin_bp.route("/fees/office-archive")
@@ -3211,7 +3267,7 @@ def admin_exam_export_csv(exam_id: int) -> Any:
         return "Exam not found", 404
     buf = io.StringIO()
     w = csv.writer(buf)
-    sub_names = [s["subject_name"] for s in ds["subjects"]]
+    sub_names = [csv_safe(s["subject_name"]) for s in ds["subjects"]]
     w.writerow(["Rank", "Admission No", "Roll No", "Student Name", "Class", "Batch", *sub_names, "Total", "Max", "Percentage", "Grade", "Status"])
     for e in ds["entries"]:
         st = e["student"]
@@ -3232,7 +3288,7 @@ def admin_exam_export_excel(exam_id: int) -> Any:
         conn.close()
     if not ds:
         return "Exam not found", 404
-    sub_hdrs = "".join(f"<th>{html.escape(s['subject_name'])}</th>" for s in ds["subjects"])
+    sub_hdrs = "".join(f"<th>{html.escape(csv_safe(s['subject_name']))}</th>" for s in ds["subjects"])
     rows_html = []
     for e in ds["entries"]:
         st, sm = e["student"], e["summary"]
@@ -3245,7 +3301,7 @@ def admin_exam_export_excel(exam_id: int) -> Any:
             f"<td>{html.escape(csv_safe(st['school_class'] or ''))}</td>{cells}<td>{sm['total_obtained']}</td><td>{sm['total_max']}</td>"
             f"<td>{sm['percentage']}%</td><td>{html.escape(csv_safe(sm['grade']))}</td><td>{html.escape(csv_safe(sm['status']))}</td></tr>"
         )
-    doc = f"<html><head><meta charset='utf-8'></head><body><h3>{html.escape(ds['exam']['name'])}</h3><table border='1'><tr><th>Rank</th><th>Adm No</th><th>Name</th><th>Class</th>{sub_hdrs}<th>Total</th><th>Max</th><th>%</th><th>Grade</th><th>Status</th></tr>{''.join(rows_html)}</table></body></html>"
+    doc = f"<html><head><meta charset='utf-8'></head><body><h3>{html.escape(csv_safe(ds['exam']['name']))}</h3><table border='1'><tr><th>Rank</th><th>Adm No</th><th>Name</th><th>Class</th>{sub_hdrs}<th>Total</th><th>Max</th><th>%</th><th>Grade</th><th>Status</th></tr>{''.join(rows_html)}</table></body></html>"
     return Response(doc, mimetype="application/vnd.ms-excel; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="exam_{exam_id}_marks.xls"'})
 
 
@@ -3496,7 +3552,15 @@ def admin_promotion() -> Any:
 @admin_bp.route("/backup")
 @admin_required
 def admin_backup() -> Any:
+    from app.core.audit.service import record_audit_event
     zip_bytes, fname = create_online_backup_zip()
+    record_audit_event(
+        "admin_backup_downloaded",
+        actor_role="admin",
+        actor_id=session.get("admin_id"),
+        actor_name=str(session.get("admin_username") or "Admin"),
+        summary=f"Downloaded online SQLite backup ZIP ({len(zip_bytes)} bytes).",
+    )
     log_app(f"Admin {session.get('admin_username')} downloaded online SQLite backup ZIP.")
     return Response(zip_bytes, mimetype="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
@@ -3583,6 +3647,7 @@ def admin_profile() -> Any:
             email = (request.form.get("email") or "").strip().lower()
             phone, _ = validate_phone(request.form.get("phone"), required=False)
             new_pw = (request.form.get("new_password") or "").strip()
+            cur_pw = (request.form.get("current_password") or "").strip()
             addr = normalize_address(request.form, fallback=adm, default_country=cfg.get("DEFAULT_COUNTRY", "India"))
 
             if username.lower() != adm["username"].lower():
@@ -3591,8 +3656,8 @@ def admin_profile() -> Any:
                     return redirect(url_for("admin.admin_profile"))
 
             changing_username = username.lower() != adm["username"].lower()
-            cur_pw = (request.form.get("current_password") or "").strip()
             pw_hash = adm["password_hash"]
+            pw_changed = False
             if new_pw or changing_username:
                 from app.core.security import verify_password
                 if not cur_pw or not verify_password(str(adm["password_hash"]), cur_pw):
@@ -3603,6 +3668,7 @@ def admin_profile() -> Any:
                     flash("New password must be at least 8 characters.", "danger")
                     return redirect(url_for("admin.admin_profile"))
                 pw_hash = hash_password(new_pw)
+                pw_changed = True
                 from app.core.sessions import create_server_session
                 new_sid = create_server_session(
                     "admin",
@@ -3631,6 +3697,18 @@ def admin_profile() -> Any:
                 ),
             )
             conn.commit()
+            if pw_changed:
+                from app.core.security import issue_web_session_token, rotate_csrf_token
+                from app.core.audit.service import record_audit_event
+                session["admin_session_token"] = issue_web_session_token("admins", aid)
+                rotate_csrf_token()
+                record_audit_event(
+                    "admin_password_changed",
+                    actor_role="admin",
+                    actor_id=aid,
+                    actor_name=username,
+                    summary="Administrator changed account password.",
+                )
             session["admin_username"] = username
             session["admin_name"] = full_name
             flash("Administrator profile & credentials updated.", "success")

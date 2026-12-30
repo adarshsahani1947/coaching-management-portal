@@ -22,7 +22,7 @@ def check_db(db_path: Path) -> bool:
         print(f"ERROR: Database not found at {db_path}", file=sys.stderr)
         return False
 
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     conn.execute("PRAGMA foreign_keys = ON;")
     try:
         integrity = conn.execute("PRAGMA integrity_check;").fetchall()
@@ -47,7 +47,8 @@ def check_db(db_path: Path) -> bool:
         print(f"  Total User Tables: {len(tables)}")
         total_rows = 0
         for t in tables:
-            cnt = conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
+            safe_t = str(t).replace('"', '""')
+            cnt = conn.execute(f'SELECT COUNT(*) FROM "{safe_t}"').fetchone()[0]
             total_rows += cnt
         print(f"  Total Rows: {total_rows}")
 

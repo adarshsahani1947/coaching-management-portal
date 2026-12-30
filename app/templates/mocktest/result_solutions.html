@@ -124,6 +124,9 @@
         </div>
       </div>
 
+      <!-- Mobile Palette Backdrop -->
+      <div class="cbt-pal-backdrop" id="solPalBackdrop" aria-hidden="true"></div>
+
       <!-- Right Panel -->
       <aside class="cbt-right" aria-label="Solutions Question Palette">
         <div class="cbt-pal-head" style="justify-content:space-between;">
@@ -131,13 +134,16 @@
             <span class="cmp-avatar-btn" style="width:30px;height:30px;font-size:0.76rem;">{{ (result.candidate_name or 'C')[:1]|upper }}</span>
             <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ result.candidate_name }}</span>
           </div>
-          <select id="solFilterSelect" class="cmp-select sol-filter-select" aria-label="Filter questions">
-            <option value="all">Filter: All</option>
-            <option value="correct">Correct</option>
-            <option value="incorrect">Incorrect</option>
-            <option value="unattempted">Unattempted</option>
-            <option value="saved">Saved</option>
-          </select>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <select id="solFilterSelect" class="cmp-select sol-filter-select" aria-label="Filter questions">
+              <option value="all">Filter: All</option>
+              <option value="correct">Correct</option>
+              <option value="incorrect">Incorrect</option>
+              <option value="unattempted">Unattempted</option>
+              <option value="saved">Saved</option>
+            </select>
+            <button type="button" class="cmp-icon-btn cbt-mobile-only" id="solPalCloseBtn" aria-label="Close palette" title="Close">✕</button>
+          </div>
         </div>
 
         <div class="sol-pal-counts">

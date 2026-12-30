@@ -75,7 +75,6 @@ from app.services.portal_helpers import (
     mask_phone_value,
     mask_sensitive,
     normalize_mobile_10,
-    resolve_or_create_subject,
     save_validated_upload,
     search_students_cached,
     validate_aadhaar_12,
@@ -140,8 +139,9 @@ def _complete_role_web_login(conn: Any, role: str, user_row: Dict[str, Any]) -> 
         )
         conn.commit()
         if t_status == "Pending":
-            flash("Your faculty registration is awaiting Admin approval.", "warning")
-            return redirect(url_for("teacher.teacher_profile"))
+            clear_web_role_session("teacher")
+            flash("Your faculty registration is awaiting Admin approval. Please sign in after approval.", "warning")
+            return redirect(url_for("public.portal_home", role="teacher"))
         flash(f"Welcome, {session['teacher_name']}!", "success")
         return redirect(url_for("teacher.teacher_dashboard"))
 
@@ -286,9 +286,12 @@ def _process_login(expected_role: str = "any") -> Any:
             ).fetchone()
             if pend and verify_password(pend["password_hash"], password):
                 clear_bruteforce_failures(bf_scope, identifier)
-                clear_web_role_session("admin")
-                clear_web_role_session("teacher")
-                clear_web_role_session("student")
+                for _r in ("admin", "teacher", "student"):
+                    _rr, _uid, _, _, _tbl = get_active_web_session(preferred_role=_r)
+                    if _rr == _r and _uid and _tbl:
+                        clear_web_db_token(_tbl, _uid)
+                    clear_web_role_session(_r)
+                rotate_csrf_token()
                 session["pending_reg_id"] = int(pend["id"])
                 session["student_pending"] = True
                 session["student_name"] = pend["name"]
@@ -299,13 +302,14 @@ def _process_login(expected_role: str = "any") -> Any:
             flash("Invalid Student credentials.", "danger")
             return redirect(url_for("public.portal_home", role="student"))
 
-        s_status = str(stu["status"] or "Active").strip()
-        if s_status not in ("Active", "Pending"):
-            flash(f"Your student account is '{s_status}'. Please contact Administration.", "danger")
-            return redirect(url_for("public.portal_home", role="student"))
         if not verify_password(stu["password_hash"], password):
             record_bruteforce_failure(bf_scope, identifier)
             flash("Invalid Student credentials.", "danger")
+            return redirect(url_for("public.portal_home", role="student"))
+
+        s_status = str(stu["status"] or "Active").strip()
+        if s_status not in ("Active", "Pending"):
+            flash(f"Your student account is '{s_status}'. Please contact Administration.", "danger")
             return redirect(url_for("public.portal_home", role="student"))
 
         clear_bruteforce_failures(bf_scope, identifier)
@@ -384,7 +388,11 @@ def confirm_session_takeover() -> Any:
         if not row:
             flash("Account not found.", "danger")
             return redirect(url_for("public.portal_home"))
-        return _complete_role_web_login(conn, role, dict(row))
+        row_d = dict(row)
+        if role in ("teacher", "student") and str(row_d.get("status") or "Active") not in ("Active", "Pending" if role == "student" else "Active"):
+            flash("Your account is no longer active. Please contact Administration.", "danger")
+            return redirect(url_for("public.portal_home"))
+        return _complete_role_web_login(conn, role, row_d)
     finally:
         conn.close()
 
@@ -420,6 +428,8 @@ def admin_mfa_verify() -> Any:
     admin_id = int(pending["admin_id"])
     username = str(pending.get("username") or "")
     confirm_takeover = bool(pending.get("confirm_takeover"))
+    emg_uid = str(pending.get("emergency_grant_uid") or "")
+    emg_exp = float(pending.get("emergency_grant_exp") or 0.0)
     code = (request.form.get("code") or request.form.get("totp_code") or "").strip()
 
     locked, rem = check_bruteforce_lock("admin_mfa_verify", username)
@@ -457,18 +467,23 @@ def admin_mfa_verify() -> Any:
             conn=conn,
         )
         conn.commit()
-        prompt = _check_single_session_takeover("admin", adm_d, confirm_takeover)
-        if prompt:
-            return prompt
-        return _complete_role_web_login(conn, "admin", adm_d)
+        if not emg_uid:
+            prompt = _check_single_session_takeover("admin", adm_d, confirm_takeover)
+            if prompt:
+                return prompt
+        resp = _complete_role_web_login(conn, "admin", adm_d)
+        if emg_uid and emg_exp > time.time():
+            session["emergency_grant_uid"] = emg_uid
+            session["emergency_grant_exp"] = emg_exp
+        return resp
     finally:
         conn.close()
 
 
-@public_bp.route("/logout")
+@public_bp.route("/logout", methods=["GET", "POST"])
 def logout() -> Any:
-    target_role = (request.args.get("role") or "").strip().lower()
-    reason = (request.args.get("reason") or "").strip().lower()
+    target_role = (request.values.get("role") or "").strip().lower()
+    reason = (request.values.get("reason") or "").strip().lower()
     if target_role in ("admin", "teacher", "student", "developer"):
         role, uid, _, _, tbl = get_active_web_session(preferred_role=target_role)
         if role == target_role and uid and tbl:
@@ -578,7 +593,7 @@ def recover_id_search() -> Any:
 
     conn = get_db_connection()
     try:
-        # Way 1: Direct Name + Date of Birth + 10-Digit Mobile match
+        # Way 1: Direct Name + Date of Birth + 10-Digit Mobile match (brute-force protected)
         if method == "details":
             full_name = (body.get("full_name") or body.get("name") or "").strip()
             dob = (body.get("dob") or "").strip()
@@ -586,9 +601,14 @@ def recover_id_search() -> Any:
             phone10, p_err = normalize_mobile_10(mobile, required=True)
             if not full_name or not dob or p_err:
                 return jsonify({"ok": False, "error": p_err or "Full Name, Date of Birth, and 10-digit Mobile are all required."}), 400
+            locked, rem = check_bruteforce_lock("recover_details", phone10)
+            if locked:
+                return jsonify({"ok": False, "error": f"Too many attempts. Try again in {max(1, rem)} seconds."}), 429
             acc = _find_account_by_personal_details(conn, role, full_name, dob, phone10)
             if not acc:
+                record_bruteforce_failure("recover_details", phone10)
                 return jsonify({"ok": False, "error": "No matching account found for the Name, DOB, and Mobile entered."}), 404
+            clear_bruteforce_failures("recover_details", phone10)
             return jsonify({
                 "ok": True,
                 "direct_verified": True,
@@ -688,6 +708,8 @@ def recover_id_resend() -> Any:
 
 @public_bp.route("/auth/recover-id/verify", methods=["POST"])
 def recover_id_verify() -> Any:
+    if is_rate_limited("recover_id_verify", max_attempts=15, window_sec=300):
+        return jsonify({"ok": False, "error": "Too many verification attempts. Please wait a few minutes."}), 429
     body = request.get_json(silent=True) or request.form
     otp_code = (body.get("otp") or "").strip()
     if not otp_code:
@@ -798,6 +820,8 @@ def reset_password_resend() -> Any:
 
 @public_bp.route("/auth/reset-password/verify-otp", methods=["POST"])
 def reset_password_verify_otp() -> Any:
+    if is_rate_limited("reset_pw_verify", max_attempts=15, window_sec=300):
+        return jsonify({"ok": False, "error": "Too many verification attempts. Please wait a few minutes."}), 429
     body = request.get_json(silent=True) or request.form
     otp_code = (body.get("otp") or "").strip()
     if not otp_code:
@@ -875,17 +899,24 @@ def send_reg_otp() -> Any:
 @public_bp.route("/auth/reg-otp/verify", methods=["POST"])
 @require_module("module_admissions")
 def verify_reg_otp() -> Any:
+    if is_rate_limited("reg_otp_verify", max_attempts=15, window_sec=300):
+        return jsonify({"ok": False, "error": "Too many verification attempts. Please wait a few minutes."}), 429
     body = request.get_json(silent=True) or request.form
     otp = (body.get("otp") or "").strip()
     if not otp:
         return jsonify({"ok": False, "error": "Verification OTP is required and cannot be left blank."}), 400
-    raw_target = (body.get("target") or session.get("reg_otp_target") or "").strip()
+    sess_target = str(session.get("reg_otp_target") or "").strip().lower()
+    if not sess_target:
+        return jsonify({"ok": False, "error": "Request a verification OTP first."}), 400
+    raw_target = (body.get("target") or sess_target).strip()
     target = raw_target
     if raw_target and "@" not in raw_target:
         phone10, _ = normalize_mobile_10(raw_target, required=False)
         if phone10:
             target = phone10
-    ok, msg = verify_otp("self_registration", target, otp)
+    if target.lower() != sess_target:
+        return jsonify({"ok": False, "error": "Verification target does not match the OTP recipient."}), 400
+    ok, msg = verify_otp("self_registration", sess_target, otp)
     if not ok:
         return jsonify({"ok": False, "error": msg}), 400
     session["reg_otp_verified"] = True
@@ -1076,9 +1107,16 @@ def student_register_step1() -> Any:
             flash(p_err or "Name, username, and password (min 6 characters) are required.", "danger")
             return render_template("student/register_step1.html", form_data=request.form)
 
-        if settings.get("require_reg_otp") and not session.get("reg_otp_verified"):
-            flash("OTP verification is required before continuing registration. Please verify your 6-digit OTP.", "danger")
-            return render_template("student/register_step1.html", form_data=request.form)
+        if settings.get("require_reg_otp"):
+            otp_target = str(session.get("reg_otp_target") or "").strip().lower()
+            phone10 = "".join(ch for ch in (phone or "") if ch.isdigit())[-10:]
+            target_digits = "".join(ch for ch in otp_target if ch.isdigit())[-10:]
+            matches_target = bool(otp_target) and (
+                (email and otp_target == email) or (phone10 and target_digits and phone10 == target_digits)
+            )
+            if not session.get("reg_otp_verified") or not matches_target:
+                flash("OTP verification is required for the email/mobile submitted. Please verify your 6-digit OTP.", "danger")
+                return render_template("student/register_step1.html", form_data=request.form)
 
         conn = get_db_connection()
         try:
@@ -1099,6 +1137,7 @@ def student_register_step1() -> Any:
             "email": email,
             "phone": phone,
             "dob": dob,
+            "is_minor": 1 if is_minor else 0,
             "gender": gender,
             "school_class": school_class,
             "batch": batch,
@@ -1116,8 +1155,25 @@ def student_register_step2() -> Any:
     if not step1:
         return redirect(url_for("public.student_register_step1"))
 
+    settings = get_all_settings()
+    if not settings.get("student_registration_open", True):
+        session.pop("reg_step1", None)
+        flash("Online student registration is currently closed.", "warning")
+        return redirect(url_for("public.portal_home"))
+
     cfg = get_institute_config()
     if request.method == "POST":
+        if settings.get("require_reg_otp"):
+            otp_target = str(session.get("reg_otp_target") or "").strip().lower()
+            s_email = str(step1.get("email") or "").strip().lower()
+            s_phone10 = "".join(ch for ch in str(step1.get("phone") or "") if ch.isdigit())[-10:]
+            target_digits = "".join(ch for ch in otp_target if ch.isdigit())[-10:]
+            if not session.get("reg_otp_verified") or not (
+                otp_target and ((s_email and otp_target == s_email) or (s_phone10 and target_digits and s_phone10 == target_digits))
+            ):
+                flash("OTP verification expired or does not match registration contact. Please restart Step 1.", "danger")
+                return redirect(url_for("public.student_register_step1"))
+
         from app.core.encryption_service import encrypt_sensitive
         from app.core.validators.identity import mask_identity_number, validate_optional_identity
         addr = normalize_address(request.form, default_country=cfg.get("DEFAULT_COUNTRY", "India"))
@@ -1140,21 +1196,26 @@ def student_register_step2() -> Any:
         )
         try:
             with db_transaction(immediate=True) as tx:
+                if tx.execute("SELECT 1 FROM students WHERE LOWER(username)=LOWER(?)", (step1["username"],)).fetchone() or tx.execute(
+                    "SELECT 1 FROM pending_registrations WHERE LOWER(username)=LOWER(?) AND status='Pending'", (step1["username"],)
+                ).fetchone():
+                    flash(f"Username '{step1['username']}' is already taken.", "danger")
+                    return redirect(url_for("public.student_register_step1"))
                 adm_no = allocate_admission_number(tx, tenant_id=1, state="reserved")
                 roll_no = generate_next_roll_number(tx, step1["school_class"], step1["batch"])
                 cur = tx.execute(
                     """
                     INSERT INTO pending_registrations (
                         name, father_name, mother_name, email, phone, username, password_hash,
-                        dob, gender, roll_number, admission_number, academic_session, batch,
+                        dob, is_minor, gender, roll_number, admission_number, academic_session, batch,
                         school_class, stream, admission_date,
                         address_line, post_office, police_station, city_block, subdivision, district, state, country, postal_code,
                         national_id, id_type, national_id_masked, photo, id_doc, status, submitted_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?)
                     """,
                     (
                         step1["name"], step1["father_name"], step1["mother_name"], step1["email"], step1["phone"],
-                        step1["username"], step1["password_hash"], step1["dob"], step1["gender"],
+                        step1["username"], step1["password_hash"], step1["dob"], int(step1.get("is_minor") or 0), step1["gender"],
                         roll_no, adm_no, acad_sess, step1["batch"], step1["school_class"], step1["stream"],
                         now_str[:10],
                         addr["address_line"], addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
@@ -1198,7 +1259,7 @@ def teacher_self_register() -> Any:
         raw_sub = (request.form.get("subject") or "").strip()
         if raw_sub == "__NEW__":
             raw_sub = (request.form.get("subject_new") or "").strip()
-        subject = raw_sub or "General"
+        subject = raw_sub[:80] or "General"
         qualification = (request.form.get("qualification") or "").strip()
         addr = normalize_address(request.form, default_country=cfg.get("DEFAULT_COUNTRY", "India"))
         addr_err = validate_address_fields(
@@ -1211,17 +1272,22 @@ def teacher_self_register() -> Any:
             flash(p_err or nid_err or addr_err or "Full name, username, and password (min 6 chars) are required.", "danger")
             return render_template("teacher/self_register.html", form_data=request.form)
 
-        if settings.get("require_reg_otp") and not session.get("reg_otp_verified"):
-            flash("OTP verification is required before submitting faculty registration.", "danger")
-            return render_template("teacher/self_register.html", form_data=request.form)
+        if settings.get("require_reg_otp"):
+            otp_target = str(session.get("reg_otp_target") or "").strip().lower()
+            phone10 = "".join(ch for ch in (phone or "") if ch.isdigit())[-10:]
+            target_digits = "".join(ch for ch in otp_target if ch.isdigit())[-10:]
+            matches_target = bool(otp_target) and (
+                (email and otp_target == email) or (phone10 and target_digits and phone10 == target_digits)
+            )
+            if not session.get("reg_otp_verified") or not matches_target:
+                flash("OTP verification is required for the email/mobile submitted before faculty registration.", "danger")
+                return render_template("teacher/self_register.html", form_data=request.form)
 
         conn = get_db_connection()
         try:
             if conn.execute("SELECT 1 FROM teachers WHERE LOWER(username)=LOWER(?)", (username,)).fetchone():
                 flash(f"Username '{username}' already exists.", "danger")
                 return render_template("teacher/self_register.html", form_data=request.form)
-            subject, _ = resolve_or_create_subject(conn, subject, actor="Faculty Self-Registration")
-            subject = subject or "General"
             now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
             conn.execute(
                 """
@@ -1255,6 +1321,8 @@ def teacher_self_register() -> Any:
 @public_bp.route("/verify/receipt/<token>")
 def verify_receipt(token: str) -> Any:
     tok = (token or "").strip()
+    if not tok:
+        return render_template("public/verify_receipt.html", receipt=None, token=""), 404
     conn = get_db_connection()
     try:
         rows = [
@@ -1266,7 +1334,7 @@ def verify_receipt(token: str) -> Any:
                        s.name AS student_name, s.school_class, s.batch, s.admission_number
                 FROM fees f
                 JOIN students s ON s.id = f.student_id
-                WHERE f.verify_token = ?
+                WHERE f.verify_token = ? AND TRIM(COALESCE(f.verify_token, '')) <> ''
                 ORDER BY f.id ASC
                 """,
                 (tok,),
@@ -1288,6 +1356,8 @@ def verify_receipt(token: str) -> Any:
 @public_bp.route("/verify/admit/<token>")
 def verify_admit(token: str) -> Any:
     tok = (token or "").strip()
+    if not tok:
+        return render_template("public/verify_admit.html", admit=None, subjects=[], token=""), 404
     conn = get_db_connection()
     try:
         row = conn.execute(
@@ -1298,9 +1368,11 @@ def verify_admit(token: str) -> Any:
             FROM exam_admit_cards ac
             JOIN exams e ON e.id = ac.exam_id
             JOIN students s ON s.id = ac.student_id
-            WHERE ac.verify_token = ? OR ac.exam_roll_number = ?
+            WHERE ac.verify_token = ?
+              AND TRIM(COALESCE(ac.verify_token, '')) <> ''
+              AND COALESCE(e.admit_cards_released, 0) = 1
             """,
-            (tok, tok),
+            (tok,),
         ).fetchone()
         subjects = []
         if row:
@@ -1333,14 +1405,19 @@ def terms_of_service() -> Any:
 def account_deletion() -> Any:
     submitted = False
     if request.method == "POST":
+        if is_rate_limited("account_deletion", max_attempts=5, window_sec=600):
+            flash("Too many deletion requests submitted. Please wait before trying again.", "warning")
+            return render_template("public/account_deletion.html", submitted=False), 429
         user_role = (request.form.get("user_role") or "student").strip().lower()
         if user_role not in ("student", "teacher", "admin"):
             user_role = "student"
-        identifier = (request.form.get("identifier") or "").strip()
-        email = (request.form.get("email") or "").strip().lower()
+        identifier = (request.form.get("identifier") or "").strip()[:120]
+        email = (request.form.get("email") or "").strip().lower()[:160]
         reason = (request.form.get("reason") or "").strip()[:400]
         if not identifier:
             flash("Please provide your username, Student ID, or registered email.", "danger")
+        elif email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            flash("Please provide a valid contact email address.", "danger")
         else:
             now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
             conn = get_db_connection()
@@ -1424,6 +1501,8 @@ def session_heartbeat() -> Any:
 
 @public_bp.route("/api/draft/save", methods=["POST"])
 def draft_save() -> Any:
+    if is_rate_limited("draft_save", max_attempts=40, window_sec=120):
+        return jsonify({"ok": False, "error": "Too many draft save requests."}), 429
     role, uid, _, _, _ = get_active_web_session()
     owner_role = role or "guest"
     owner_id = int(uid or 0)
@@ -1436,6 +1515,10 @@ def draft_save() -> Any:
     now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
     conn = get_db_connection()
     try:
+        if not owner_id:
+            cnt = int(conn.execute("SELECT COUNT(*) FROM user_drafts WHERE role = 'guest' AND page_key LIKE ?", (f"{session['guest_draft_tok']}:%",)).fetchone()[0])
+            if cnt >= 10:
+                return jsonify({"ok": False, "error": "Guest draft limit reached."}), 429
         conn.execute(
             """
             INSERT INTO user_drafts (role, user_id, page_key, payload_json, updated_at)
@@ -1479,6 +1562,7 @@ def draft_load() -> Any:
 
 @public_bp.route("/media/<path:filename>")
 def serve_private_media(filename: str) -> Any:
+    from app.core.audit.service import record_sensitive_access
     role, uid, _, _, _ = get_active_web_session()
     if not role:
         return "Authentication required", 401
@@ -1492,6 +1576,11 @@ def serve_private_media(filename: str) -> Any:
             return "Invalid filename", 400
         if os.path.isfile(cand):
             if role == "admin":
+                if folder == PRIVATE_DOCS_DIR:
+                    record_sensitive_access(
+                        actor_role="admin", actor_id=uid, actor_name=str(session.get("admin_username") or "admin"),
+                        target_role="document", target_id=0, field_accessed="private_doc_view", reason=safe[:120],
+                    )
                 return send_from_directory(folder, safe)
             if role == "developer":
                 if folder == PRIVATE_DOCS_DIR:
@@ -1509,15 +1598,34 @@ def serve_private_media(filename: str) -> Any:
                     if folder != PRIVATE_DOCS_DIR:
                         return send_from_directory(folder, safe)
                     if int(trow["can_approve_admissions"] or 0) == 1:
-                        return send_from_directory(folder, safe)
+                        pend_doc = conn.execute(
+                            "SELECT 1 FROM pending_registrations WHERE status='Pending' AND (id_doc=? OR photo=?) "
+                            "UNION SELECT 1 FROM profile_edit_requests WHERE status='Pending' AND proof_doc=?",
+                            (safe, safe, safe),
+                        ).fetchone()
+                        if pend_doc:
+                            record_sensitive_access(
+                                actor_role="teacher", actor_id=tid, actor_name=str(session.get("teacher_username") or "teacher"),
+                                target_role="admission_doc", target_id=0, field_accessed="pending_doc_view", reason=safe[:120], conn=conn,
+                            )
+                            conn.commit()
+                            return send_from_directory(folder, safe)
                     assigned = conn.execute(
-                        "SELECT DISTINCT school_class FROM class_teacher_assignments WHERE teacher_id=?",
+                        "SELECT school_class, batch FROM class_teacher_assignments WHERE teacher_id=?",
                         (tid,),
                     ).fetchall()
-                    allowed_cls = {str(r["school_class"]) for r in assigned}
-                    stu = conn.execute("SELECT school_class FROM students WHERE id_doc = ?", (safe,)).fetchone()
-                    if stu and str(stu["school_class"]) in allowed_cls:
-                        return send_from_directory(folder, safe)
+                    allowed_pairs = {(str(r["school_class"]), str(r["batch"] or "").strip().lower()) for r in assigned}
+                    stu = conn.execute("SELECT id, school_class, batch FROM students WHERE id_doc = ?", (safe,)).fetchone()
+                    if stu:
+                        sc = str(stu["school_class"])
+                        sb = str(stu["batch"] or "").strip().lower()
+                        if (sc, "") in allowed_pairs or (sc, sb) in allowed_pairs:
+                            record_sensitive_access(
+                                actor_role="teacher", actor_id=tid, actor_name=str(session.get("teacher_username") or "teacher"),
+                                target_role="student", target_id=int(stu["id"]), field_accessed="id_doc_view", reason=safe[:120], conn=conn,
+                            )
+                            conn.commit()
+                            return send_from_directory(folder, safe)
                 finally:
                     conn.close()
                 return "Forbidden", 403
@@ -1549,15 +1657,17 @@ def pwa_manifest() -> Any:
 
 @public_bp.route("/sw.js")
 def pwa_service_worker() -> Any:
+    from app.version import APP_VERSION
     js = (
-        "const CACHE='cmp-v1.0.0';"
+        f"const CACHE='cmp-v{APP_VERSION}';"
         "const PRECACHE=['/static/css/core/tokens.css','/static/css/core/base.css','/static/css/core/layout.css','/static/css/components/ui.css','/static/js/core/app.js'];"
         "self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(PRECACHE)).catch(()=>{}));self.skipWaiting();});"
         "self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))));self.clients.claim();});"
         "self.addEventListener('fetch',e=>{"
         "if(e.request.method!=='GET')return;"
         "const u=new URL(e.request.url);"
-        "if(u.pathname.startsWith('/static/')||u.pathname==='/exam/scan'){"
+        "if(u.pathname.startsWith('/static/uploads/')||u.pathname.startsWith('/media/'))return;"
+        "if(u.pathname.startsWith('/static/css/')||u.pathname.startsWith('/static/js/')||u.pathname.startsWith('/static/image/')||u.pathname==='/exam/scan'){"
         "e.respondWith(fetch(e.request).then(r=>{if(r&&r.ok){const cl=r.clone();caches.open(CACHE).then(c=>c.put(e.request,cl)).catch(()=>{});}return r;}).catch(()=>caches.match(e.request)));"
         "}});"
     )

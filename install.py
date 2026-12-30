@@ -99,9 +99,23 @@ def _prompt(label: str, default: str = "", *, secret: bool = False) -> str:
     return val or default
 
 
+def _write_private_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, content.encode("utf-8"))
+    finally:
+        os.close(fd)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
 def _set_cfg_kv(text: str, key: str, value: str) -> str:
+    safe_val = str(value).replace("\r", "").replace("\n", "").replace("\x00", "")
     pat = re.compile(rf"^{re.escape(key)}=.*$", re.M)
-    replacement = f"{key}={value}"
+    replacement = f"{key}={safe_val}"
     if pat.search(text):
         return pat.sub(lambda _m: replacement, text, count=1)
     return text.rstrip("\n") + "\n" + replacement + "\n"
@@ -116,15 +130,10 @@ def _write_cfg_from_template(
 ) -> bool:
     if dest_path.exists() and not force:
         return False
-    dest_path.parent.mkdir(parents=True, exist_ok=True)
     content = example_path.read_text(encoding="utf-8") if example_path.is_file() else ""
     for k, v in overrides.items():
         content = _set_cfg_kv(content, k, v)
-    dest_path.write_text(content, encoding="utf-8")
-    try:
-        os.chmod(dest_path, 0o600)
-    except OSError:
-        pass
+    _write_private_text(dest_path, content)
     return True
 
 
@@ -188,13 +197,18 @@ def _write_secret_key_if_missing(target_dir: Path, secret_val: str = "") -> str:
     sk_file = target_dir / ".secret_key"
     if not sk_file.exists():
         val = secret_val or secrets.token_urlsafe(48)
-        sk_file.write_text(val, encoding="utf-8")
+        _write_private_text(sk_file, val)
+        return val
+    existing = sk_file.read_text(encoding="utf-8").strip()
+    if existing:
         try:
             os.chmod(sk_file, 0o600)
         except OSError:
             pass
-        return val
-    return sk_file.read_text(encoding="utf-8").strip()
+        return existing
+    val = secret_val or secrets.token_urlsafe(48)
+    _write_private_text(sk_file, val)
+    return val
 
 
 def _detect_pa_username(target_root: Path) -> str:

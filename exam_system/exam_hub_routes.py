@@ -108,7 +108,14 @@ def ai_paper_import() -> Any:
                         actor_id=actor.get("user_id"),
                     )
                     if ok and ex_row:
-                        saved = save_exam_questions(int(ex_row["id"]), validation["questions"], tenant_id=tid)
+                        saved = save_exam_questions(
+                            int(ex_row["id"]),
+                            validation["questions"],
+                            tenant_id=tid,
+                            imported_by=str(actor.get("name") or actor.get("role") or "admin"),
+                            actor_role=actor.get("role") or "admin",
+                            actor_id=actor.get("user_id"),
+                        )
                         flash(f"Imported {saved} question(s) into '{ex_row['title']}' (saved as Draft for review).", "success")
                         return redirect(url_for("exams_hub.paper_preview", exam_id=ex_row["id"]))
                     flash(msg, "danger")
@@ -120,6 +127,76 @@ def ai_paper_import() -> Any:
         extracted=extracted,
         validation=validation,
         raw_json=raw_json,
+    )
+
+
+@exams_hub_bp.route("/mocktest/ai-import/load-json", methods=["GET", "POST"])
+@feature_required("practice_tests")
+@roles_required("admin", "teacher")
+def json_paper_loader() -> Any:
+    """
+    Dedicated HTML review/loader page for examination `.json` files.
+    Displays ALL questions, options (correct option(s) already selected/checked),
+    tables, passages/essays/paragraphs, safe images, and explanations (with
+    [AI Generated] badge where marked), plus standalone offline HTML export
+    and one-click Save as Draft to the Exam DB.
+    """
+    actor = get_current_actor()
+    tid = get_active_tenant_id()
+    raw_json = ""
+    validation = None
+    filename = ""
+
+    if request.method == "POST":
+        action = (request.form.get("action") or "preview").strip()
+        up_file = request.files.get("json_file")
+        if up_file and up_file.filename:
+            filename = str(up_file.filename)[:160]
+            data = up_file.read(10 * 1024 * 1024 + 1)
+            if len(data) > 10 * 1024 * 1024:
+                flash("JSON file exceeds the 10 MB maximum size.", "danger")
+            else:
+                raw_json = data.decode("utf-8", errors="replace")
+        else:
+            raw_json = (request.form.get("json_payload") or "").strip()
+            if len(raw_json.encode("utf-8")) > 10 * 1024 * 1024:
+                flash("JSON payload exceeds the 10 MB maximum size.", "danger")
+                raw_json = ""
+
+        if raw_json:
+            validation = validate_exam_import_json(raw_json)
+            if action == "commit":
+                if not validation.get("ok"):
+                    flash("Fix validation errors before saving to the examination database.", "danger")
+                else:
+                    ex_info = dict(validation["exam"])
+                    ex_info["status"] = "draft"
+                    ok, msg, ex_row = create_exam_definition(
+                        ex_info,
+                        tenant_id=tid,
+                        actor_role=actor.get("role") or "admin",
+                        actor_id=actor.get("user_id"),
+                    )
+                    if ok and ex_row:
+                        saved = save_exam_questions(
+                            int(ex_row["id"]),
+                            validation["questions"],
+                            tenant_id=tid,
+                            source_filename=filename or "json_loader",
+                            imported_by=str(actor.get("name") or actor.get("role") or "admin"),
+                            actor_role=actor.get("role") or "admin",
+                            actor_id=actor.get("user_id"),
+                        )
+                        flash(f"Loaded and saved {saved} question(s) into '{ex_row['title']}' as Draft.", "success")
+                        return redirect(url_for("exams_hub.paper_preview", exam_id=ex_row["id"]))
+                    flash(msg, "danger")
+
+    return render_template(
+        "examinations/json_paper_loader.html",
+        validation=validation,
+        raw_json=raw_json,
+        filename=filename,
+        ai_prompt=REUSABLE_AI_PROMPT,
     )
 
 
@@ -143,7 +220,11 @@ def paper_pdf(exam_id: int) -> Any:
     actor = get_current_actor()
     is_staff = actor.get("role") in ("admin", "teacher")
     lang_mode = (request.args.get("lang") or "both").strip().lower()
+    if lang_mode not in ("hi", "en", "both"):
+        lang_mode = "both"
     cols = (request.args.get("cols") or "auto").strip().lower()
+    if cols not in ("auto", "1", "2"):
+        cols = "auto"
     want_key = request.args.get("answer_key") in ("1", "true", "yes")
     exam = get_exam_with_questions(exam_id, tenant_id=get_active_tenant_id(), include_answers=is_staff and want_key)
     if not exam or (not is_staff and str(exam.get("status") or "").lower() != "published"):

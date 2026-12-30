@@ -38,22 +38,13 @@ platform_ext_bp = Blueprint("platform_ext", __name__)
 
 
 def _current_user() -> Tuple[Optional[str], Optional[int]]:
-    """Use unified multi-role session resolver (fixes legacy role/dev_id key mismatch)."""
+    """Resolve authenticated user strictly via unified multi-role session resolver."""
     from app.core.security import get_active_web_session
     role, uid, _, _, _ = get_active_web_session()
     if role and uid:
+        if role == "teacher" and session.get("teacher_pending"):
+            return None, None
         return role, int(uid)
-    if session.get("role") in ("admin", "developer", "teacher", "student"):
-        r = str(session["role"])
-        uid_raw = (
-            session.get("admin_id")
-            or session.get("developer_id")
-            or session.get("dev_id")
-            or session.get("teacher_id")
-            or session.get("student_id")
-        )
-        if uid_raw:
-            return r, int(uid_raw)
     return None, None
 
 
@@ -89,6 +80,14 @@ def admin_appearance() -> Any:
     if request.method == "POST":
         actor = f"{role}:{uid}"
         save_institute_appearance(request.form.to_dict(), updated_by=actor)
+        from app.core.audit.service import record_audit_event
+        record_audit_event(
+            "appearance_updated",
+            actor_role=role or "admin",
+            actor_id=uid,
+            actor_name=actor,
+            summary="Updated institute appearance settings.",
+        )
         flash("Appearance settings saved safely using allowlisted values.", "success")
         return redirect(url_for("platform_ext.admin_appearance"))
 

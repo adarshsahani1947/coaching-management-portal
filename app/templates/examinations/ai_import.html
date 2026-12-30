@@ -1,7 +1,10 @@
 {% extends "layout/dashboard_shell.html" %}
 {% block title %}{{ t('ai_import') }} — {{ cfg.SUITE_NAME }}{% endblock %}
 {% block page_title %}🤖 AI-Assisted Question Paper Import{% endblock %}
-{% block page_subtitle %}Extract PDF text, copy the reusable AI prompt, validate JSON schema, and review before saving as Draft.{% endblock %}
+{% block page_subtitle %}Extract PDF text, copy the reusable PDF-to-JSON AI prompt, load a .json file directly into the HTML review page, and save as Draft.{% endblock %}
+{% block page_actions %}
+<a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('exams_hub.json_paper_loader') }}">📄 Open JSON Paper Loader (HTML View)</a>
+{% endblock %}
 
 {% block dashboard_content %}
 <div class="cmp-grid-2" style="gap:18px;">
@@ -24,17 +27,27 @@
   </div>
 
   <div class="as-card">
-    <h2 style="margin-top:0;font-size:1.05rem;">2. Reusable AI Prompt (Copy into Any AI)</h2>
+    <h2 style="margin-top:0;font-size:1.05rem;">2. Reusable AI Prompt (PDF → JSON)</h2>
     <textarea id="aiPromptBox" class="as-input" rows="12" readonly style="width:100%;box-sizing:border-box;font-family:monospace;font-size:0.78rem;">{{ ai_prompt }}</textarea>
     <button type="button" class="as-btn as-btn-outline as-btn-sm" style="margin-top:8px;" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('aiPromptBox').value)">📋 Copy Prompt</button>
   </div>
 </div>
 
 <div class="as-card" style="margin-top:18px;">
-  <h2 style="margin-top:0;font-size:1.05rem;">3. Paste Structured JSON, Validate &amp; Save as Draft</h2>
+  <h2 style="margin-top:0;font-size:1.05rem;">3. Load JSON File directly into Full HTML Review Page</h2>
+  <p style="font-size:0.86rem;color:var(--as-muted);margin-top:0;">Opens the dedicated review page displaying ALL questions, pre-selected correct options, tables, essays/passages, images, and explanations (with <code>[AI Generated]</code> badges).</p>
+  <form method="POST" action="{{ url_for('exams_hub.json_paper_loader') }}" enctype="multipart/form-data" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="file" name="json_file" accept=".json,application/json" class="as-input" required style="flex:1;min-width:220px;" />
+    <button type="submit" name="action" value="preview" class="as-btn as-btn-primary">📂 Load JSON → HTML Review</button>
+  </form>
+</div>
+
+<div class="as-card" style="margin-top:18px;">
+  <h2 style="margin-top:0;font-size:1.05rem;">4. Or Paste Structured JSON, Validate &amp; Save as Draft</h2>
   <form method="POST">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-    <textarea name="json_payload" class="as-input" rows="12" required placeholder='{"exam":{"title":"...","category":"BIHAR_DAROGA","duration_minutes":120,"total_marks":200,"language":"hi"},"questions":[...]}' style="width:100%;box-sizing:border-box;font-family:monospace;font-size:0.82rem;">{{ raw_json }}</textarea>
+    <textarea name="json_payload" class="as-input" rows="10" required placeholder='{"exam":{"title":"...","category":"BIHAR_DAROGA","duration_minutes":120,"total_marks":200,"language":"both"},"questions":[...]}' style="width:100%;box-sizing:border-box;font-family:monospace;font-size:0.82rem;">{{ raw_json }}</textarea>
     <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;">
       <button type="submit" name="action" value="validate" class="as-btn as-btn-outline">Validate JSON</button>
       <button type="submit" name="action" value="commit" class="as-btn as-btn-primary">Save Draft to Exam DB</button>

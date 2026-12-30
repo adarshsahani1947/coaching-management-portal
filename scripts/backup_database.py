@@ -57,6 +57,11 @@ def backup_database(db_path: Path, out_dir: Path) -> Path:
     digest = sha256_file(dest)
     checksum_file = dest.with_suffix(".sqlite3.sha256")
     checksum_file.write_text(f"{digest}  {dest.name}\n", encoding="utf-8")
+    try:
+        os.chmod(dest, 0o600)
+        os.chmod(checksum_file, 0o600)
+    except OSError:
+        pass
     print(f"Backup created & verified: {dest} ({dest.stat().st_size:,} bytes)")
     print(f"SHA-256: {digest}")
     return dest

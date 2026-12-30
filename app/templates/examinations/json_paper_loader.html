@@ -1,0 +1,365 @@
+{% extends "layout/dashboard_shell.html" %}
+{% block title %}JSON Paper Loader &amp; HTML Review — {{ cfg.SUITE_NAME }}{% endblock %}
+{% block page_title %}📄 JSON Question Paper Loader &amp; Review{% endblock %}
+{% block page_subtitle %}Load any exam .json file to review ALL questions, options (correct answers pre-selected), tables, passages/essays, images, and explanations — with [AI Generated] badges and standalone offline HTML export.{% endblock %}
+{% block page_actions %}
+<a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('exams_hub.ai_paper_import') }}">← AI Import</a>
+<a class="as-btn as-btn-outline as-btn-sm" href="/mocktest/question-bank">Question Bank</a>
+{% endblock %}
+
+{% block dashboard_content %}
+<style nonce="{{ csp_nonce }}">
+  .jpl-drop { border: 2px dashed var(--as-primary, #0284c7); border-radius: 12px; padding: 18px; background: var(--bg-surface-alt, #f8fafc); }
+  .jpl-meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+  .jpl-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; background: #e0f2fe; color: #075985; }
+  .jpl-chip.ai { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; }
+  .jpl-chip.ok { background: #dcfce7; color: #166534; }
+  .jpl-q { border: 1px solid var(--border-subtle, #e2e8f0); border-radius: 12px; padding: 16px; margin-bottom: 14px; background: var(--bg-surface, #fff); }
+  .jpl-q-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .jpl-passage { background: #f1f5f9; border-left: 4px solid #0284c7; padding: 10px 14px; border-radius: 8px; margin: 10px 0; font-size: 0.9rem; white-space: pre-wrap; color: #1e293b; }
+  .jpl-tbl-wrap { overflow-x: auto; margin: 10px 0; }
+  .jpl-tbl { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+  .jpl-tbl th, .jpl-tbl td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: left; }
+  .jpl-tbl th { background: #e0f2fe; color: #0f172a; font-weight: 700; }
+  .jpl-imgs { display: flex; flex-wrap: wrap; gap: 12px; margin: 10px 0; }
+  .jpl-fig { margin: 0; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px; background: #fff; max-width: 100%; }
+  .jpl-fig img { max-width: 100%; max-height: 360px; display: block; border-radius: 4px; }
+  .jpl-fig figcaption { font-size: 0.78rem; color: #475569; margin-top: 6px; }
+  .jpl-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; margin-top: 10px; }
+  .jpl-opt { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: 8px; border: 1.5px solid #cbd5e1; background: var(--bg-surface-alt, #f8fafc); }
+  .jpl-opt.correct { border-color: #16a34a; background: #f0fdf4; color: #14532d; font-weight: 600; }
+  .jpl-opt input[type="radio"], .jpl-opt input[type="checkbox"] { margin-top: 3px; accent-color: #16a34a; width: 16px; height: 16px; flex-shrink: 0; }
+  .jpl-expl { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: #f8fafc; border: 1px solid #cbd5e1; font-size: 0.88rem; white-space: pre-wrap; }
+  .jpl-expl.ai { background: #fffbeb; border-color: #f59e0b; }
+  .jpl-badge-ai { display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 0.72rem; font-weight: 800; background: #f59e0b; color: #fff; margin-left: 6px; vertical-align: middle; }
+  .jpl-badge-ok { display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 0.72rem; font-weight: 800; background: #16a34a; color: #fff; margin-left: auto; }
+</style>
+
+<div class="as-card jpl-drop">
+  <form id="jplForm" method="POST" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;">
+      <div class="as-field" style="flex:1;min-width:240px;margin:0;">
+        <label for="jplFileInput"><strong>Select Question Paper JSON File (.json)</strong></label>
+        <input id="jplFileInput" type="file" name="json_file" accept=".json,application/json" class="as-input" />
+      </div>
+      <button type="submit" name="action" value="preview" class="as-btn as-btn-primary">📂 Load &amp; Review HTML</button>
+      <button type="button" id="jplDownloadHtmlBtn" class="as-btn as-btn-secondary" style="display:none;">📥 Download Standalone HTML</button>
+      <button type="submit" id="jplCommitBtn" name="action" value="commit" class="as-btn as-btn-outline" {% if not validation or not validation.ok %}style="display:none;"{% endif %}>💾 Save Draft to Exam DB</button>
+    </div>
+    <details style="margin-top:10px;">
+      <summary style="cursor:pointer;font-size:0.84rem;color:var(--as-muted);">Or paste JSON directly</summary>
+      <textarea id="jplJsonTextarea" name="json_payload" class="as-input" rows="6" placeholder='{"exam":{"title":"..."},"questions":[...]}' style="width:100%;box-sizing:border-box;margin-top:8px;font-family:monospace;font-size:0.78rem;">{{ raw_json }}</textarea>
+    </details>
+  </form>
+</div>
+
+{% if validation %}
+  {% if not validation.ok %}
+    <div class="as-alert as-alert-danger" style="margin-top:14px;">
+      <strong>Validation Errors:</strong>
+      <ul style="margin:6px 0 0;">{% for err in validation.errors %}<li>{{ err }}</li>{% endfor %}</ul>
+    </div>
+  {% endif %}
+  {% if validation.warnings %}
+    <div class="as-alert as-alert-warning" style="margin-top:10px;">
+      <strong>Review Notices:</strong>
+      <ul style="margin:6px 0 0;">{% for w in validation.warnings[:20] %}<li>{{ w }}</li>{% endfor %}{% if validation.warnings|length > 20 %}<li>…and {{ validation.warnings|length - 20 }} more warning(s).</li>{% endif %}</ul>
+    </div>
+  {% endif %}
+{% endif %}
+
+<div id="jplRenderRoot" style="margin-top:16px;">
+  {% if validation and validation.questions %}
+  <div class="as-card" style="margin-bottom:14px;">
+    <h2 style="margin:0;font-size:1.2rem;">{{ validation.exam.title or 'Imported Question Paper' }}</h2>
+    <div class="jpl-meta">
+      <span class="jpl-chip">{{ validation.questions|length }} Question(s)</span>
+      <span class="jpl-chip">{{ validation.exam.duration_minutes }} min</span>
+      <span class="jpl-chip">{{ validation.exam.total_marks }} marks</span>
+      <span class="jpl-chip">{{ validation.exam.language|upper }}</span>
+      {% if filename %}<span class="jpl-chip ok">{{ filename }}</span>{% endif %}
+    </div>
+  </div>
+
+  {% for q in validation.questions %}
+  <article class="jpl-q">
+    <div class="jpl-q-head">
+      <div>
+        <strong>Q{{ q.question_number }}.</strong>
+        <span style="font-size:0.78rem;color:#64748b;">({{ q.subject }}{% if q.topic %} · {{ q.topic }}{% endif %} · +{{ q.marks }}/-{{ q.negative_marks }})</span>
+        {% if q.answer_ai_generated or q.explanation_ai_generated %}
+        <span class="jpl-badge-ai">🤖 AI Generated</span>
+        {% endif %}
+      </div>
+      <span class="jpl-chip">{{ q.question_type|replace('_', ' ')|title }}</span>
+    </div>
+
+    {% if q.passage_en or q.passage_hi or q.passage_text %}
+    <div class="jpl-passage">
+      {% if q.passage_en %}<div><strong>Passage / Essay (EN):</strong><br>{{ q.passage_en }}</div>{% endif %}
+      {% if q.passage_hi %}<div {% if q.passage_en %}style="margin-top:6px;"{% endif %}><strong>गद्यांश / निबंध (HI):</strong><br>{{ q.passage_hi }}</div>{% endif %}
+      {% if not q.passage_en and not q.passage_hi and q.passage_text %}<div>{{ q.passage_text }}</div>{% endif %}
+    </div>
+    {% endif %}
+
+    <div style="font-size:0.97rem;line-height:1.5;">
+      {% if q.question_text_en %}<div>{{ q.question_text_en }}</div>{% endif %}
+      {% if q.question_text_hi and q.question_text_hi != q.question_text_en %}<div style="margin-top:4px;color:#1e293b;">{{ q.question_text_hi }}</div>{% endif %}
+      {% if not q.question_text_en and not q.question_text_hi %}<div>{{ q.question_text }}</div>{% endif %}
+    </div>
+
+    {% if q.table_en %}
+    <div class="jpl-tbl-wrap">
+      <table class="jpl-tbl">
+        {% if q.table_en.headers %}<thead><tr>{% for h in q.table_en.headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>{% endif %}
+        <tbody>{% for row in q.table_en.rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% endif %}
+    {% if q.table_hi %}
+    <div class="jpl-tbl-wrap">
+      <table class="jpl-tbl">
+        {% if q.table_hi.headers %}<thead><tr>{% for h in q.table_hi.headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>{% endif %}
+        <tbody>{% for row in q.table_hi.rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% endif %}
+
+    {% if q.images %}
+    <div class="jpl-imgs">
+      {% for img in q.images %}
+      <figure class="jpl-fig">
+        {% if img.url %}<img src="{{ img.url }}" alt="{{ img.caption or 'Question Diagram' }}" loading="lazy" />{% endif %}
+        {% if img.caption %}<figcaption>{{ img.caption }}</figcaption>{% endif %}
+      </figure>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="jpl-opts">
+      {% set is_multi = (q.question_type == 'multi_mcq' or (q.correct_keys|length > 1)) %}
+      {% for o in q.options %}
+      <label class="jpl-opt {{ 'correct' if o.is_correct else '' }}">
+        <input type="{{ 'checkbox' if is_multi else 'radio' }}" name="preview_q_{{ q.question_number }}" value="{{ o.key }}" {% if o.is_correct %}checked{% endif %} disabled />
+        <div style="flex:1;">
+          <strong>({{ o.key }})</strong>
+          {% if o.text_en %}{{ o.text_en }}{% endif %}
+          {% if o.text_hi and o.text_hi != o.text_en %}<div style="font-size:0.86rem;opacity:0.9;">{{ o.text_hi }}</div>{% endif %}
+          {% if o.image_url %}<div style="margin-top:4px;"><img src="{{ o.image_url }}" alt="Option {{ o.key }}" style="max-height:110px;border-radius:4px;" /></div>{% endif %}
+        </div>
+        {% if o.is_correct %}<span class="jpl-badge-ok">✓ Correct</span>{% endif %}
+      </label>
+      {% endfor %}
+    </div>
+
+    {% if q.correct_keys or q.explanation or q.explanation_en or q.explanation_hi or q.solution_image_url %}
+    <div class="jpl-expl {{ 'ai' if (q.explanation_ai_generated or q.answer_ai_generated) else '' }}">
+      <div style="margin-bottom:4px;">
+        <strong>Answer:</strong> {{ q.correct_keys|join(', ') if q.correct_keys else 'Not provided' }}
+        {% if q.answer_ai_generated %}<span class="jpl-badge-ai">Answer AI Generated</span>{% endif %}
+        {% if q.explanation_ai_generated %}<span class="jpl-badge-ai">Explanation AI Generated</span>{% endif %}
+      </div>
+      {% if q.explanation_en %}<div>{{ q.explanation_en }}</div>{% endif %}
+      {% if q.explanation_hi and q.explanation_hi != q.explanation_en %}<div style="margin-top:4px;">{{ q.explanation_hi }}</div>{% endif %}
+      {% if not q.explanation_en and not q.explanation_hi and q.explanation %}<div>{{ q.explanation }}</div>{% endif %}
+      {% if q.solution_image_url %}<div style="margin-top:8px;"><img src="{{ q.solution_image_url }}" alt="Solution diagram" style="max-height:260px;border-radius:6px;" /></div>{% endif %}
+    </div>
+    {% endif %}
+  </article>
+  {% endfor %}
+  {% else %}
+  <div class="as-card" style="text-align:center;color:var(--as-muted);padding:34px 18px;">
+    Select a <code>.json</code> question paper above to instantly render every question, pre-selected correct option, table, passage/essay, image, and explanation here as HTML.
+  </div>
+  {% endif %}
+</div>
+
+<script type="application/json" id="jplServerData">{{ (validation or {})|tojson }}</script>
+<script nonce="{{ csp_nonce }}">
+(function() {
+  let currentPayload = null;
+  try {
+    const srv = JSON.parse(document.getElementById('jplServerData').textContent || '{}');
+    if (srv && Array.isArray(srv.questions) && srv.questions.length) {
+      currentPayload = srv;
+      const dl = document.getElementById('jplDownloadHtmlBtn');
+      if (dl) dl.style.display = 'inline-flex';
+    }
+  } catch (e) {}
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function safeUrl(u) {
+    const s = String(u || '').trim();
+    if (!s || s.length > 4000000) return '';
+    if (/^(https:\/\/[^\s"'<>]+|\/[^\s"'<>]+|data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+)$/i.test(s)) {
+      return s;
+    }
+    return '';
+  }
+
+  function renderTableHtml(tbl) {
+    if (!tbl || typeof tbl !== 'object') return '';
+    const hdrs = Array.isArray(tbl.headers) ? tbl.headers : [];
+    const rows = Array.isArray(tbl.rows) ? tbl.rows : [];
+    if (!hdrs.length && !rows.length) return '';
+    let h = '<div class="jpl-tbl-wrap"><table class="jpl-tbl">';
+    if (hdrs.length) h += '<thead><tr>' + hdrs.map(x => '<th>' + esc(x) + '</th>').join('') + '</tr></thead>';
+    h += '<tbody>' + rows.map(r => '<tr>' + (Array.isArray(r) ? r : []).map(c => '<td>' + esc(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+    return h;
+  }
+
+  function normalizeClientJson(rawObj) {
+    const exam = rawObj.exam || rawObj.paper_meta || { title: 'Imported Question Paper', duration_minutes: 60, language: 'both' };
+    const rawQs = Array.isArray(rawObj.questions) ? rawObj.questions : [];
+    const qs = rawQs.map((q, i) => {
+      const qNum = q.question_number || (i + 1);
+      const opts = Array.isArray(q.options) ? q.options.map(o => ({
+        key: String(o.key || o.option_key || '').toUpperCase(),
+        text_en: o.text_en || o.option_text_en || o.text || '',
+        text_hi: o.text_hi || o.option_text_hi || '',
+        image_url: safeUrl(o.image_url || ''),
+        is_correct: !!o.is_correct
+      })) : [];
+      let corrKeys = [];
+      if (Array.isArray(q.correct_answer)) corrKeys = q.correct_answer.map(x => String(x).toUpperCase().trim()).filter(Boolean);
+      else if (q.correct_answer) corrKeys = String(q.correct_answer).split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
+      else corrKeys = opts.filter(o => o.is_correct).map(o => o.key);
+      opts.forEach(o => { if (corrKeys.includes(o.key)) o.is_correct = true; });
+      const imgs = [];
+      if (q.image_url) { const u = safeUrl(q.image_url); if (u) imgs.push({ url: u, caption: q.image_caption || '' }); }
+      ['images', 'figures'].forEach(k => {
+        if (Array.isArray(q[k])) q[k].forEach(it => {
+          if (typeof it === 'string') { const u = safeUrl(it); if (u) imgs.push({ url: u, caption: '' }); }
+          else if (it && typeof it === 'object') { const u = safeUrl(it.url || it.src || it.image_url || it.figure_src || ''); const cap = it.caption || it.alt || it.description || ''; if (u || cap) imgs.push({ url: u, caption: cap }); }
+        });
+      });
+      const expl = q.explanation || q.explanation_en || q.explanation_hi || '';
+      const tags = Array.isArray(q.tags) ? q.tags : [];
+      const ansAi = !!(q.answer_ai_generated || String(q.answer_source || '').toLowerCase() === 'ai_generated');
+      const explAi = !!(q.explanation_ai_generated || q.is_ai_generated || String(q.explanation_source || '').toLowerCase() === 'ai_generated' || /\[ai generated\]/i.test(expl) || tags.some(t => String(t).toLowerCase() === 'ai generated'));
+      return {
+        question_number: qNum,
+        question_type: q.question_type || (corrKeys.length > 1 ? 'multi_mcq' : ((q.table_en || q.table) ? 'match_following' : 'single_mcq')),
+        subject: q.subject || 'General',
+        topic: q.topic || '',
+        marks: q.marks != null ? q.marks : (q.pos_marks != null ? q.pos_marks : 1),
+        negative_marks: q.negative_marks != null ? q.negative_marks : (q.neg_marks != null ? q.neg_marks : 0),
+        question_text_en: q.question_text_en || q.question_text || '',
+        question_text_hi: q.question_text_hi || '',
+        passage_en: q.passage_en || q.essay_en || q.essay || q.passage || '',
+        passage_hi: q.passage_hi || q.essay_hi || '',
+        passage_text: q.passage_text || '',
+        table_en: q.table_en || q.table || null,
+        table_hi: q.table_hi || null,
+        images: imgs,
+        solution_image_url: safeUrl(q.solution_image_url || ''),
+        options: opts,
+        correct_keys: corrKeys,
+        explanation_en: q.explanation_en || expl,
+        explanation_hi: q.explanation_hi || '',
+        answer_ai_generated: ansAi,
+        explanation_ai_generated: explAi
+      };
+    });
+    return { exam, questions: qs, raw: rawObj };
+  }
+
+  function renderQuestionsHtml(data) {
+    const ex = data.exam || {};
+    const qs = data.questions || [];
+    const aiCnt = qs.filter(q => q.answer_ai_generated || q.explanation_ai_generated).length;
+    let html = `<div class="as-card" style="margin-bottom:14px;"><h2 style="margin:0;font-size:1.2rem;">${esc(ex.title || 'Imported Question Paper')}</h2><div class="jpl-meta">`;
+    html += `<span class="jpl-chip">${qs.length} Question(s)</span>`;
+    html += `<span class="jpl-chip">${esc(ex.duration_minutes || ex.duration_mins || 60)} min</span>`;
+    if (ex.total_marks) html += `<span class="jpl-chip">${esc(ex.total_marks)} marks</span>`;
+    if (aiCnt > 0) html += `<span class="jpl-chip ai">🤖 ${aiCnt} AI Generated</span>`;
+    html += `</div></div>`;
+
+    qs.forEach(q => {
+      const isMulti = q.question_type === 'multi_mcq' || (q.correct_keys && q.correct_keys.length > 1);
+      html += `<article class="jpl-q"><div class="jpl-q-head"><div><strong>Q${esc(q.question_number)}.</strong> <span style="font-size:0.78rem;color:#64748b;">(${esc(q.subject)}${q.topic ? ' · ' + esc(q.topic) : ''} · +${esc(q.marks)}/-${esc(q.negative_marks)})</span>`;
+      if (q.answer_ai_generated || q.explanation_ai_generated) html += `<span class="jpl-badge-ai">🤖 AI Generated</span>`;
+      html += `</div><span class="jpl-chip">${esc(String(q.question_type || 'single_mcq').replace(/_/g, ' '))}</span></div>`;
+
+      if (q.passage_en || q.passage_hi || q.passage_text) {
+        html += `<div class="jpl-passage">`;
+        if (q.passage_en) html += `<div><strong>Passage / Essay (EN):</strong><br>${esc(q.passage_en)}</div>`;
+        if (q.passage_hi) html += `<div style="margin-top:6px;"><strong>गद्यांश / निबंध (HI):</strong><br>${esc(q.passage_hi)}</div>`;
+        if (!q.passage_en && !q.passage_hi && q.passage_text) html += `<div>${esc(q.passage_text)}</div>`;
+        html += `</div>`;
+      }
+
+      html += `<div style="font-size:0.97rem;line-height:1.5;"><div>${esc(q.question_text_en)}</div>`;
+      if (q.question_text_hi && q.question_text_hi !== q.question_text_en) html += `<div style="margin-top:4px;color:#1e293b;">${esc(q.question_text_hi)}</div>`;
+      html += `</div>`;
+
+      html += renderTableHtml(q.table_en) + renderTableHtml(q.table_hi);
+
+      if (q.images && q.images.length) {
+        html += `<div class="jpl-imgs">` + q.images.map(im => `<figure class="jpl-fig">${im.url ? `<img src="${esc(im.url)}" alt="${esc(im.caption || 'Figure')}" loading="lazy" />` : ''}${im.caption ? `<figcaption>${esc(im.caption)}</figcaption>` : ''}</figure>`).join('') + `</div>`;
+      }
+
+      html += `<div class="jpl-opts">` + (q.options || []).map(o => `<label class="jpl-opt ${o.is_correct ? 'correct' : ''}"><input type="${isMulti ? 'checkbox' : 'radio'}" name="p_${esc(q.question_number)}" ${o.is_correct ? 'checked' : ''} disabled /><div style="flex:1;"><strong>(${esc(o.key)})</strong> ${esc(o.text_en)}${o.text_hi && o.text_hi !== o.text_en ? `<div style="font-size:0.86rem;opacity:0.9;">${esc(o.text_hi)}</div>` : ''}${o.image_url ? `<div style="margin-top:4px;"><img src="${esc(o.image_url)}" style="max-height:110px;border-radius:4px;" /></div>` : ''}</div>${o.is_correct ? '<span class="jpl-badge-ok">✓ Correct</span>' : ''}</label>`).join('') + `</div>`;
+
+      if ((q.correct_keys && q.correct_keys.length) || q.explanation_en || q.explanation_hi || q.solution_image_url) {
+        html += `<div class="jpl-expl ${(q.answer_ai_generated || q.explanation_ai_generated) ? 'ai' : ''}"><div><strong>Answer:</strong> ${esc((q.correct_keys || []).join(', ') || 'Not provided')}${q.answer_ai_generated ? '<span class="jpl-badge-ai">Answer AI Generated</span>' : ''}${q.explanation_ai_generated ? '<span class="jpl-badge-ai">Explanation AI Generated</span>' : ''}</div>`;
+        if (q.explanation_en) html += `<div style="margin-top:4px;">${esc(q.explanation_en)}</div>`;
+        if (q.explanation_hi && q.explanation_hi !== q.explanation_en) html += `<div style="margin-top:4px;">${esc(q.explanation_hi)}</div>`;
+        if (q.solution_image_url) html += `<div style="margin-top:8px;"><img src="${esc(q.solution_image_url)}" alt="Solution" style="max-height:260px;border-radius:6px;" /></div>`;
+        html += `</div>`;
+      }
+      html += `</article>`;
+    });
+    return html;
+  }
+
+  const fileInput = document.getElementById('jplFileInput');
+  if (fileInput) {
+    fileInput.addEventListener('change', function() {
+      const f = this.files && this.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = function(ev) {
+        let txt = String(ev.target.result || '');
+        const fence = txt.match(/```(?:json)?\s*([\s\S]*?)```/i);
+        if (fence) txt = fence[1].trim();
+        const ta = document.getElementById('jplJsonTextarea');
+        if (ta) ta.value = txt;
+        try {
+          const parsed = JSON.parse(txt);
+          currentPayload = normalizeClientJson(parsed);
+          document.getElementById('jplRenderRoot').innerHTML = renderQuestionsHtml(currentPayload);
+          document.getElementById('jplDownloadHtmlBtn').style.display = 'inline-flex';
+          document.getElementById('jplCommitBtn').style.display = 'inline-flex';
+        } catch (err) {
+          document.getElementById('jplRenderRoot').innerHTML = `<div class="as-alert as-alert-danger">Invalid JSON file: ${esc(err.message)}</div>`;
+        }
+      };
+      reader.readAsText(f, 'UTF-8');
+    });
+  }
+
+  window.jplDownloadStandaloneHtml = function() {
+    if (!currentPayload) return;
+    const rawJsonSafe = JSON.stringify(currentPayload.raw || currentPayload).replace(/<\//g, '<\\/');
+    const bodyHtml = renderQuestionsHtml(currentPayload);
+    const title = esc((currentPayload.exam && currentPayload.exam.title) || 'Question Paper Review');
+    const doc = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:18px;max-width:980px;margin:auto}.as-card,.jpl-q{background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:16px;margin-bottom:14px}.jpl-meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.jpl-chip{padding:3px 10px;border-radius:999px;font-size:.78rem;font-weight:700;background:#e0f2fe;color:#075985}.jpl-chip.ai{background:#fef3c7;color:#92400e;border:1px solid #f59e0b}.jpl-q-head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px}.jpl-passage{background:#f1f5f9;border-left:4px solid #0284c7;padding:10px 14px;border-radius:8px;margin:10px 0;white-space:pre-wrap}.jpl-tbl-wrap{overflow-x:auto;margin:10px 0}.jpl-tbl{width:100%;border-collapse:collapse;font-size:.88rem}.jpl-tbl th,.jpl-tbl td{border:1px solid #cbd5e1;padding:6px 10px;text-align:left}.jpl-tbl th{background:#e0f2fe}.jpl-imgs{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0}.jpl-fig{margin:0;border:1px solid #e2e8f0;border-radius:8px;padding:8px}.jpl-fig img{max-width:100%;max-height:360px}.jpl-opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-top:10px}.jpl-opt{display:flex;gap:8px;align-items:flex-start;padding:9px;border-radius:8px;border:1.5px solid #cbd5e1;background:#f8fafc}.jpl-opt.correct{border-color:#16a34a;background:#f0fdf4;color:#14532d;font-weight:600}.jpl-expl{margin-top:10px;padding:10px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1;white-space:pre-wrap}.jpl-expl.ai{background:#fffbeb;border-color:#f59e0b}.jpl-badge-ai{display:inline-block;padding:2px 7px;border-radius:6px;font-size:.72rem;font-weight:800;background:#f59e0b;color:#fff;margin-left:6px}.jpl-badge-ok{display:inline-block;padding:2px 7px;border-radius:6px;font-size:.72rem;font-weight:800;background:#16a34a;color:#fff;margin-left:auto}</style></head><body>${bodyHtml}<script type="application/json" id="cmp-question-paper-json">${rawJsonSafe}<\/script></body></html>`;
+    const blob = new Blob([doc], { type: 'text/html;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = ((currentPayload.exam && currentPayload.exam.title) || 'question_paper').replace(/[^a-z0-9]+/gi, '_').toLowerCase() + '_review.html';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  const dlBtn = document.getElementById('jplDownloadHtmlBtn');
+  if (dlBtn) dlBtn.addEventListener('click', window.jplDownloadStandaloneHtml);
+})();
+</script>
+{% endblock %}

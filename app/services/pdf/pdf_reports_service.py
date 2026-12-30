@@ -38,14 +38,13 @@ from app.services.pdf.styles import (
 
 
 def _resolve_logo(cfg: Dict[str, Any], base_dir: Optional[str] = None) -> Optional[str]:
-    rel = str(cfg.get("LOGO_PATH") or "image/logo.jpg").strip().lstrip("/")
+    rel = str(cfg.get("LOGO_PATH") or "image/logo.jpg").strip().lstrip("/").replace("\\", "/")
     roots = [r for r in (base_dir, os.getcwd()) if r]
     for root in roots:
-        for cand in (
-            os.path.join(root, "app", "static", rel),
-            os.path.join(root, "static", rel),
-        ):
-            if os.path.isfile(cand):
+        for static_root in (os.path.join(root, "app", "static"), os.path.join(root, "static")):
+            real_root = os.path.realpath(static_root)
+            cand = os.path.realpath(os.path.join(static_root, rel))
+            if (cand == real_root or cand.startswith(real_root + os.sep)) and os.path.isfile(cand):
                 return cand
     return None
 
@@ -554,7 +553,7 @@ def build_privacy_data_export_pdf(user_role: str, user_profile: Dict[str, Any], 
         Paragraph("PERSONAL DATA EXPORT SUMMARY (DPDP ACT 2023)", st["ASDocType"]),
         Paragraph("Generated in response to an authenticated Data Principal access request. Sensitive authentication secrets and full national ID numbers are redacted.", st["ASMuted"]),
         Spacer(1, 3 * mm),
-        Paragraph(f"Account Role: {user_role.upper()}", st["ASSection"]),
+        Paragraph(f"Account Role: {safe_pdf_text(user_role.upper())}", st["ASSection"]),
         _kv_table(profile_pairs or [("Profile", "No profile attributes stored")]),
         Spacer(1, 4 * mm),
         Paragraph("Consent Records", st["ASSection"]),
@@ -563,4 +562,4 @@ def build_privacy_data_export_pdf(user_role: str, user_profile: Dict[str, Any], 
         Paragraph("Privacy & Grievance Requests", st["ASSection"]),
         _data_table(["Reference", "Type", "Status", "Submitted"], r_rows, col_widths=[44 * mm, 44 * mm, 36 * mm, 58 * mm]),
     ]
-    return _render_pdf(story, doc_title="DPDP Personal Data Export", cfg=cfg, ref_no=f"DSAR-{user_role.upper()}", base_dir=base_dir)
+    return _render_pdf(story, doc_title="DPDP Personal Data Export", cfg=cfg, ref_no=f"DSAR-{safe_pdf_text(user_role.upper())}", base_dir=base_dir)

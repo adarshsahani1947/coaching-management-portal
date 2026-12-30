@@ -190,6 +190,7 @@ V2_TABLES_DDL: List[str] = [
         user_role TEXT NOT NULL,
         user_id INTEGER NOT NULL,
         secret_enc TEXT NOT NULL,
+        pending_secret_enc TEXT DEFAULT '',
         enabled INTEGER NOT NULL DEFAULT 0,
         recovery_hashes_json TEXT NOT NULL DEFAULT '[]',
         enrolled_at_utc TEXT DEFAULT '',
@@ -471,6 +472,46 @@ def apply_migrations(conn: sqlite3.Connection) -> Dict[str, int]:
               OR TRIM(NEW.admission_number) = '00000')
         BEGIN
             SELECT RAISE(ABORT, 'admission_number must be exactly 5 digits (00001-99999)');
+        END;
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_pending_adm5_update
+        BEFORE UPDATE OF admission_number ON pending_registrations
+        WHEN TRIM(COALESCE(NEW.admission_number, '')) <> ''
+         AND NEW.admission_number <> OLD.admission_number
+         AND (length(TRIM(NEW.admission_number)) <> 5
+              OR TRIM(NEW.admission_number) GLOB '*[^0-9]*'
+              OR TRIM(NEW.admission_number) = '00000')
+        BEGIN
+            SELECT RAISE(ABORT, 'admission_number must be exactly 5 digits (00001-99999)');
+        END;
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_audit_events_no_update
+        BEFORE UPDATE ON audit_events
+        BEGIN
+            SELECT RAISE(ABORT, 'audit_events is append-only');
+        END;
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_audit_events_no_delete
+        BEFORE DELETE ON audit_events
+        BEGIN
+            SELECT RAISE(ABORT, 'audit_events is append-only');
+        END;
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_sensitive_audit_no_update
+        BEFORE UPDATE ON sensitive_access_audit
+        BEGIN
+            SELECT RAISE(ABORT, 'sensitive_access_audit is append-only');
+        END;
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_sensitive_audit_no_delete
+        BEFORE DELETE ON sensitive_access_audit
+        BEGIN
+            SELECT RAISE(ABORT, 'sensitive_access_audit is append-only');
         END;
         """,
     )

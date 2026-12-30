@@ -207,18 +207,20 @@ def build_qr_matrix(text: str) -> List[List[int]]:
 
 def generate_qr_svg(data: str, size_px: int = 108, border: int = 2) -> str:
     """Return a crisp, self-contained inline `<svg>` QR code."""
+    safe_size = max(16, min(2048, int(size_px)))
+    safe_border = max(0, min(16, int(border)))
     matrix = build_qr_matrix(str(data or ""))
     n = len(matrix)
-    vb = n + border * 2
+    vb = n + safe_border * 2
     rects = [
-        f'<rect x="{c + border}" y="{r + border}" width="1" height="1"/>'
+        f'<rect x="{c + safe_border}" y="{r + safe_border}" width="1" height="1"/>'
         for r, row in enumerate(matrix)
         for c, val in enumerate(row)
         if val
     ]
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vb} {vb}" '
-        f'width="{size_px}" height="{size_px}" shape-rendering="crispEdges" role="img" aria-label="Verification QR Code">'
+        f'width="{safe_size}" height="{safe_size}" shape-rendering="crispEdges" role="img" aria-label="Verification QR Code">'
         f'<rect width="{vb}" height="{vb}" fill="#ffffff"/>'
         f'<g fill="#0f172a">{"".join(rects)}</g></svg>'
     )

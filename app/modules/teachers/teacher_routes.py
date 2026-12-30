@@ -31,6 +31,7 @@ from app.core.security import (
     hash_password,
     require_module,
     teacher_required,
+    verify_password,
 )
 from app.services.portal_helpers import (
     ALLOWED_PHOTO_EXTS,
@@ -637,21 +638,27 @@ def teacher_admissions() -> Any:
             now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
 
             if item_type == "student_edit" and reg_id:
-                req = conn.execute("SELECT * FROM profile_edit_requests WHERE id=?", (reg_id,)).fetchone()
-                if req and decision == "approve":
-                    updates = {col: req[col] for col in ("name", "father_name", "mother_name", "dob", "gender", "school_class", "batch", "stream", "national_id") if req[col]}
-                    if updates:
-                        set_clause = ", ".join(f"{k}=?" for k in updates) + ", updated_at=?"
-                        conn.execute(f"UPDATE students SET {set_clause} WHERE id=?", (*updates.values(), now_str, req["student_id"]))
-                    conn.execute(
-                        "UPDATE profile_edit_requests SET status='Approved', approved_by_role='Teacher', approved_by_name=?, approved_at=? WHERE id=?",
+                req = conn.execute("SELECT * FROM profile_edit_requests WHERE id=? AND status='Pending'", (reg_id,)).fetchone()
+                if not req:
+                    flash("This student profile edit request is no longer pending.", "warning")
+                elif decision == "approve":
+                    cur_e = conn.execute(
+                        "UPDATE profile_edit_requests SET status='Approved', approved_by_role='Teacher', approved_by_name=?, approved_at=? WHERE id=? AND status='Pending'",
                         (actor, now_str, reg_id),
                     )
-                    conn.commit()
-                    invalidate_search_cache()
-                    flash("Student profile edit approved.", "success")
-                elif req and decision == "reject":
-                    conn.execute("UPDATE profile_edit_requests SET status='Rejected' WHERE id=?", (reg_id,))
+                    if cur_e.rowcount == 1:
+                        updates = {col: req[col] for col in ("name", "father_name", "mother_name", "dob", "gender", "school_class", "batch", "stream", "national_id") if req[col]}
+                        if updates:
+                            set_clause = ", ".join(f"{k}=?" for k in updates) + ", updated_at=?"
+                            conn.execute(f"UPDATE students SET {set_clause} WHERE id=?", (*updates.values(), now_str, req["student_id"]))
+                        conn.commit()
+                        invalidate_search_cache()
+                        flash("Student profile edit approved.", "success")
+                    else:
+                        conn.rollback()
+                        flash("This edit request was already processed.", "warning")
+                elif decision == "reject":
+                    conn.execute("UPDATE profile_edit_requests SET status='Rejected' WHERE id=? AND status='Pending'", (reg_id,))
                     conn.commit()
                     flash("Student profile edit rejected.", "info")
                 return redirect(url_for("teacher.teacher_admissions"))
@@ -1151,7 +1158,9 @@ def teacher_fee_receipt(fee_id: int) -> Any:
     else:
         pdf = build_candidate_receipts_pdf([row], [v_url], layout=layout)
         fname = f"{row['receipt_no'] or fee_id}_student_{layout}.pdf"
-    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="{fname}"'})
+    from werkzeug.utils import secure_filename as _sf
+    safe_fname = _sf(fname) or f"receipt_{fee_id}.pdf"
+    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="{safe_fname}"'})
 
 
 @teacher_bp.route("/fees/receipts/batch")
@@ -1208,7 +1217,9 @@ def teacher_fee_receipts_batch() -> Any:
     base = request.host_url.rstrip("/")
     urls = [f"{base}/verify/receipt/{r.get('verify_token') or ''}" for r in fee_list]
     pdf = build_candidate_receipts_pdf(fee_list, urls, layout=layout)
-    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="teacher_receipts_batch_{layout}.pdf"'})
+    from werkzeug.utils import secure_filename as _sf
+    safe_layout = _sf(layout) or "2up"
+    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="teacher_receipts_batch_{safe_layout}.pdf"'})
 
 
 # ------------------------------------------------------------------------------
@@ -1535,8 +1546,18 @@ def teacher_profile() -> Any:
                 return redirect(url_for("teacher.teacher_profile"))
 
             if action == "remove_signature":
+                old_sig = str(tchr.get("signature_path") or "")
                 conn.execute("UPDATE teachers SET signature_path='', updated_at=? WHERE id=?", (now_str, tid))
                 conn.commit()
+                if old_sig:
+                    import os as _os
+                    from werkzeug.utils import secure_filename as _sf
+                    old_fp = _os.path.join(PHOTOS_DIR, _sf(_os.path.basename(old_sig)))
+                    if _os.path.isfile(old_fp):
+                        try:
+                            _os.remove(old_fp)
+                        except OSError:
+                            pass
                 flash("Faculty Signature removed (receipts you collect will show a clean blank signature space).", "info")
                 return redirect(url_for("teacher.teacher_profile"))
 
@@ -1576,12 +1597,18 @@ def teacher_profile() -> Any:
                 flash(addr_err, "danger")
                 return redirect(url_for("teacher.teacher_profile"))
             new_pw = (request.form.get("new_password") or "").strip()
+            cur_pw = (request.form.get("current_password") or "").strip()
             pw_hash = tchr["password_hash"]
+            pw_changed = False
             if new_pw:
+                if not cur_pw or not verify_password(tchr["password_hash"], cur_pw):
+                    flash("Current password is required to change your password.", "danger")
+                    return redirect(url_for("teacher.teacher_profile"))
                 if len(new_pw) < 8:
                     flash("Password must be at least 8 characters.", "danger")
                     return redirect(url_for("teacher.teacher_profile"))
                 pw_hash = hash_password(new_pw)
+                pw_changed = True
                 from app.core.sessions import create_server_session
                 new_sid = create_server_session(
                     "teacher",
@@ -1614,6 +1641,10 @@ def teacher_profile() -> Any:
                     (tid, ch_name, ch_sub, now_str),
                 )
             conn.commit()
+            if pw_changed:
+                from app.core.security import issue_web_session_token, rotate_csrf_token
+                session["teacher_session_token"] = issue_web_session_token("teachers", tid)
+                rotate_csrf_token()
             flash("Faculty profile updated.", "success")
             return redirect(url_for("teacher.teacher_profile"))
 

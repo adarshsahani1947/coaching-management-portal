@@ -137,10 +137,14 @@ def digits_only(val: Any) -> str:
 
 
 def safe_float(val: Any, default: float = 0.0) -> float:
+    import math
     try:
         s = str(val if val is not None else "").strip()
-        return float(s) if s != "" else default
-    except (TypeError, ValueError):
+        if s == "":
+            return default
+        fv = float(s)
+        return fv if math.isfinite(fv) else default
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
@@ -221,7 +225,8 @@ def format_mobile_10(raw: Any) -> str:
 def csv_safe(val: Any) -> str:
     """Prevent CSV / Excel formula injection by quoting cells starting with formula triggers."""
     s = str(val if val is not None else "")
-    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+    stripped = s.lstrip(" ")
+    if s and (s[0] in ("=", "+", "-", "@", "\t", "\r", "\n") or (stripped and stripped[0] in ("=", "+", "-", "@"))):
         return "'" + s
     return s
 
@@ -278,8 +283,6 @@ def mask_aadhaar_value(nid: Any, gender: Any = None) -> str:
     s = digits_only(str(nid or ""))
     if not s:
         return "" if gender is not None else "-"
-    if gender is not None and not _is_female_gender_str(gender):
-        return format_aadhaar_grouped(s)
     if len(s) >= 4:
         return f"**** **** {s[-4:]}"
     return "**** **** ****"
@@ -351,7 +354,7 @@ def safe_student_contact(
     if field == "email":
         return mask_email_value(val) if must_mask else val
     if field == "national_id":
-        return mask_aadhaar_value(val) if must_mask else format_aadhaar_grouped(val)
+        return format_aadhaar_grouped(val) if unmask else mask_aadhaar_value(val)
     return val
 
 
@@ -1204,7 +1207,18 @@ def collect_fee_payment(
 
     cfg = get_institute_config()
     prefix = "".join(ch.upper() for ch in (cfg.get("INSTITUTE_NAME") or "AS") if ch.isalnum())[:4] or "AS"
-    single_rcpt = (receipt_no or "").strip() or f"{prefix}-{now.strftime('%Y%m%d%H%M%S')}-{student_id}"
+    custom_rcpt = (receipt_no or "").strip()
+    if custom_rcpt:
+        clash = conn.execute(
+            "SELECT student_id FROM fees WHERE receipt_no = ? AND student_id != ? LIMIT 1",
+            (custom_rcpt, int(student_id)),
+        ).fetchone()
+        if clash:
+            return False, f"Receipt number '{custom_rcpt}' is already assigned to another student.", []
+        single_rcpt = custom_rcpt
+    else:
+        import secrets as _rcpt_sec
+        single_rcpt = f"{prefix}-{now.strftime('%Y%m%d%H%M%S')}-{student_id}-{_rcpt_sec.token_hex(2).upper()}"
     group_id = f"GRP-{single_rcpt}"
     covered_str = ", ".join(periods)
     coll_role = "teacher" if (teacher_id or str(actor_role).lower() == "teacher") else "admin"
@@ -2437,17 +2451,23 @@ def review_marks_change_request(
                 old_lbl, str(final_m), clean_note or f"Approved Request #{request_id}", actor_name, now_str,
             ),
         )
-        conn.execute(
-            "UPDATE marks_change_requests SET status='Approved', admin_note=?, resolved_by=?, resolved_at=? WHERE id=?",
+        cur_req = conn.execute(
+            "UPDATE marks_change_requests SET status='Approved', admin_note=?, resolved_by=?, resolved_at=? WHERE id=? AND status NOT IN ('Approved','Rejected')",
             (clean_note or f"Updated marks to {final_m:g}", actor_name, now_str, int(request_id)),
         )
+        if cur_req.rowcount != 1:
+            conn.rollback()
+            return False, f"Request #{request_id} has already been resolved."
         conn.commit()
         return True, f"Approved request #{request_id} and updated marks to {final_m:g} (logged in audit trail)."
 
-    conn.execute(
-        "UPDATE marks_change_requests SET status='Rejected', admin_note=?, resolved_by=?, resolved_at=? WHERE id=?",
+    cur_rej = conn.execute(
+        "UPDATE marks_change_requests SET status='Rejected', admin_note=?, resolved_by=?, resolved_at=? WHERE id=? AND status NOT IN ('Approved','Rejected')",
         (clean_note or "Rejected after verification.", actor_name, now_str, int(request_id)),
     )
+    if cur_rej.rowcount != 1:
+        conn.rollback()
+        return False, f"Request #{request_id} has already been resolved."
     conn.commit()
     return True, f"Marked request #{request_id} as Rejected."
 
@@ -2583,19 +2603,8 @@ def build_marks_sheet(
             ).fetchall()
         ]
         if not subjects:
-            # Fallback: allow active teacher if no per-subject teacher assignments exist yet
-            total_assigned = conn.execute(
-                "SELECT COUNT(*) FROM exam_subjects WHERE exam_id = ? AND assigned_teacher_id IS NOT NULL",
-                (int(exam_id),),
-            ).fetchone()[0]
-            if total_assigned == 0:
-                subjects = [
-                    dict(r)
-                    for r in conn.execute(
-                        "SELECT * FROM exam_subjects WHERE exam_id = ? ORDER BY sort_order ASC, exam_date ASC, id ASC",
-                        (int(exam_id),),
-                    ).fetchall()
-                ]
+            # Fail closed: teachers only access subjects explicitly assigned to them
+            subjects = []
     else:
         subjects = [
             dict(r)
@@ -2680,11 +2689,25 @@ def save_marks_entries(
     sub_date = str(subject["exam_date"] or exam["exam_date"] or "").strip()[:10]
     now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
     is_admin = actor_role.lower() == "admin"
+    if not is_admin:
+        if int(exam["results_published"] or 0) == 1:
+            return False, "Marks entry is locked because exam results are already published.", 403, 0
+        if teacher_id:
+            assigned_sub = (subject["assigned_teacher_id"] is not None and int(subject["assigned_teacher_id"]) == int(teacher_id))
+            if not assigned_sub:
+                tsa_row = conn.execute(
+                    "SELECT 1 FROM teacher_subject_assignments WHERE exam_id = ? AND subject_id = ? AND teacher_id = ?",
+                    (int(exam_id), int(subject_id), int(teacher_id)),
+                ).fetchone()
+                assigned_sub = bool(tsa_row)
+            if not assigned_sub:
+                return False, "You are not assigned to enter marks for this subject.", 403, 0
+    eligible_ids = {int(s["id"]) for s in get_exam_eligible_students(conn, dict(exam))}
     saved = 0
 
     for entry in entries:
         sid = int(entry.get("student_id") or 0)
-        if not sid:
+        if not sid or (eligible_ids and sid not in eligible_ids):
             continue
         stu = conn.execute("SELECT id, name, school_class FROM students WHERE id = ?", (sid,)).fetchone()
         if not stu:
@@ -2928,9 +2951,9 @@ def get_teacher_permissions(conn: Any, teacher_id: int) -> Dict[str, bool]:
     out: Dict[str, bool] = {}
     for k, _ in TEACHER_PERMISSION_FIELDS:
         val = rd.get(k)
-        out[k] = bool(int(val if val is not None else 1))
+        out[k] = bool(int(val if val is not None else 0))
     raw_mt = rd.get("can_manage_mock_tests")
-    out["can_manage_mock_tests"] = bool(int(raw_mt)) if raw_mt is not None else bool(int(rd.get("can_manage_exams") or 1))
+    out["can_manage_mock_tests"] = bool(int(raw_mt)) if raw_mt is not None else bool(int(rd.get("can_manage_exams") or 0))
     return out
 
 
@@ -2966,15 +2989,42 @@ def toggle_fee_period_status(
     pay_dt = now.strftime("%Y-%m-%d")
 
     if action_type == "clear_unpaid":
+        is_admin = str(actor_role or "").strip().lower() == "admin" and not teacher_id
+        cleared_paid: List[str] = []
         for my in periods:
-            conn.execute("DELETE FROM fees WHERE student_id = ? AND month_year = ?", (int(student_id), my))
+            if not is_admin:
+                conn.execute(
+                    "DELETE FROM fees WHERE student_id = ? AND month_year = ? AND COALESCE(status,'') <> 'Paid'",
+                    (int(student_id), my),
+                )
+            else:
+                paid_row = conn.execute(
+                    "SELECT id, receipt_no, amount FROM fees WHERE student_id = ? AND month_year = ? AND status = 'Paid'",
+                    (int(student_id), my),
+                ).fetchone()
+                if paid_row:
+                    cleared_paid.append(f"{my} (rcpt={paid_row['receipt_no']}, amt={paid_row['amount']})")
+                conn.execute("DELETE FROM fees WHERE student_id = ? AND month_year = ?", (int(student_id), my))
+        if cleared_paid:
+            try:
+                from app.core.audit.service import record_audit_event
+                record_audit_event(
+                    "fee_paid_row_cleared",
+                    actor_role="admin",
+                    actor_name=actor_name,
+                    target_type="student",
+                    target_id=str(student_id),
+                    summary=f"Cleared Paid fee row(s) for {stu['name']}: {', '.join(cleared_paid)}",
+                )
+            except Exception:
+                pass
         if teacher_id:
             conn.execute(
                 "INSERT INTO teacher_activity_log (teacher_id, action_type, detail, created_at) VALUES (?, 'CLEAR_FEE', ?, ?)",
-                (int(teacher_id), f"Cleared fee for {stu['name']} ({', '.join(periods)})", now_str),
+                (int(teacher_id), f"Cleared non-paid fee status for {stu['name']} ({', '.join(periods)})", now_str),
             )
         conn.commit()
-        return True, f"Cleared fee payment for {stu['name']} ({', '.join(periods)})."
+        return True, f"Cleared fee status for {stu['name']} ({', '.join(periods)})."
 
     note_txt = (notes or "Not Attending / Break").strip()[:180]
     for my in periods:

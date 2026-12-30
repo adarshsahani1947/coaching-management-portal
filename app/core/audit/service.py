@@ -27,14 +27,30 @@ def _client_ip() -> str:
     return (request.remote_addr or "unknown")[:64]
 
 
-def _redact_metadata(data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    if not data:
+def _redact_metadata(data: Optional[Dict[str, Any]], _depth: int = 0) -> Dict[str, Any]:
+    if not data or _depth > 4:
         return {}
-    blocked = {"password", "password_hash", "new_password", "otp", "token", "secret", "csrf_token", "master_key", "authorization"}
+    blocked = {
+        "password", "password_hash", "old_password", "current_password", "new_password",
+        "confirm_password", "otp", "otp_code", "token", "active_session_token", "session_id",
+        "verify_token", "secret", "secret_enc", "pending_secret_enc", "mfa_secret", "mfa_secret_enc",
+        "recovery_hashes_json", "csrf_token", "_csrf_token", "master_key", "authorization",
+        "cookie", "api_key", "api_key_enc", "ai_api_key", "ai_api_key_enc", "smtp_pass",
+        "sms_api_key", "twilio_auth_token", "code_hash", "code_salt", "national_id", "aadhaar",
+    }
     out: Dict[str, Any] = {}
     for k, v in data.items():
-        if str(k).lower() in blocked:
+        kl = str(k).lower()
+        if kl in blocked or any(tok in kl for tok in ("password", "secret_enc", "api_key", "token_hash", "auth_token")):
             out[k] = "[REDACTED]"
+        elif isinstance(v, dict):
+            out[k] = _redact_metadata(v, _depth + 1)
+        elif isinstance(v, list):
+            out[k] = [
+                _redact_metadata(item, _depth + 1) if isinstance(item, dict)
+                else (redact_aadhaar_from_text(item)[:200] if isinstance(item, str) else item)
+                for item in v[:30]
+            ]
         elif isinstance(v, str):
             out[k] = redact_aadhaar_from_text(v)[:400]
         else:

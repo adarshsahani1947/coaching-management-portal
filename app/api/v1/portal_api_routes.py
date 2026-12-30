@@ -17,7 +17,7 @@ from flask import Blueprint, jsonify, request
 
 from app.core.decorators import feature_required, get_current_actor, roles_required
 from app.core.features import get_feature_bool_map
-from app.core.security import api_ok
+from app.core.security import api_ok, is_rate_limited
 from app.database.schema import get_db_connection
 from app.services.pagination import (
     PaginationParams,
@@ -33,12 +33,33 @@ def _std_page_response(result: Any) -> Any:
     return jsonify({"ok": True, "data": serialize_pagination(result), "error": None})
 
 
+def _teacher_scope_clause(conn: Any, teacher_id: int, params: List[Any], *, alias: str = "") -> str:
+    pfx = f"{alias}." if alias else ""
+    assigned = conn.execute(
+        "SELECT school_class, batch FROM class_teacher_assignments WHERE teacher_id = ?",
+        (teacher_id,),
+    ).fetchall()
+    if not assigned:
+        return "1=0"
+    or_cls = []
+    for a in assigned:
+        if a["batch"]:
+            or_cls.append(f"(LOWER({pfx}school_class) = LOWER(?) AND LOWER({pfx}batch) = LOWER(?))")
+            params.extend([a["school_class"], a["batch"]])
+        else:
+            or_cls.append(f"LOWER({pfx}school_class) = LOWER(?)")
+            params.append(a["school_class"])
+    return "(" + " OR ".join(or_cls) + ")"
+
+
 # ------------------------------------------------------------------------------
 # Standardized Paginated Collection Endpoints
 # ------------------------------------------------------------------------------
 @api_v1_ext_bp.route("/students")
 @roles_required("admin", "teacher")
 def api_list_students() -> Any:
+    if is_rate_limited("api_v1_students", max_attempts=120, window_sec=60):
+        return jsonify({"ok": False, "error": "Rate limit exceeded."}), 429
     actor = get_current_actor()
     pg = PaginationParams.from_request_args(
         request.args,
@@ -51,23 +72,12 @@ def api_list_students() -> Any:
     conn = get_db_connection()
     try:
         if actor["role"] == "teacher":
-            assigned = conn.execute(
-                "SELECT school_class, batch FROM class_teacher_assignments WHERE teacher_id = ?",
-                (actor["user_id"],),
-            ).fetchall()
-            if not assigned:
+            scope_sql = _teacher_scope_clause(conn, actor["user_id"], params)
+            if scope_sql == "1=0":
                 return _std_page_response(
                     paginate_query(conn, table_sql="students", where_clauses=["1=0"], pagination=pg)
                 )
-            or_cls = []
-            for a in assigned:
-                if a["batch"]:
-                    or_cls.append("(LOWER(school_class) = LOWER(?) AND LOWER(batch) = LOWER(?))")
-                    params.extend([a["school_class"], a["batch"]])
-                else:
-                    or_cls.append("LOWER(school_class) = LOWER(?)")
-                    params.append(a["school_class"])
-            clauses.append("(" + " OR ".join(or_cls) + ")")
+            clauses.append(scope_sql)
 
         apply_filters(
             clauses,
@@ -75,7 +85,7 @@ def api_list_students() -> Any:
             filters=request.args,
             allowed_filters={"school_class": "school_class", "batch": "batch", "status": "status", "stream": "stream"},
             search=pg.search,
-            search_columns=("name", "admission_number", "roll_number", "phone"),
+            search_columns=("name", "admission_number", "roll_number"),
         )
         res = paginate_query(
             conn,
@@ -104,6 +114,8 @@ def api_list_students() -> Any:
 @api_v1_ext_bp.route("/teachers")
 @roles_required("admin", "developer")
 def api_list_teachers() -> Any:
+    if is_rate_limited("api_v1_teachers", max_attempts=120, window_sec=60):
+        return jsonify({"ok": False, "error": "Rate limit exceeded."}), 429
     pg = PaginationParams.from_request_args(
         request.args,
         allowed_sort_fields=("id", "full_name", "subject", "status"),
@@ -118,7 +130,7 @@ def api_list_teachers() -> Any:
         filters=request.args,
         allowed_filters={"status": "status", "subject": "subject"},
         search=pg.search,
-        search_columns=("full_name", "username", "subject", "email"),
+        search_columns=("full_name", "username", "subject"),
     )
     conn = get_db_connection()
     try:
@@ -142,6 +154,8 @@ def api_list_teachers() -> Any:
 @roles_required("admin", "teacher", "student")
 def api_list_fees() -> Any:
     """Strictly denies Developer role from accessing financial records."""
+    if is_rate_limited("api_v1_fees", max_attempts=120, window_sec=60):
+        return jsonify({"ok": False, "error": "Rate limit exceeded."}), 429
     actor = get_current_actor()
     pg = PaginationParams.from_request_args(
         request.args,
@@ -157,8 +171,15 @@ def api_list_fees() -> Any:
             clauses.append("student_id = ?")
             params.append(actor["user_id"])
         elif actor["role"] == "teacher":
-            clauses.append("student_id IN (SELECT id FROM students WHERE school_class IN (SELECT school_class FROM class_teacher_assignments WHERE teacher_id = ?))")
-            params.append(actor["user_id"])
+            from app.services.portal_helpers import get_teacher_permissions
+            if not get_teacher_permissions(conn, actor["user_id"]).get("can_update_fees"):
+                return jsonify({"ok": False, "error": "Permission required: can_update_fees."}), 403
+            sub_params: List[Any] = []
+            scope_sql = _teacher_scope_clause(conn, actor["user_id"], sub_params)
+            if scope_sql == "1=0":
+                return _std_page_response(paginate_query(conn, table_sql="fees", where_clauses=["1=0"], pagination=pg))
+            clauses.append(f"student_id IN (SELECT id FROM students WHERE {scope_sql})")
+            params.extend(sub_params)
         apply_filters(
             clauses,
             params,
@@ -189,6 +210,8 @@ def api_list_fees() -> Any:
 @api_v1_ext_bp.route("/attendance")
 @roles_required("admin", "teacher", "student")
 def api_list_attendance() -> Any:
+    if is_rate_limited("api_v1_attendance", max_attempts=120, window_sec=60):
+        return jsonify({"ok": False, "error": "Rate limit exceeded."}), 429
     actor = get_current_actor()
     pg = PaginationParams.from_request_args(
         request.args,
@@ -204,8 +227,12 @@ def api_list_attendance() -> Any:
             clauses.append("student_id = ?")
             params.append(actor["user_id"])
         elif actor["role"] == "teacher":
-            clauses.append("student_id IN (SELECT id FROM students WHERE school_class IN (SELECT school_class FROM class_teacher_assignments WHERE teacher_id = ?))")
-            params.append(actor["user_id"])
+            sub_params: List[Any] = []
+            scope_sql = _teacher_scope_clause(conn, actor["user_id"], sub_params)
+            if scope_sql == "1=0":
+                return _std_page_response(paginate_query(conn, table_sql="attendance", where_clauses=["1=0"], pagination=pg))
+            clauses.append(f"student_id IN (SELECT id FROM students WHERE {scope_sql})")
+            params.extend(sub_params)
         apply_filters(
             clauses,
             params,
@@ -235,6 +262,9 @@ def api_list_attendance() -> Any:
 @roles_required("admin", "teacher", "student")
 @feature_required("live_examinations")
 def api_list_exams() -> Any:
+    if is_rate_limited("api_v1_exams", max_attempts=120, window_sec=60):
+        return jsonify({"ok": False, "error": "Rate limit exceeded."}), 429
+    actor = get_current_actor()
     pg = PaginationParams.from_request_args(
         request.args,
         allowed_sort_fields=("id", "name", "exam_date", "status"),
@@ -243,16 +273,25 @@ def api_list_exams() -> Any:
     )
     clauses: List[str] = []
     params: List[Any] = []
-    apply_filters(
-        clauses,
-        params,
-        filters=request.args,
-        allowed_filters={"status": "status", "academic_session": "academic_session"},
-        search=pg.search,
-        search_columns=("name", "exam_type", "target_class"),
-    )
     conn = get_db_connection()
     try:
+        if actor["role"] == "student":
+            stu = conn.execute("SELECT school_class FROM students WHERE id = ?", (actor["user_id"],)).fetchone()
+            s_cls = str(stu["school_class"] or "").strip() if stu else ""
+            clauses.append("(LOWER(COALESCE(target_class,'')) IN ('', 'all') OR LOWER(COALESCE(target_class,'')) = LOWER(?))")
+            params.append(s_cls)
+            clauses.append("COALESCE(status,'') <> 'Draft'")
+        elif actor["role"] == "teacher":
+            clauses.append("(id IN (SELECT exam_id FROM exam_subjects WHERE assigned_teacher_id = ?) OR id IN (SELECT exam_id FROM teacher_subject_assignments WHERE teacher_id = ?) OR LOWER(COALESCE(target_class,'')) IN (SELECT LOWER(school_class) FROM class_teacher_assignments WHERE teacher_id = ?))")
+            params.extend([actor["user_id"], actor["user_id"], actor["user_id"]])
+        apply_filters(
+            clauses,
+            params,
+            filters=request.args,
+            allowed_filters={"status": "status", "academic_session": "academic_session"},
+            search=pg.search,
+            search_columns=("name", "exam_type", "target_class"),
+        )
         res = paginate_query(
             conn,
             table_sql="exams",
@@ -272,6 +311,8 @@ def api_list_exams() -> Any:
 @api_v1_ext_bp.route("/results")
 @roles_required("admin", "teacher", "student")
 def api_list_results() -> Any:
+    if is_rate_limited("api_v1_results", max_attempts=120, window_sec=60):
+        return jsonify({"ok": False, "error": "Rate limit exceeded."}), 429
     actor = get_current_actor()
     pg = PaginationParams.from_request_args(
         request.args,
@@ -310,6 +351,8 @@ def api_list_results() -> Any:
 @api_v1_ext_bp.route("/audit-logs")
 @roles_required("admin", "developer")
 def api_list_audit_logs() -> Any:
+    if is_rate_limited("api_v1_audit", max_attempts=60, window_sec=60):
+        return jsonify({"ok": False, "error": "Rate limit exceeded."}), 429
     pg = PaginationParams.from_request_args(
         request.args,
         allowed_sort_fields=("id", "created_at_utc", "event_type", "actor_role"),
@@ -352,6 +395,8 @@ def api_list_audit_logs() -> Any:
 @roles_required("developer", "admin")
 def api_developer_metrics() -> Any:
     """Operational diagnostics ONLY — zero financial totals or student PII."""
+    if is_rate_limited("api_v1_metrics", max_attempts=30, window_sec=60):
+        return jsonify({"ok": False, "error": "Rate limit exceeded."}), 429
     from app.core.cache import ttl_stats
     from app.core.sessions import get_active_session_count
     from app.version import APP_VERSION

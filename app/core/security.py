@@ -125,6 +125,10 @@ def is_api_request() -> bool:
 def is_safe_redirect(target: str) -> bool:
     if not target:
         return False
+    if "\\" in target or "\r" in target or "\n" in target or "\x00" in target:
+        return False
+    if target.startswith("//"):
+        return False
     parts = urlsplit(target)
     return not parts.scheme and not parts.netloc and target.startswith("/")
 
@@ -162,8 +166,8 @@ MAX_LOCKOUT_SECONDS = 120
 
 
 def is_rate_limited_with_remaining(scope: str, max_attempts: int = 20, window_sec: int = 120) -> Tuple[bool, int]:
-    """Rate limit helper returning `(is_limited, remaining_seconds)` capped to `window_sec`."""
-    win = max(10, min(MAX_LOCKOUT_SECONDS, int(window_sec or 120)))
+    """Rate limit helper returning `(is_limited, remaining_seconds)` honoring requested `window_sec`."""
+    win = max(10, min(3600, int(window_sec or 120)))
     key = f"{scope}:{request.remote_addr or 'local'}"
     now_ts = time.time()
     if len(_RATE_BUCKETS) > 2000:
@@ -333,7 +337,7 @@ def clear_web_role_session(role: str) -> None:
         except Exception:
             pass
     prefixes = {
-        "admin": ("admin_logged_in", "admin_id", "admin_username", "admin_name", "admin_session_token", "admin_last_activity", "admin_sid", "pending_admin_mfa"),
+        "admin": ("admin_logged_in", "admin_id", "admin_username", "admin_name", "admin_session_token", "admin_last_activity", "admin_sid", "pending_admin_mfa", "emergency_grant_uid", "emergency_grant_exp"),
         "teacher": ("teacher_id", "teacher_username", "teacher_name", "teacher_session_token", "teacher_last_activity", "teacher_sid", "teacher_pending"),
         "student": ("student_id", "student_username", "student_name", "student_session_token", "student_last_activity", "student_sid", "student_pending", "pending_reg_id"),
         "developer": ("developer_logged_in", "developer_id", "developer_username", "developer_name", "developer_session_token", "developer_last_activity", "developer_sid", "dev_logs_unlocked"),
@@ -346,6 +350,8 @@ _TABLE_TO_ROLE = {v: k for k, v in ROLE_TABLE_MAP.items()}
 
 
 def issue_web_session_token(table: str, user_id: int) -> str:
+    if table not in ROLE_TABLE_MAP.values():
+        raise ValueError(f"Invalid session table: {table}")
     token = py_secrets.token_urlsafe(32)
     now_ts = time.time()
     conn = get_db_connection()
@@ -359,14 +365,11 @@ def issue_web_session_token(table: str, user_id: int) -> str:
         conn.close()
     role = _TABLE_TO_ROLE.get(table)
     if role:
-        try:
-            from app.core.sessions import create_server_session
-            ua = (request.headers.get("User-Agent") or "") if request else ""
-            ip = (request.remote_addr or "") if request else ""
-            sid = create_server_session(role, int(user_id), ip_addr=ip, user_agent=ua)
-            session[f"{role}_sid"] = sid
-        except Exception:
-            pass
+        from app.core.sessions import create_server_session
+        ua = (request.headers.get("User-Agent") or "") if request else ""
+        ip = (request.remote_addr or "") if request else ""
+        sid = create_server_session(role, int(user_id), ip_addr=ip, user_agent=ua)
+        session[f"{role}_sid"] = sid
     return token
 
 

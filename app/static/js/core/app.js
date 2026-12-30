@@ -21,7 +21,14 @@
       var method = (init.method || 'GET').toUpperCase();
       if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
         var url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
-        var sameOrigin = !url || url.startsWith('/') || url.startsWith(window.location.origin);
+        var sameOrigin = true;
+        if (url) {
+          try {
+            sameOrigin = new URL(url, window.location.origin).origin === window.location.origin;
+          } catch (e) {
+            sameOrigin = false;
+          }
+        }
         if (sameOrigin) {
           var token = getCsrfToken();
           if (token) {

@@ -339,6 +339,9 @@ def exam_scan_offline_pack() -> Any:
     is_admin, is_teacher, _auth_ok = _check_scanner_auth()
     if not _auth_ok:
         return jsonify({"ok": False, "error": "Authentication required."}), 401
+    from app.core.security import is_rate_limited
+    if is_rate_limited("exam_scan_offline_pack", max_attempts=20, window_sec=60):
+        return jsonify({"ok": False, "error": "Too many offline pack downloads. Please wait."}), 429
 
     exam_id = request.args.get("exam_id", type=int)
     scan_date = (request.args.get("date") or now_in_timezone().strftime("%Y-%m-%d")).strip()[:10]
@@ -407,6 +410,9 @@ def exam_scan_sync_batch() -> Any:
     is_admin, is_teacher, _auth_ok = _check_scanner_auth()
     if not _auth_ok:
         return jsonify({"ok": False, "error": "Authentication required."}), 401
+    from app.core.security import is_rate_limited
+    if is_rate_limited("exam_scan_sync_batch", max_attempts=30, window_sec=60):
+        return jsonify({"ok": False, "error": "Too many sync requests. Please wait."}), 429
 
     payload = request.get_json(silent=True) or {}
     scans = payload.get("scans") or []

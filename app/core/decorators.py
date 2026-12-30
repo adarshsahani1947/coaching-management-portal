@@ -19,6 +19,7 @@ from app.core.security import (
     is_api_request,
     verify_csrf_for_request,
 )
+from app.database.schema import get_db_connection
 
 
 def _resolve_request_context() -> Dict[str, Any]:
@@ -35,6 +36,17 @@ def _resolve_request_context() -> Dict[str, Any]:
         if role == "teacher" and session.get("teacher_pending"):
             g._as_auth_ctx = ctx
             return ctx
+        if role in ("teacher", "student"):
+            conn = get_db_connection()
+            try:
+                row = conn.execute(f"SELECT status FROM {tbl} WHERE id = ?", (int(uid),)).fetchone()  # nosec B608
+            except Exception:
+                row = None
+            finally:
+                conn.close()
+            if not row or str(row["status"] or "") not in ("Active", "Pending" if role == "student" else "Active"):
+                g._as_auth_ctx = ctx
+                return ctx
         name = str(
             session.get(f"{role}_name")
             or session.get(f"{role}_username")

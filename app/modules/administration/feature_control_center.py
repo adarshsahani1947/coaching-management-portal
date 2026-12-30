@@ -16,7 +16,7 @@ from typing import Any, Dict, List
 
 from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
 
-from app.config.feature_catalog import ALL_ROLES, FEATURE_FLAG_MAP, POLICY_DEFINITIONS
+from app.config.feature_catalog import FEATURE_FLAG_MAP, POLICY_DEFINITIONS
 from app.core.audit.service import record_audit_event
 from app.core.authentication.mfa import begin_mfa_enrollment, confirm_mfa_enrollment, disable_mfa, get_mfa_status
 from app.core.decorators import get_current_actor, roles_required
@@ -27,19 +27,22 @@ control_bp = Blueprint("control_center", __name__)
 
 
 def _validate_policy_value(spec: Dict[str, Any], raw: Any) -> str:
+    import math
     ptype = spec.get("type", "str")
     if ptype == "bool":
         return "1" if str(raw).strip().lower() in ("1", "true", "on", "yes") else "0"
     if ptype == "int":
         try:
-            v = int(float(raw))
-        except (TypeError, ValueError):
+            fv = float(raw)
+            v = int(fv) if math.isfinite(fv) else int(spec["default"])
+        except (TypeError, ValueError, OverflowError):
             v = int(spec["default"])
         return str(max(int(spec.get("min", 0)), min(int(spec.get("max", 99999)), v)))
     if ptype == "float":
         try:
-            v = float(raw)
-        except (TypeError, ValueError):
+            fv = float(raw)
+            v = fv if math.isfinite(fv) else float(spec["default"])
+        except (TypeError, ValueError, OverflowError):
             v = float(spec["default"])
         return str(round(max(float(spec.get("min", 0)), min(float(spec.get("max", 99999)), v)), 2))
     if ptype == "choice":
@@ -51,9 +54,15 @@ def _validate_policy_value(spec: Dict[str, Any], raw: Any) -> str:
 @control_bp.route("/admin/control-center", methods=["GET", "POST"])
 @roles_required("admin")
 def admin_control_center() -> Any:
+    from urllib.parse import urlsplit
+    from app.config.feature_catalog import ALL_ROLES
+    from app.core.authentication.mfa import is_mfa_enabled, verify_mfa_challenge
+    from app.core.security import is_rate_limited, verify_password
+
     actor = get_current_actor()
     admin_name = actor["name"]
     admin_id = int(actor["user_id"])
+    valid_roles = set(ALL_ROLES)
 
     if request.method == "POST":
         action = (request.form.get("action") or "save_flags").strip()
@@ -61,7 +70,8 @@ def admin_control_center() -> Any:
         if action == "toggle_single_flag":
             key = (request.form.get("flag_key") or "").strip()
             enabled = request.form.get("enabled") == "1"
-            roles = request.form.getlist("allowed_roles") or None
+            raw_roles = [r.strip().lower() for r in request.form.getlist("allowed_roles")]
+            roles = [r for r in raw_roles if r in valid_roles] or None
             if key in FEATURE_FLAG_MAP:
                 set_feature_flag(key, enabled, allowed_roles=roles, changed_by=admin_name, changed_role="admin")
                 record_audit_event("feature_flag_updated", actor_role="admin", actor_id=admin_id, actor_name=admin_name, target_type="feature_flag", target_id=key, summary=f"Set '{key}' = {enabled}")
@@ -70,9 +80,8 @@ def admin_control_center() -> Any:
         elif action == "save_all_flags":
             for key, meta in FEATURE_FLAG_MAP.items():
                 enabled = request.form.get(f"flag_{key}") == "1"
-                roles = request.form.getlist(f"roles_{key}")
-                if not roles:
-                    roles = list(meta["allowed_roles"])
+                raw_roles = [r.strip().lower() for r in request.form.getlist(f"roles_{key}")]
+                roles = [r for r in raw_roles if r in valid_roles] or list(meta["allowed_roles"])
                 set_feature_flag(key, enabled, allowed_roles=roles, changed_by=admin_name, changed_role="admin")
             record_audit_event("feature_flags_bulk_saved", actor_role="admin", actor_id=admin_id, actor_name=admin_name, summary="Bulk updated control center feature flags.")
             flash("All feature flags saved and applied across Web and API.", "success")
@@ -95,6 +104,9 @@ def admin_control_center() -> Any:
             return render_template("admin/mfa_setup.html", setup=setup)
 
         elif action == "mfa_confirm":
+            if is_rate_limited("admin_mfa_confirm", max_attempts=10, window_sec=300):
+                flash("Too many MFA confirmation attempts. Please wait a few minutes.", "danger")
+                return redirect(url_for("control_center.admin_control_center"))
             code = (request.form.get("totp_code") or "").strip()
             ok, codes, msg = confirm_mfa_enrollment("admin", admin_id, code)
             if ok:
@@ -103,6 +115,24 @@ def admin_control_center() -> Any:
             flash(msg, "danger")
 
         elif action == "mfa_disable":
+            if is_rate_limited("admin_mfa_disable", max_attempts=10, window_sec=300):
+                flash("Too many attempts. Please wait a few minutes.", "danger")
+                return redirect(url_for("control_center.admin_control_center"))
+            cur_pw = (request.form.get("current_password") or "").strip()
+            totp_code = (request.form.get("totp_code") or "").strip()
+            verified = False
+            if totp_code and is_mfa_enabled("admin", admin_id):
+                verified = verify_mfa_challenge("admin", admin_id, totp_code)
+            elif cur_pw:
+                conn = get_db_connection()
+                try:
+                    arow = conn.execute("SELECT password_hash FROM admins WHERE id = ?", (admin_id,)).fetchone()
+                finally:
+                    conn.close()
+                verified = bool(arow and verify_password(arow["password_hash"], cur_pw))
+            if not verified:
+                flash("Enter your current password or valid 6-digit authenticator code to disable MFA.", "danger")
+                return redirect(url_for("control_center.admin_control_center"))
             disable_mfa("admin", admin_id)
             record_audit_event("admin_mfa_disabled", actor_role="admin", actor_id=admin_id, actor_name=admin_name, summary="Disabled TOTP MFA.")
             flash("MFA disabled for your account.", "warning")
@@ -115,9 +145,14 @@ def admin_control_center() -> Any:
                 provider = "auto"
             model = (request.form.get("ai_model") or "").strip()[:120]
             base_url = (request.form.get("ai_base_url") or "").strip()[:240]
-            if base_url and not (base_url.startswith("https://") or base_url.startswith("http://localhost") or base_url.startswith("http://127.0.0.1")):
-                flash("Custom AI Base URL must use https:// (or localhost).", "danger")
-                return redirect(url_for("control_center.admin_control_center"))
+            if base_url:
+                parsed_u = urlsplit(base_url)
+                host_l = (parsed_u.hostname or "").lower()
+                is_https = parsed_u.scheme.lower() == "https" and bool(host_l)
+                is_local = parsed_u.scheme.lower() == "http" and host_l in ("localhost", "127.0.0.1")
+                if not (is_https or is_local):
+                    flash("Custom AI Base URL must use https:// (or exact localhost/127.0.0.1).", "danger")
+                    return redirect(url_for("control_center.admin_control_center"))
             google_grounding = "1" if request.form.get("ai_google_grounding") == "1" else "0"
             free_open = "1" if request.form.get("ai_free_open_llm") == "1" else "0"
             raw_key = (request.form.get("ai_api_key") or "").strip()

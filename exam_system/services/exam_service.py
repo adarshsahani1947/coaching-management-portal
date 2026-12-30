@@ -8,6 +8,7 @@ the SAME canonical `mock_*` tables powering the live Testbook-grade CBT runner!
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from datetime import datetime, timezone
@@ -254,10 +255,13 @@ def save_exam_questions(
     replace_existing: bool = False,
     source_filename: str = "",
     imported_by: str = "admin",
+    actor_role: str = "admin",
+    actor_id: Optional[int] = None,
     db_path: Optional[str] = None,
 ) -> int:
     init_exam_db(db_path)
     now = _now_iso()
+    eff_role = str(actor_role or "admin").strip().lower() or "admin"
     with exam_db_transaction(db_path, immediate=True) as conn:
         if replace_existing:
             # Detach links cleanly without destroying question rows or historical attempt snapshots
@@ -272,7 +276,17 @@ def save_exam_questions(
                 continue
             pos_m = float(q.get("marks") if q.get("marks") is not None else 4.0)
             neg_m = float(q.get("negative_marks") if q.get("negative_marks") is not None else 0.0)
-            corr = str(q.get("correct_answer") or "").strip().upper() or None
+            corr_keys_raw = q.get("correct_keys")
+            if isinstance(corr_keys_raw, list) and corr_keys_raw:
+                corr_set = {str(c).strip().upper() for c in corr_keys_raw if str(c).strip()}
+            else:
+                corr_s = str(q.get("correct_answer") or "").strip().upper()
+                corr_set = {c.strip() for c in corr_s.split(",") if c.strip()} if corr_s else set()
+            q_type = str(q.get("question_type") or ("multi_mcq" if len(corr_set) > 1 else "single_mcq")).strip().lower()
+            if q_type not in ("single_mcq", "multi_mcq", "match_following", "true_false", "numerical"):
+                q_type = "single_mcq"
+            tbl_en = q.get("table_en_json") or (json.dumps(q["table_en"], ensure_ascii=False) if q.get("table_en") else "")
+            tbl_hi = q.get("table_hi_json") or (json.dumps(q["table_hi"], ensure_ascii=False) if q.get("table_hi") else "")
             q_cur = conn.execute(
                 """
                 INSERT INTO mock_questions (
@@ -280,11 +294,11 @@ def save_exam_questions(
                     explanation_en, explanation_hi, subject, topic, difficulty,
                     pos_marks, neg_marks, image_url, solution_image_url,
                     passage_text, table_en_json, table_hi_json, math_enabled,
-                    status, created_by_role, created_at_utc, updated_at_utc
-                ) VALUES (?, 'single_mcq', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', 'admin', ?, ?)
+                    status, created_by_role, created_by_id, created_at_utc, updated_at_utc
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?, ?)
                 """,
                 (
-                    int(tenant_id), t_en, t_hi,
+                    int(tenant_id), q_type, t_en, t_hi,
                     str(q.get("explanation_en") or q.get("explanation") or "").strip(),
                     str(q.get("explanation_hi") or "").strip(),
                     str(q.get("subject") or "General").strip()[:100],
@@ -294,10 +308,10 @@ def save_exam_questions(
                     str(q.get("image_url") or "").strip(),
                     str(q.get("solution_image_url") or "").strip(),
                     str(q.get("passage_text") or "").strip(),
-                    str(q.get("table_en_json") or "").strip(),
-                    str(q.get("table_hi_json") or "").strip(),
+                    str(tbl_en).strip(),
+                    str(tbl_hi).strip(),
                     1 if bool(q.get("math_enabled")) else 0,
-                    now, now,
+                    eff_role, actor_id, now, now,
                 ),
             )
             qid = int(q_cur.lastrowid)
@@ -314,7 +328,7 @@ def save_exam_questions(
                         str(opt.get("text_en") or opt.get("option_text_en") or opt.get("text") or "").strip(),
                         str(opt.get("text_hi") or opt.get("option_text_hi") or "").strip(),
                         str(opt.get("image_url") or "").strip(),
-                        1 if (corr and ok == corr) else (1 if opt.get("is_correct") else 0),
+                        1 if (ok in corr_set or bool(opt.get("is_correct"))) else 0,
                         oi,
                     ),
                 )

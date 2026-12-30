@@ -41,6 +41,7 @@
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
       <a class="as-btn as-btn-outline" href="{{ url_for('mocktest.manage_console') }}">&larr; Back to Tests</a>
+      <a class="as-btn as-btn-secondary" href="/mocktest/ai-import/load-json">📄 JSON Loader (HTML)</a>
       <a class="as-btn as-btn-outline" href="/mocktest/api/questions/sample-json">⬇ Sample AI JSON</a>
       <a class="as-btn as-btn-outline" href="/mocktest/api/questions/export?format=csv">⬇ Export CSV</a>
       <a class="as-btn as-btn-outline" href="/mocktest/api/questions/export?format=json">⬇ Export JSON</a>
@@ -879,10 +880,14 @@ CRITICAL EXTRACTION RULES:
    - Set "question_type": "match_following".
    - Put the table inside "table_en" (and "table_hi" when applicable) as { "headers": ["List I", "List II"], "rows": [["A. ...", "1. ..."], ...] }.
    - Keep the matching code choices (e.g. "A-2, B-1, C-4, D-3") inside "options".
-4. PASSAGES & SEATING PUZZLES: When multiple sequential questions share an Unseen Passage, Comprehension, DI set, or Seating Arrangement puzzle, copy the EXACT same "passage_en" / "passage_hi" (or "passage_text" using " ||| " between EN and HI) onto every question in that group so the CBT split-pane stays linked.
-5. MATHEMATICAL EXPRESSIONS: Wrap LaTeX math inside $...$ (e.g. "$\\sqrt{x^2 + 1}$", "$\\frac{a}{b}$") and set "math_enabled": true.
-6. ANSWER OPTIONS: Include all options (A, B, C, D — or E if present) and mark the correct option(s) with "is_correct": true. Use "question_type": "multi_mcq" only if multiple options are correct.
-7. EXPLANATION RULE (VERY IMPORTANT — FOLLOW STRICTLY):
+4. PASSAGES, PARAGRAPHS, ESSAYS & SEATING PUZZLES: When a question or group shares an Unseen Passage, Comprehension Paragraph, Essay, Case Study, DI set, or Seating Arrangement puzzle, copy the FULL exact text into "passage_en" / "passage_hi" (or "passage_text" using " ||| " between EN and HI) onto every linked question.
+5. IMAGES & DIAGRAMS: Whenever a question contains an image, diagram, chart, map, or figure, include it in "images": [{ "url": "data:image/png;base64,... OR https://...", "caption": "Exact description of the figure/labels" }] (and "image_url" if single image). Never silently drop figures.
+6. MATHEMATICAL EXPRESSIONS: Wrap LaTeX math inside $...$ (e.g. "$\\sqrt{x^2 + 1}$", "$\\frac{a}{b}$") and set "math_enabled": true.
+7. ANSWER OPTIONS & ANSWERS RULE:
+   - Include all options (A, B, C, D — or E if present) and mark the correct option(s) with "is_correct": true ("question_type": "multi_mcq" only if multiple options are correct).
+   - CASE A — PDF CONTAINS THE ANSWER: Keep the PDF's answer verbatim and set "answer_source": "pdf", "answer_ai_generated": false.
+   - CASE B — PDF DOES NOT CONTAIN THE ANSWER: Solve and provide the best correct answer yourself, set "answer_source": "ai_generated", "answer_ai_generated": true, and add "AI Generated" to "tags".
+8. EXPLANATION RULE (VERY IMPORTANT — FOLLOW STRICTLY):
    - CASE A — PDF HAS AN EXPLANATION / SOLUTION: Copy/adapt it faithfully from the PDF without altering facts, and set:
      "explanation_source": "pdf",
      "explanation_ai_generated": false
@@ -890,7 +895,7 @@ CRITICAL EXTRACTION RULES:
      "explanation_source": "ai_generated",
      "explanation_ai_generated": true,
      and include "AI Generated" in the "tags" array.
-8. DEFAULT MARKS: Use "pos_marks": ${posStr}, "neg_marks": ${negStr} unless the PDF specifies different marks per section/question.
+9. DEFAULT MARKS: Use "pos_marks": ${posStr}, "neg_marks": ${negStr} unless the PDF specifies different marks per section/question.
 
 EXACT JSON SCHEMA EXAMPLE:
 ${schemaExample}`;

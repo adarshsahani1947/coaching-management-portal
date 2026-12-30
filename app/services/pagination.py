@@ -141,8 +141,9 @@ def apply_filters(
             params.append(str(val).strip() if isinstance(val, str) else val)
 
     if search and search_columns:
-        like_pat = f"%{search.strip()}%"
-        or_parts = [f"COALESCE(CAST({col} AS TEXT), '') LIKE ?" for col in search_columns]
+        raw_s = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like_pat = f"%{raw_s}%"
+        or_parts = [f"COALESCE(CAST({col} AS TEXT), '') LIKE ? ESCAPE '\\'" for col in search_columns]
         clauses.append("(" + " OR ".join(or_parts) + ")")
         params.extend([like_pat] * len(search_columns))
 
@@ -208,14 +209,19 @@ def paginate_query(
     clauses = list(where_clauses or ())
     q_params = list(params or ())
 
-    use_cursor = bool(pg.cursor and cursor_column)
+    active_sort_key = validate_sort_field(pg.sort_by, (allowed_sort_map or {}).keys(), default="")
+    active_sort_expr = (allowed_sort_map or {}).get(active_sort_key, default_sort_expr) if active_sort_key else default_sort_expr
+    cursor_aligned = bool(cursor_column and active_sort_expr.split(".")[-1].lower() == cursor_column.split(".")[-1].lower())
+    use_cursor = bool(pg.cursor and cursor_aligned)
     if use_cursor:
-        op = "<" if pg.sort_order == "desc" else ">"
+        eff_dir = "desc" if (pg.sort_order or default_sort_order).strip().lower() == "desc" else "asc"
+        op = "<" if eff_dir == "desc" else ">"
         clauses.append(f"{cursor_column} {op} ?")
         try:
-            q_params.append(int(pg.cursor))  # type: ignore[arg-type]
+            ci = int(pg.cursor)  # type: ignore[arg-type]
+            q_params.append(max(-(2**62), min(2**62, ci)))
         except (TypeError, ValueError):
-            q_params.append(pg.cursor)
+            q_params.append(str(pg.cursor)[:128])
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     order_sql = apply_sorting(

@@ -247,9 +247,9 @@
     if (inp) inp.value = '';
     appendMsg('user', q);
 
-    if (/\b(d\/dx|derivative|integrate)\b/i.test(q) && window.ASMathEngine && typeof window.ASMathEngine.solve === 'function') {
+    if (/\b(d\/dx|derivative|integrate)\b/i.test(q) && window.ASMathEngine && typeof window.ASMathEngine.solveMathQuery === 'function') {
       try {
-        const mRes = window.ASMathEngine.solve(q);
+        const mRes = window.ASMathEngine.solveMathQuery(q);
         if (mRes && mRes.ok && mRes.formatted) {
           appendMsg('bot', mRes.formatted, 'Math Engine • Step-by-Step');
           return;

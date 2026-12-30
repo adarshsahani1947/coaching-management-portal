@@ -22,23 +22,81 @@
 </style>
 <div class="as-card">
   {% for q in exam.questions %}
-  <div class="paper-q-item" style="padding:10px 0;border-bottom:1px solid var(--border-subtle);">
-    <strong>Q{{ q.question_number }}.</strong>
-    {% if q.question_text_en %}{{ q.question_text_en }}{% endif %}
-    {% if q.question_text_hi %}<div style="margin-top:3px;">{{ q.question_text_hi }}</div>{% endif %}
-    <div class="paper-opt-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px;margin-top:6px;">
-      {% for o in q.options %}
-      <div class="paper-opt-item" style="padding:4px 8px;border-radius:6px;background:var(--bg-surface-alt);border:1px solid var(--border-subtle);">
-        <strong>({{ o.option_key }})</strong> {{ o.text_en or o.text_hi }}{% if o.text_en and o.text_hi and o.text_en != o.text_hi %} / {{ o.text_hi }}{% endif %}
+  {% set expl_txt = (q.explanation_en or '') ~ ' ' ~ (q.explanation_hi or '') %}
+  {% set is_ai = '[ai generated]' in expl_txt|lower %}
+  <div class="paper-q-item" style="padding:12px 0;border-bottom:1px solid var(--border-subtle);">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <div>
+        <strong>Q{{ q.question_number }}.</strong>
+        {% if is_staff and is_ai %}
+        <span style="display:inline-block;padding:2px 7px;border-radius:6px;font-size:0.72rem;font-weight:800;background:#f59e0b;color:#fff;margin-left:6px;">🤖 AI Generated</span>
+        {% endif %}
       </div>
+      <span style="font-size:0.78rem;color:#64748b;">+{{ q.marks }} / -{{ q.negative_marks }}</span>
+    </div>
+    {% if q.passage_text %}
+    <div style="background:#f1f5f9;border-left:4px solid #0284c7;padding:8px 12px;border-radius:6px;margin:8px 0;font-size:0.88rem;white-space:pre-wrap;">{{ q.passage_text }}</div>
+    {% endif %}
+    {% if q.question_text_en %}<div style="margin-top:4px;">{{ q.question_text_en }}</div>{% endif %}
+    {% if q.question_text_hi and q.question_text_hi != q.question_text_en %}<div style="margin-top:4px;">{{ q.question_text_hi }}</div>{% endif %}
+    {% if q.table_en_json %}
+    <div class="pp-json-tbl" data-table="{{ q.table_en_json }}" style="overflow-x:auto;margin:8px 0;"></div>
+    {% endif %}
+    {% if q.table_hi_json %}
+    <div class="pp-json-tbl" data-table="{{ q.table_hi_json }}" style="overflow-x:auto;margin:8px 0;"></div>
+    {% endif %}
+    {% if q.image_url and (q.image_url.startswith('https://') or q.image_url.startswith('/') or q.image_url.startswith('data:image/')) %}
+    <div style="margin:8px 0;"><img src="{{ q.image_url }}" alt="Question {{ q.question_number }} figure" style="max-width:100%;max-height:340px;border-radius:6px;border:1px solid #cbd5e1;" /></div>
+    {% endif %}
+    <div class="paper-opt-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px;margin-top:8px;">
+      {% for o in q.options %}
+      {% set corr_flag = is_staff and (o.is_correct or o.option_key == q.correct_answer) %}
+      <label class="paper-opt-item" style="display:flex;align-items:flex-start;gap:7px;padding:7px 9px;border-radius:6px;background:{{ '#f0fdf4' if corr_flag else 'var(--bg-surface-alt)' }};border:1.5px solid {{ '#16a34a' if corr_flag else 'var(--border-subtle)' }};">
+        {% if is_staff %}
+        <input type="{{ 'checkbox' if q.question_type == 'multi_mcq' else 'radio' }}" name="pp_q_{{ q.id }}" {% if corr_flag %}checked{% endif %} disabled style="margin-top:3px;accent-color:#16a34a;" />
+        {% endif %}
+        <span><strong>({{ o.option_key }})</strong> {{ o.text_en or o.text_hi }}{% if o.text_en and o.text_hi and o.text_en != o.text_hi %} / {{ o.text_hi }}{% endif %}</span>
+      </label>
       {% endfor %}
     </div>
-    {% if is_staff and q.correct_answer %}
-    <div style="margin-top:6px;font-size:0.84rem;color:#0f766e;"><strong>Answer:</strong> {{ q.correct_answer }}{% if q.explanation_en or q.explanation_hi %} — {{ q.explanation_en or q.explanation_hi }}{% endif %}</div>
+    {% if is_staff and (q.correct_answer or q.explanation_en or q.explanation_hi or q.solution_image_url) %}
+    <div style="margin-top:8px;padding:8px 10px;border-radius:6px;font-size:0.84rem;color:{{ '#92400e' if is_ai else '#0f766e' }};background:{{ '#fffbeb' if is_ai else '#f0fdfa' }};border:1px solid {{ '#f59e0b' if is_ai else '#99f6e4' }};">
+      <strong>Answer:</strong> {{ q.correct_answer or '-' }}
+      {% if q.explanation_en %}<div style="margin-top:3px;white-space:pre-wrap;">{{ q.explanation_en }}</div>{% endif %}
+      {% if q.explanation_hi and q.explanation_hi != q.explanation_en %}<div style="margin-top:3px;white-space:pre-wrap;">{{ q.explanation_hi }}</div>{% endif %}
+      {% if q.solution_image_url and (q.solution_image_url.startswith('https://') or q.solution_image_url.startswith('/') or q.solution_image_url.startswith('data:image/')) %}
+      <div style="margin-top:6px;"><img src="{{ q.solution_image_url }}" alt="Solution diagram" style="max-width:100%;max-height:240px;border-radius:6px;" /></div>
+      {% endif %}
+    </div>
     {% endif %}
   </div>
   {% else %}
   <p>{{ t('no_records') }}</p>
   {% endfor %}
 </div>
+<script nonce="{{ csp_nonce }}">
+document.querySelectorAll('.pp-json-tbl[data-table]').forEach(function(el) {
+  try {
+    var tbl = JSON.parse(el.getAttribute('data-table') || '{}');
+    var table = document.createElement('table');
+    table.style.cssText = 'width:100%;border-collapse:collapse;font-size:0.86rem;';
+    if (Array.isArray(tbl.headers) && tbl.headers.length) {
+      var thead = document.createElement('thead'), tr = document.createElement('tr');
+      tbl.headers.forEach(function(h) { var th = document.createElement('th'); th.textContent = String(h || ''); th.style.cssText = 'border:1px solid #cbd5e1;padding:6px 9px;background:#e0f2fe;text-align:left;'; tr.appendChild(th); });
+      thead.appendChild(tr); table.appendChild(thead);
+    }
+    if (Array.isArray(tbl.rows)) {
+      var tbody = document.createElement('tbody');
+      tbl.rows.forEach(function(r) {
+        if (!Array.isArray(r)) return;
+        var tr = document.createElement('tr');
+        r.forEach(function(c) { var td = document.createElement('td'); td.textContent = String(c || ''); td.style.cssText = 'border:1px solid #cbd5e1;padding:6px 9px;'; tr.appendChild(td); });
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+    }
+    el.appendChild(table);
+  } catch (e) {}
+});
+</script>
 {% endblock %}

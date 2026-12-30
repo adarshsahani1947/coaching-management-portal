@@ -25,6 +25,8 @@ from flask import Blueprint, Response, flash, jsonify, redirect, render_template
 
 from app.config.settings import get_config_setup_status, get_institute_config, load_secrets, now_in_timezone
 from app.core.authentication.mfa import is_mfa_enabled, verify_mfa_challenge
+import sqlite3
+from app.core.audit.service import record_audit_event
 from app.database.schema import (
     SCHEMA_TABLES,
     get_all_settings,
@@ -43,6 +45,7 @@ from app.core.security import (
     get_csrf_token,
     has_any_other_web_role,
     hash_password,
+    is_rate_limited,
     issue_web_session_token,
     record_bruteforce_failure,
     rotate_csrf_token,
@@ -66,10 +69,18 @@ _DEV_BLOCKED_TABLES = {
     "students",
     "teachers",
     "pending_registrations",
+    "profile_edit_requests",
+    "teacher_edit_requests",
+    "account_deletion_requests",
+    "user_drafts",
+    "auth_rate_limits",
+    "teacher_activity_log",
     "admins",
+    "developers",
     "user_mfa",
     "otp_codes",
     "web_sessions",
+    "active_sessions",
     "sensitive_access_audit",
     "consent_records",
     "privacy_requests",
@@ -83,22 +94,44 @@ _REDACTED_COLS = {
     "active_session_token",
     "token_hash",
     "code_hash",
+    "code_salt",
     "mfa_secret_enc",
     "secret_enc",
+    "pending_secret_enc",
     "recovery_hashes_json",
     "replaced_by_hash",
+    "api_key_enc",
+    "ai_api_key_enc",
     "national_id",
     "national_id_masked",
     "session_id",
     "verify_token",
+    "phone",
+    "emergency_phone",
+    "email",
+    "dob",
+    "father_name",
+    "mother_name",
+    "address_line",
+    "post_office",
+    "police_station",
+    "city_block",
+    "subdivision",
+    "postal_code",
+    "id_doc",
+    "proof_doc",
+    "photo",
+    "ip_addr",
+    "ip_address",
 }
 _SQL_FORBIDDEN_RE = re.compile(
     r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|ATTACH|DETACH|VACUUM|REINDEX|TRIGGER|EXEC|LOAD_EXTENSION)\b|\bREPLACE\s+(?:INTO|OR)\b",
     re.IGNORECASE,
 )
 _SENSITIVE_COL_PAT = (
-    r"(?:password_hash|active_session_token|token_hash|code_hash|mfa_secret_enc|secret_enc|"
-    r"recovery_hashes_json|replaced_by_hash|national_id|session_id|verify_token)"
+    r"(?:password_hash|active_session_token|token_hash|code_hash|code_salt|mfa_secret_enc|secret_enc|"
+    r"pending_secret_enc|recovery_hashes_json|replaced_by_hash|api_key_enc|ai_api_key_enc|"
+    r"national_id|session_id|verify_token|phone|emergency_phone|email|dob|address_line|id_doc|proof_doc|photo|ip_addr|ip_address)"
 )
 _SQL_SENSITIVE_EXPR_RE = re.compile(rf"\b{_SENSITIVE_COL_PAT}\b", re.IGNORECASE)
 _SQL_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
@@ -132,7 +165,8 @@ def _read_tail(filepath: str, limit: int = 200, query: str = "") -> List[str]:
     if not os.path.isfile(filepath):
         return []
     try:
-        lines = open(filepath, "r", encoding="utf-8", errors="replace").readlines()
+        with open(filepath, "r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()
     except OSError:
         return []
     q = (query or "").strip().lower()
@@ -142,7 +176,7 @@ def _read_tail(filepath: str, limit: int = 200, query: str = "") -> List[str]:
 
 
 def _is_logs_authorized() -> bool:
-    return bool(session.get("developer_logged_in") or session.get("dev_logs_unlocked"))
+    return bool(session.get("developer_logged_in") and session.get("developer_id"))
 
 
 def _resolve_master_key() -> str:
@@ -173,7 +207,7 @@ def _run_safe_readonly_sql(conn: Any, sql_raw: str, blocked_tables: set[str] | N
     if first_word == "SELECT" and _SQL_SENSITIVE_EXPR_RE.search(q):
         return {"ok": False, "error": "Aliasing or transforming sensitive credential/PII columns is blocked."}
 
-    blocked_norm = {t.lower() for t in (blocked_tables or set())}
+    blocked_norm = {t.lower() for t in (_DEV_BLOCKED_TABLES if blocked_tables is None else blocked_tables)}
     if first_word == "PRAGMA":
         if "=" in q:
             return {"ok": False, "error": "PRAGMA assignment is blocked in Read-Only mode."}
@@ -202,7 +236,32 @@ def _run_safe_readonly_sql(conn: Any, sql_raw: str, blocked_tables: set[str] | N
             if tbl_name in blocked_norm:
                 return {"ok": False, "error": f"Access to sensitive table '{tbl_name}' is blocked in Developer SQL Explorer."}
 
+    raw_conn = getattr(conn, "_conn", conn)
+
+    def _authorizer(action_code: int, arg1: Any, arg2: Any, db_name: Any, _source: Any) -> int:
+        if action_code == sqlite3.SQLITE_READ:
+            tbl = str(arg1 or "").lower()
+            col = str(arg2 or "").lower()
+            if tbl in blocked_norm:
+                return sqlite3.SQLITE_DENY
+            if col in _REDACTED_COLS:
+                return sqlite3.SQLITE_IGNORE
+            return sqlite3.SQLITE_OK
+        if action_code in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_FUNCTION):
+            return sqlite3.SQLITE_OK
+        if action_code == sqlite3.SQLITE_PRAGMA:
+            pn = str(arg1 or "").lower()
+            if pn in _PRAGMA_ZERO_ARG_ALLOWLIST and arg2 is None:
+                return sqlite3.SQLITE_OK
+            if pn in _PRAGMA_TABLE_ARG_ALLOWLIST and str(arg2 or "").lower() not in blocked_norm:
+                return sqlite3.SQLITE_OK
+            return sqlite3.SQLITE_DENY
+        if action_code == sqlite3.SQLITE_RECURSIVE:
+            return sqlite3.SQLITE_OK
+        return sqlite3.SQLITE_DENY
+
     try:
+        raw_conn.set_authorizer(_authorizer)
         cur = conn.execute(q)
         cols = [d[0] for d in (cur.description or [])]
         raw_rows = cur.fetchmany(50)
@@ -211,13 +270,18 @@ def _run_safe_readonly_sql(conn: Any, sql_raw: str, blocked_tables: set[str] | N
             row_vals = []
             for idx, c in enumerate(cols):
                 val = r[idx]
-                if c.lower() in _REDACTED_COLS and val:
+                if c.lower() in _REDACTED_COLS and val is not None:
                     val = "[REDACTED]"
                 row_vals.append(val)
             safe_rows.append(row_vals)
         return {"ok": True, "columns": cols, "rows": safe_rows, "row_count": len(safe_rows)}
-    except Exception as exc:
-        return {"ok": False, "error": f"SQL error: {exc}"}
+    except Exception:
+        return {"ok": False, "error": "Query blocked by read-only security policy or invalid SQL syntax."}
+    finally:
+        try:
+            raw_conn.set_authorizer(None)
+        except Exception:
+            pass
 
 
 def _build_security_audit(conn: Any) -> List[Dict[str, str]]:
@@ -238,7 +302,7 @@ def _build_security_audit(conn: Any) -> List[Dict[str, str]]:
     })
     checks.append({
         "item": "Private Config Isolation",
-        "status": "PASS" if (cfg_st["secrets_cfg_exists"] or cfg_st["institute_cfg_exists"]) else "INFO",
+        "status": "PASS" if (cfg_st["institute_cfg_exists"] and cfg_st["secrets_cfg_exists"]) else "WARN",
         "detail": f"institute.cfg={'Present' if cfg_st['institute_cfg_exists'] else 'Using defaults'}, secrets.cfg={'Present' if cfg_st['secrets_cfg_exists'] else 'Using env/defaults'}",
     })
     fk_on = conn.execute("PRAGMA foreign_keys").fetchone()[0]
@@ -269,8 +333,11 @@ def developer_login() -> Any:
 
     error = ""
     if request.method == "POST":
+        if is_rate_limited("dev_login_ip", max_attempts=20, window_sec=300):
+            return render_template("developer/login.html", error="Too many login attempts. Please wait a few minutes."), 429
         username = (request.form.get("username") or "").strip()
         password = (request.form.get("password") or "").strip()
+        mfa_code = (request.form.get("mfa_code") or "").strip()
         locked, rem = check_bruteforce_lock("dev_login", username)
         if locked:
             error = f"Too many failed attempts. Locked for {max(1, (rem + 59) // 60)} minute(s)."
@@ -280,6 +347,10 @@ def developer_login() -> Any:
         try:
             dev = conn.execute("SELECT * FROM developers WHERE LOWER(TRIM(username)) = LOWER(?)", (username,)).fetchone()
             if dev and verify_password(dev["password_hash"], password):
+                if is_mfa_enabled("developer", int(dev["id"]), conn=conn):
+                    if not mfa_code or not verify_mfa_challenge("developer", int(dev["id"]), mfa_code):
+                        record_bruteforce_failure("dev_login", username)
+                        return render_template("developer/login.html", error="Valid 6-digit Developer MFA code or recovery code is required."), 401
                 clear_bruteforce_failures("dev_login", username)
                 if not has_any_other_web_role(except_role="developer"):
                     rotate_csrf_token()
@@ -296,6 +367,7 @@ def developer_login() -> Any:
                 session["developer_session_token"] = tok
                 session["developer_last_activity"] = time.time()
                 log_app(f"Developer login: {dev['username']}")
+                record_audit_event("developer_login", actor_role="developer", actor_id=int(dev["id"]), actor_name=dev["username"], summary="Developer authenticated.")
                 return redirect(url_for("developer.developer_console"))
             record_bruteforce_failure("dev_login", username)
             error = "Invalid Developer credentials."
@@ -305,8 +377,8 @@ def developer_login() -> Any:
     return render_template("developer/login.html", error=error)
 
 
-@developer_bp.route("/developer/logout")
-@developer_bp.route("/coder/logout")
+@developer_bp.route("/developer/logout", methods=["GET", "POST"])
+@developer_bp.route("/coder/logout", methods=["GET", "POST"])
 def developer_logout() -> Any:
     did = session.get("developer_id")
     if did:
@@ -322,6 +394,14 @@ def developer_logout() -> Any:
 @developer_required
 def developer_console() -> Any:
     if request.args.get("close_bridge") == "1" and session.get("admin_logged_in"):
+        grant_uid = str(session.get("emergency_grant_uid") or "")
+        if grant_uid:
+            gconn = get_db_connection()
+            try:
+                gconn.execute("UPDATE emergency_access_grants SET revoked = 1 WHERE grant_uid = ?", (grant_uid,))
+                gconn.commit()
+            finally:
+                gconn.close()
         aid = session.get("admin_id")
         if aid:
             clear_web_db_token("admins", int(aid))
@@ -332,6 +412,15 @@ def developer_console() -> Any:
     sql_result: Dict[str, Any] | None = None
     sql_query = (request.form.get("sql_query") or "").strip() if request.method == "POST" else ""
     integrity_report = ""
+
+    def _require_dev_mfa_if_enabled(conn_obj: Any, action_label: str) -> bool:
+        if not is_mfa_enabled("developer", did, conn=conn_obj):
+            return True
+        code = (request.form.get("mfa_code") or "").strip()
+        if not code or not verify_mfa_challenge("developer", did, code):
+            flash(f"Developer MFA verification code is required for {action_label}.", "danger")
+            return False
+        return True
 
     conn = get_db_connection()
     try:
@@ -347,9 +436,7 @@ def developer_console() -> Any:
                     reason = "Audited developer diagnostics"
                 dev_mfa_ok = 0
                 if is_mfa_enabled("developer", did, conn=conn):
-                    mfa_code = (request.form.get("mfa_code") or "").strip()
-                    if not mfa_code or not verify_mfa_challenge("developer", did, mfa_code):
-                        flash("Developer MFA verification code is required to open the Principal Bridge.", "danger")
+                    if not _require_dev_mfa_if_enabled(conn, "Principal Bridge"):
                         return redirect(url_for("developer.developer_console"))
                     dev_mfa_ok = 1
                 adm = conn.execute("SELECT * FROM admins ORDER BY id ASC LIMIT 1").fetchone()
@@ -368,11 +455,24 @@ def developer_console() -> Any:
                     (grant_uid, did, aid, reason[:240], dev_mfa_ok, exp_ts, _dt.now(_tz.utc).strftime("%Y-%m-%dT%H:%M:%SZ")),
                 )
                 conn.commit()
-                if is_mfa_enabled("admin", aid, conn=conn) and not dev_mfa_ok:
+                record_audit_event(
+                    "developer_principal_bridge",
+                    actor_role="developer",
+                    actor_id=did,
+                    actor_name=dev_user,
+                    target_type="admin",
+                    target_id=aid,
+                    summary=f"Emergency bridge {grant_uid} requested: {reason[:160]}",
+                    metadata={"grant_uid": grant_uid, "dev_mfa_verified": dev_mfa_ok},
+                )
+                # Always require independent Admin MFA verification if enabled on the target Admin account
+                if is_mfa_enabled("admin", aid, conn=conn):
                     session["pending_admin_mfa"] = {
                         "admin_id": aid,
                         "username": adm["username"],
                         "confirm_takeover": False,
+                        "emergency_grant_uid": grant_uid,
+                        "emergency_grant_exp": exp_ts,
                         "exp": time.time() + 300,
                     }
                     log_app(f"AUDITED EMERGENCY GRANT {grant_uid}: Developer {dev_user} redirected to Admin MFA verification.")
@@ -392,6 +492,8 @@ def developer_console() -> Any:
                 return redirect(url_for("admin.admin_dashboard"))
 
             if action == "add_developer":
+                if not _require_dev_mfa_if_enabled(conn, "adding a developer"):
+                    return redirect(url_for("developer.developer_console"))
                 new_u = (request.form.get("username") or "").strip()
                 new_p = (request.form.get("password") or "").strip()
                 new_n = (request.form.get("full_name") or "").strip() or new_u
@@ -406,6 +508,7 @@ def developer_console() -> Any:
                         (new_u, hash_password(new_p), new_n, new_e, now_str, now_str),
                     )
                     conn.commit()
+                    record_audit_event("developer_created", actor_role="developer", actor_id=did, actor_name=dev_user, target_type="developer", target_id=new_u, summary=f"Created developer account @{new_u}")
                     log_app(f"Developer {dev_user} created developer account '{new_u}'.")
                     flash(f"Added developer account '@{new_u}'.", "success")
                 return redirect(url_for("developer.developer_console"))
@@ -413,28 +516,42 @@ def developer_console() -> Any:
             if action == "update_profile":
                 new_name = (request.form.get("full_name") or "").strip() or "System Developer"
                 new_pw = (request.form.get("new_password") or "").strip()
-                if new_pw and len(new_pw) < 8:
-                    flash("Developer password must be at least 8 characters.", "danger")
-                    return redirect(url_for("developer.developer_console"))
-                if new_pw and len(new_pw) >= 8:
+                cur_pw = (request.form.get("current_password") or "").strip()
+                if new_pw:
+                    dev_row = conn.execute("SELECT password_hash FROM developers WHERE id = ?", (did,)).fetchone()
+                    if not dev_row or not cur_pw or not verify_password(dev_row["password_hash"], cur_pw):
+                        flash("Current password is required to set a new Developer password.", "danger")
+                        return redirect(url_for("developer.developer_console"))
+                    if len(new_pw) < 8:
+                        flash("New Developer password must be at least 8 characters.", "danger")
+                        return redirect(url_for("developer.developer_console"))
                     conn.execute(
                         "UPDATE developers SET full_name = ?, password_hash = ?, updated_at = ? WHERE id = ?",
                         (new_name, hash_password(new_pw), now_str, did),
                     )
+                    conn.commit()
+                    from app.core.sessions import revoke_all_user_web_sessions
+                    revoke_all_user_web_sessions("developer", did)
+                    session["developer_session_token"] = issue_web_session_token("developers", did)
+                    rotate_csrf_token()
+                    record_audit_event("developer_password_changed", actor_role="developer", actor_id=did, actor_name=dev_user, summary="Developer changed password.")
                 else:
                     conn.execute("UPDATE developers SET full_name = ?, updated_at = ? WHERE id = ?", (new_name, now_str, did))
-                conn.commit()
+                    conn.commit()
                 session["developer_name"] = new_name
                 flash("Developer profile updated.", "success")
                 return redirect(url_for("developer.developer_console"))
 
             if action == "update_otp_channel":
+                if not _require_dev_mfa_if_enabled(conn, "updating OTP channel"):
+                    return redirect(url_for("developer.developer_console"))
                 mode = (request.form.get("otp_channel_mode") or "email").strip().lower()
                 req_reg = "1" if request.form.get("require_reg_otp") == "1" else "0"
                 if mode in ("email", "sms", "both", "test"):
                     set_setting("otp_channel_mode", mode, updated_by=dev_user, conn=conn)
                 set_setting("require_reg_otp", req_reg, updated_by=dev_user, conn=conn)
                 conn.commit()
+                record_audit_event("developer_otp_settings_updated", actor_role="developer", actor_id=did, actor_name=dev_user, summary=f"OTP channel={mode}, require_reg_otp={req_reg}")
                 flash(f"OTP settings updated (channel: {mode}, registration OTP required: {'Yes' if req_reg == '1' else 'No'}).", "success")
                 return redirect(url_for("developer.developer_console"))
 
@@ -451,6 +568,8 @@ def developer_console() -> Any:
                 return redirect(url_for("developer.developer_console"))
 
             if action == "unlock_rate_limit":
+                if not _require_dev_mfa_if_enabled(conn, "clearing rate-limit lockouts"):
+                    return redirect(url_for("developer.developer_console"))
                 lock_id = request.form.get("lock_id", type=int)
                 if lock_id:
                     conn.execute("DELETE FROM auth_rate_limits WHERE id = ?", (lock_id,))
@@ -459,10 +578,13 @@ def developer_console() -> Any:
                     conn.execute("DELETE FROM auth_rate_limits")
                     flash("Cleared all brute-force lockouts.", "success")
                 conn.commit()
+                record_audit_event("developer_rate_limit_unlocked", actor_role="developer", actor_id=did, actor_name=dev_user, target_id=str(lock_id or "ALL"), summary=f"Cleared brute-force lockouts ({lock_id or 'ALL'})")
                 log_app(f"Developer {dev_user} cleared brute-force lockouts (id={lock_id or 'ALL'}).")
                 return redirect(url_for("developer.developer_console"))
 
             if action == "emergency_reset_password":
+                if not _require_dev_mfa_if_enabled(conn, "emergency password reset"):
+                    return redirect(url_for("developer.developer_console"))
                 target_role = (request.form.get("target_role") or "").strip().lower()
                 target_username = (request.form.get("target_username") or "").strip()
                 new_pw = (request.form.get("new_password") or "").strip()
@@ -481,6 +603,15 @@ def developer_console() -> Any:
                         conn.commit()
                         from app.core.sessions import revoke_all_user_web_sessions
                         revoke_all_user_web_sessions(target_role, int(row["id"]))
+                        record_audit_event(
+                            "developer_emergency_password_reset",
+                            actor_role="developer",
+                            actor_id=did,
+                            actor_name=dev_user,
+                            target_type=target_role,
+                            target_id=int(row["id"]),
+                            summary=f"Emergency password reset for {target_role}:@{row['username']}",
+                        )
                         log_app(f"AUDITED EMERGENCY RESET: Developer {dev_user} reset password for {target_role}:@{row['username']}.")
                         flash(f"Password reset for {target_role} @{row['username']} and all active sessions revoked.", "success")
                 return redirect(url_for("developer.developer_console"))

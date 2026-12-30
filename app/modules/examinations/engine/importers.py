@@ -1210,6 +1210,40 @@ def import_questions_excel(xlsx_bytes: bytes, actor_role: str, actor_id: int) ->
             "paper_meta": {},
             "errors": [{"row": 0, "error": "openpyxl is not installed on this server."}],
         }
+    import zipfile
+    try:
+        with zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > 500:
+                raise ValueError("Excel archive contains too many entries.")
+            total_uncompressed = sum(i.file_size for i in infos)
+            total_compressed = max(1, sum(i.compress_size for i in infos))
+            if total_uncompressed > 50 * 1024 * 1024:
+                raise ValueError("Excel archive uncompressed size exceeds 50 MB limit.")
+            if (total_uncompressed / total_compressed) > 100 and total_uncompressed > 2 * 1024 * 1024:
+                raise ValueError("Excel archive compression ratio exceeds safe limit.")
+    except ValueError as exc:
+        return {
+            "imported_count": 0,
+            "failed_count": 1,
+            "created_ids": [],
+            "ai_explanation_count": 0,
+            "table_count": 0,
+            "passage_count": 0,
+            "paper_meta": {},
+            "errors": [{"row": 0, "error": str(exc)}],
+        }
+    except Exception:
+        return {
+            "imported_count": 0,
+            "failed_count": 1,
+            "created_ids": [],
+            "ai_explanation_count": 0,
+            "table_count": 0,
+            "passage_count": 0,
+            "paper_meta": {},
+            "errors": [{"row": 0, "error": "Invalid or corrupted .xlsx archive."}],
+        }
     wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), read_only=True, data_only=True)
     ws = wb.active
     rows_iter = ws.iter_rows(values_only=True)
@@ -1351,30 +1385,31 @@ def export_questions_csv(filters: Dict[str, Any]) -> str:
     ]
     writer = csv.DictWriter(buf, fieldnames=fieldnames)
     writer.writeheader()
+    from app.services.portal_helpers import csv_safe as _csv_safe
     for q in res["items"]:
         opt_map = {o["option_key"]: o["option_text_en"] or o["option_text_hi"] for o in q.get("options") or []}
         writer.writerow({
             "id": q["id"],
-            "question_type": q["question_type"],
-            "subject": q["subject"],
-            "topic": q["topic"],
-            "chapter": q["chapter"],
-            "difficulty": q["difficulty"],
+            "question_type": _csv_safe(q["question_type"]),
+            "subject": _csv_safe(q["subject"]),
+            "topic": _csv_safe(q["topic"]),
+            "chapter": _csv_safe(q["chapter"]),
+            "difficulty": _csv_safe(q["difficulty"]),
             "pos_marks": q["pos_marks"],
             "neg_marks": q["neg_marks"],
-            "question_text_en": q["question_text_en"],
-            "question_text_hi": q["question_text_hi"],
-            "option_a": opt_map.get("A", ""),
-            "option_b": opt_map.get("B", ""),
-            "option_c": opt_map.get("C", ""),
-            "option_d": opt_map.get("D", ""),
-            "option_e": opt_map.get("E", ""),
-            "correct_options": ",".join(q.get("correct_options") or []),
-            "explanation_en": q.get("explanation_en", ""),
-            "explanation_hi": q.get("explanation_hi", ""),
-            "passage_text": q.get("passage_text", ""),
-            "table_en_json": q.get("table_en_json", ""),
-            "table_hi_json": q.get("table_hi_json", ""),
+            "question_text_en": _csv_safe(q["question_text_en"]),
+            "question_text_hi": _csv_safe(q["question_text_hi"]),
+            "option_a": _csv_safe(opt_map.get("A", "")),
+            "option_b": _csv_safe(opt_map.get("B", "")),
+            "option_c": _csv_safe(opt_map.get("C", "")),
+            "option_d": _csv_safe(opt_map.get("D", "")),
+            "option_e": _csv_safe(opt_map.get("E", "")),
+            "correct_options": _csv_safe(",".join(q.get("correct_options") or [])),
+            "explanation_en": _csv_safe(q.get("explanation_en", "")),
+            "explanation_hi": _csv_safe(q.get("explanation_hi", "")),
+            "passage_text": _csv_safe(q.get("passage_text", "")),
+            "table_en_json": _csv_safe(q.get("table_en_json", "")),
+            "table_hi_json": _csv_safe(q.get("table_hi_json", "")),
             "math_enabled": q.get("math_enabled", 0),
             "tags": ",".join(q.get("tags") or []),
             "status": q["status"],

@@ -54,24 +54,46 @@ def is_mfa_enabled(user_role: str, user_id: int, conn: Any = None) -> bool:
     return bool(get_mfa_status(user_role, user_id, conn=conn)["enabled"])
 
 
+def _ensure_pending_secret_col(conn: Any) -> None:
+    try:
+        cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(user_mfa)").fetchall()}
+        if "pending_secret_enc" not in cols:
+            conn.execute("ALTER TABLE user_mfa ADD COLUMN pending_secret_enc TEXT DEFAULT ''")
+            conn.commit()
+    except Exception:
+        pass
+
+
 def begin_mfa_enrollment(user_role: str, user_id: int, account_name: str, issuer: str = "AS Institute") -> Dict[str, Any]:
-    """Generate a new encrypted TOTP secret (not yet enabled until confirmed)."""
+    """Generate a new encrypted TOTP secret staged in `pending_secret_enc` (never disables active MFA)."""
     secret_b32 = generate_totp_secret()
     enc = encrypt_sensitive(secret_b32, purpose="mfa")
     now = _utc_now()
     conn = get_db_connection()
     try:
-        conn.execute(
-            """
-            INSERT INTO user_mfa (user_role, user_id, secret_enc, enabled, recovery_hashes_json, enrolled_at_utc, last_used_at_utc)
-            VALUES (?, ?, ?, 0, '[]', ?, '')
-            ON CONFLICT(user_role, user_id) DO UPDATE SET
-                secret_enc = excluded.secret_enc,
-                enabled = 0,
-                enrolled_at_utc = excluded.enrolled_at_utc
-            """,
-            (user_role, int(user_id), enc, now),
-        )
+        _ensure_pending_secret_col(conn)
+        existing = conn.execute(
+            "SELECT enabled FROM user_mfa WHERE user_role = ? AND user_id = ?",
+            (user_role, int(user_id)),
+        ).fetchone()
+        if existing and int(existing["enabled"] or 0) == 1:
+            conn.execute(
+                "UPDATE user_mfa SET pending_secret_enc = ? WHERE user_role = ? AND user_id = ?",
+                (enc, user_role, int(user_id)),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO user_mfa (user_role, user_id, secret_enc, pending_secret_enc, enabled, recovery_hashes_json, enrolled_at_utc, last_used_at_utc)
+                VALUES (?, ?, ?, ?, 0, '[]', ?, '')
+                ON CONFLICT(user_role, user_id) DO UPDATE SET
+                    secret_enc = excluded.secret_enc,
+                    pending_secret_enc = excluded.pending_secret_enc,
+                    enabled = 0,
+                    enrolled_at_utc = excluded.enrolled_at_utc
+                """,
+                (user_role, int(user_id), enc, enc, now),
+            )
         conn.commit()
     finally:
         conn.close()
@@ -82,23 +104,30 @@ def begin_mfa_enrollment(user_role: str, user_id: int, account_name: str, issuer
 
 
 def confirm_mfa_enrollment(user_role: str, user_id: int, code: str) -> Tuple[bool, List[str], str]:
-    """Verify the first TOTP token, activate MFA, and issue single-use recovery codes."""
+    """Verify the first TOTP token from pending secret, activate MFA, and issue single-use recovery codes."""
     conn = get_db_connection()
     try:
+        _ensure_pending_secret_col(conn)
         row = conn.execute(
-            "SELECT secret_enc FROM user_mfa WHERE user_role = ? AND user_id = ?",
+            "SELECT secret_enc, COALESCE(pending_secret_enc, '') AS pending_secret_enc FROM user_mfa WHERE user_role = ? AND user_id = ?",
             (user_role, int(user_id)),
         ).fetchone()
         if not row:
             return False, [], "MFA enrollment has not been started."
-        secret_b32 = decrypt_sensitive(str(row["secret_enc"] or ""), purpose="mfa")
+        cand_enc = str(row["pending_secret_enc"] or row["secret_enc"] or "")
+        secret_b32 = decrypt_sensitive(cand_enc, purpose="mfa")
         ok_totp, matched_step = verify_totp_code_with_step(secret_b32, code)
         if not ok_totp:
             return False, [], "Invalid 6-digit authenticator code. Please try again."
         plain_codes, hashed_codes = generate_recovery_codes(8)
         conn.execute(
-            "UPDATE user_mfa SET enabled = 1, recovery_hashes_json = ?, last_used_at_utc = ?, last_used_step = ? WHERE user_role = ? AND user_id = ?",
-            (json.dumps(hashed_codes), _utc_now(), int(matched_step or 0), user_role, int(user_id)),
+            """
+            UPDATE user_mfa
+            SET secret_enc = ?, pending_secret_enc = '', enabled = 1,
+                recovery_hashes_json = ?, enrolled_at_utc = ?, last_used_at_utc = ?, last_used_step = ?
+            WHERE user_role = ? AND user_id = ?
+            """,
+            (cand_enc, json.dumps(hashed_codes), _utc_now(), _utc_now(), int(matched_step or 0), user_role, int(user_id)),
         )
         conn.commit()
         return True, plain_codes, "MFA enabled successfully. Save these recovery codes safely."

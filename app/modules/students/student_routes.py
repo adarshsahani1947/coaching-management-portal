@@ -236,6 +236,8 @@ def student_request_edit() -> Any:
             flash("Enter at least one field you want updated.", "warning")
             return redirect(url_for("student.student_profile"))
 
+        from app.core.encryption_service import encrypt_sensitive as _enc_pii
+        national_id_enc = _enc_pii(national_id, purpose="pii") if national_id else ""
         now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
         conn.execute(
             """
@@ -244,7 +246,7 @@ def student_request_edit() -> Any:
                 school_class, batch, stream, national_id, proof_doc, status, requested_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?)
             """,
-            (sid, name, father_name, mother_name, dob, gender, school_class, batch, stream, national_id, proof_name, now_str),
+            (sid, name, father_name, mother_name, dob, gender, school_class, batch, stream, national_id_enc, proof_name, now_str),
         )
         conn.commit()
         flash("Core profile edit request submitted for Admin/Faculty approval.", "success")
@@ -308,7 +310,9 @@ def student_fee_receipt(fee_id: int) -> Any:
     v_url = f"{request.host_url.rstrip('/')}/verify/receipt/{row.get('verify_token') or ''}"
     pdf = build_candidate_receipts_pdf([row], [v_url], layout=layout)
     fname = f"{row['receipt_no'] or fee_id}_student_{layout}.pdf"
-    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="{fname}"'})
+    from werkzeug.utils import secure_filename as _sf
+    safe_fname = _sf(fname) or f"receipt_{fee_id}.pdf"
+    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="{safe_fname}"'})
 
 
 # ------------------------------------------------------------------------------

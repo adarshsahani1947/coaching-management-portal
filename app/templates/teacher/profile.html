@@ -13,9 +13,13 @@
     <p style="font-size:0.84rem;"><strong>Class Teacher For:</strong> {% for ca in class_assignments %}<span class="as-badge as-badge-sky">{{ ca.school_class }}{% if ca.batch %} ({{ ca.batch }}){% endif %}</span> {% endfor %}</p>
     {% endif %}
     <div class="as-field">
+      <label>Current Password (required to change password)</label>
+      <input name="current_password" type="password" autocomplete="current-password" placeholder="Enter current password" />
+    </div>
+    <div class="as-field">
       <label>Change Password (optional)</label>
       <div class="as-pw-wrap">
-        <input id="asTchrProfPw" name="new_password" type="password" placeholder="Min 6 characters" />
+        <input id="asTchrProfPw" name="new_password" type="password" autocomplete="new-password" placeholder="Min 8 characters" />
         <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asTchrProfPw', this)">👁️</button>
       </div>
     </div>

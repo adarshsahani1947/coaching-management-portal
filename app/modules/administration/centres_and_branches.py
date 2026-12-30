@@ -226,6 +226,10 @@ def manage_centres() -> Any:
                         b_row = conn.execute("SELECT id FROM branches WHERE id = ? AND centre_id = ?", (bid, tid)).fetchone()
                         if b_row:
                             session["active_branch_id"] = int(b_row["id"])
+                        else:
+                            session.pop("active_branch_id", None)
+                    else:
+                        session.pop("active_branch_id", None)
                     flash(f"Switched active workspace to '{c_row['name']}'.", "info")
             finally:
                 conn.close()

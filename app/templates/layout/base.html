@@ -99,7 +99,7 @@
       </main>
       <footer class="cmp-footer as-no-print">
         <div>
-          <strong>{{ cfg.INSTITUTE_FULL_NAME }}</strong> &bull; {{ cfg.SUITE_NAME }} v{{ app_version }} &copy; {{ current_year }}
+          <strong>{{ cfg.INSTITUTE_FULL_NAME }}</strong> &bull; {{ cfg.SUITE_NAME }} v{{ app_version }} <span style="opacity:0.8;font-size:0.78em;">(Initial Release — Not for Production)</span> &copy; {{ current_year }}
         </div>
         <div class="cmp-footer-links">
           <a href="{{ url_for('privacy.privacy_policy_versioned') }}">Privacy</a>
@@ -141,7 +141,7 @@
       {{ self.content() }}
     </main>
     <footer class="cmp-footer as-no-print">
-      <div><strong>{{ cfg.INSTITUTE_FULL_NAME }}</strong> &bull; {{ cfg.SUITE_NAME }} v{{ app_version }} &copy; {{ current_year }}</div>
+      <div><strong>{{ cfg.INSTITUTE_FULL_NAME }}</strong> &bull; {{ cfg.SUITE_NAME }} v{{ app_version }} <span style="opacity:0.8;font-size:0.78em;">(Initial Release — Not for Production)</span> &copy; {{ current_year }}</div>
       <div class="cmp-footer-links">
         <a href="{{ url_for('privacy.privacy_policy_versioned') }}">Privacy Policy</a>
         <a href="{{ url_for('public.terms_of_service') }}">Terms of Service</a>

@@ -463,6 +463,14 @@
     var ws = document.getElementById('solWorkspace');
     if (ws) ws.classList.toggle('is-mobile-palette-open');
   });
+  bind('solPalBackdrop', 'click', function () {
+    var ws = document.getElementById('solWorkspace');
+    if (ws) ws.classList.remove('is-mobile-palette-open');
+  });
+  bind('solPalCloseBtn', 'click', function () {
+    var ws = document.getElementById('solWorkspace');
+    if (ws) ws.classList.remove('is-mobile-palette-open');
+  });
   bind('solOpenPaperBtn', 'click', function () {
     var list = document.getElementById('solPaperList');
     if (list) {

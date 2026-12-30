@@ -240,6 +240,36 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                 flash(msg, "warning")
                 return redirect(url_for("public.portal_home"))
 
+        # Enforce time-limited, revocable Developer Principal Bridge grants on every request
+        if role == "admin" and session.get("emergency_grant_uid"):
+            grant_uid = str(session.get("emergency_grant_uid") or "")
+            try:
+                grant_exp = float(session.get("emergency_grant_exp") or 0.0)
+            except (TypeError, ValueError):
+                grant_exp = 0.0
+            grant_valid = False
+            if grant_uid and now_ts < grant_exp:
+                try:
+                    gconn = get_db_connection()
+                    grow = gconn.execute(
+                        "SELECT expires_at_ts, revoked FROM emergency_access_grants WHERE grant_uid = ?",
+                        (grant_uid,),
+                    ).fetchone()
+                    gconn.close()
+                    if grow and int(grow["revoked"] or 0) == 0 and now_ts < float(grow["expires_at_ts"] or 0.0):
+                        grant_valid = True
+                except Exception as exc:
+                    log_app(f"Emergency grant check error: {exc}", level="warning")
+            if not grant_valid:
+                if uid and tbl:
+                    clear_web_db_token(tbl, uid)
+                clear_web_role_session("admin")
+                msg = "Emergency Principal Bridge session expired or was revoked."
+                if is_api_request():
+                    return jsonify({"ok": False, "session_expired": True, "error": msg}), 401
+                flash(msg, "warning")
+                return redirect(url_for("developer.developer_console"))
+
         # Single-session enforcement: detect if another browser confirmed session takeover
         if uid and tbl and tok_key and session.get(tok_key):
             try:
@@ -257,6 +287,12 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                     return redirect(url_for("public.portal_home"))
             except Exception as exc:
                 log_app(f"Single-session token check error: {exc}", level="warning")
+                clear_web_role_session(role)
+                msg = "Unable to verify active session. Please sign in again."
+                if is_api_request():
+                    return jsonify({"ok": False, "session_expired": True, "error": msg}), 401
+                flash(msg, "warning")
+                return redirect(url_for("public.portal_home"))
 
         if request.endpoint not in ("public.session_clock", "public.session_heartbeat"):
             session[act_key] = now_ts

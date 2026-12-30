@@ -73,7 +73,8 @@ def _load_image_as_jpeg(abs_path: str) -> Optional[Tuple[bytes, int, int]]:
     if not abs_path or not os.path.isfile(abs_path):
         return None
     try:
-        data = open(abs_path, "rb").read()
+        with open(abs_path, "rb") as fh:
+            data = fh.read()
         if data.startswith(b"\xff\xd8"):
             i = 2
             while i + 9 < len(data):
@@ -105,8 +106,12 @@ def _load_image_as_jpeg(abs_path: str) -> Optional[Tuple[bytes, int, int]]:
 
 
 def _load_logo_jpeg(cfg: Dict[str, Any]) -> Optional[Tuple[bytes, int, int]]:
-    logo_rel = (cfg.get("LOGO_PATH") or "image/logo.jpg").strip().lstrip("/")
-    return _load_image_as_jpeg(os.path.join(BASE_DIR, "app", "static", logo_rel))
+    logo_rel = (cfg.get("LOGO_PATH") or "image/logo.jpg").strip().lstrip("/").replace("\\", "/")
+    static_root = os.path.realpath(os.path.join(BASE_DIR, "app", "static"))
+    cand = os.path.realpath(os.path.join(static_root, logo_rel))
+    if not (cand == static_root or cand.startswith(static_root + os.sep)):
+        return None
+    return _load_image_as_jpeg(cand)
 
 
 def _load_principal_signature_jpeg() -> Optional[Tuple[bytes, int, int]]:

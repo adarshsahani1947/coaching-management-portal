@@ -438,7 +438,7 @@ def _is_blocked_during_active_exam(role: str, user_id: int, guest_session_uid: s
                 return True
         return False
     except Exception:
-        return False
+        return True
 
 
 def run_non_ai_fallback(query: str, role: str, user_id: int, lang: Optional[str] = None) -> Dict[str, Any]:
@@ -557,6 +557,8 @@ def api_ai_permitted_explanation(attempt_uid: str, question_id: int) -> Any:
     actor = _resolve_ai_actor()
     if not actor:
         return jsonify({"ok": False, "error": "Authentication required."}), 401
+    if is_rate_limited("ai_permitted_expl", max_attempts=30, window_sec=120):
+        return jsonify({"ok": False, "error": "Too many requests. Please wait a moment."}), 429
     data, err, code = mt_analytics.get_attempt_result_and_review(attempt_uid, actor["role"], actor["id"])
     if err or not data:
         return jsonify({"ok": False, "error": err or "Not permitted."}), code
@@ -570,7 +572,7 @@ def api_ai_permitted_explanation(attempt_uid: str, question_id: int) -> Any:
 
 @ai_bp.route("/api/server-chat", methods=["POST"])
 def api_ai_server_chat() -> Any:
-    """Instant Server-Side Small AI endpoint (hybrid math+KB or optional GGUF model in storage/models/)."""
+    """Instant Server-Side Small AI endpoint (hybrid math+KB or configured provider)."""
     from app.core.features import is_feature_enabled
     from app.modules.ai_assistant import ai_copilot_service as server_ai
 
@@ -582,7 +584,7 @@ def api_ai_server_chat() -> Any:
         actor = {"role": "guest", "id": 0, "via": "guest"}
     if not actor:
         return jsonify({"ok": False, "error": "Authentication required."}), 401
-    if not is_guest_only and not is_feature_enabled("ai_assistant", role=actor["role"]):
+    if not is_feature_enabled("ai_assistant", role="student" if is_guest_only else actor["role"]):
         return jsonify({"ok": False, "error": "The AI Assistant is currently disabled by Institute Administration."}), 403
     if _is_blocked_during_active_exam(actor["role"], actor["id"], guest_session_uid=guest_sid if is_guest_only else ""):
         return jsonify({
@@ -603,18 +605,30 @@ def api_ai_server_chat() -> Any:
     body = request.get_json(silent=True) or {}
     query = str(body.get("query") or body.get("message") or "").strip()[:1000]
     lang = str(body.get("lang") or "hi").strip().lower()
-    history = body.get("history") if isinstance(body.get("history"), list) else []
+    raw_history = body.get("history") if isinstance(body.get("history"), list) else []
+    history = [
+        {"role": "assistant" if str(h.get("role") or "").lower() in ("assistant", "bot", "model") else "user", "text": str(h.get("text") or h.get("content") or "")[:300]}
+        for h in raw_history[-4:]
+        if isinstance(h, dict)
+    ]
     if lang not in ("hi", "en", "both"):
         lang = "hi"
     ctx = None if is_guest_only else get_authorized_ai_context(actor["role"], actor["id"])
     own_adm = str(((ctx or {}).get("profile") or {}).get("admission_number") or "")
     blocked_msg = check_restricted_intent(query, actor_role=actor["role"], own_admission_no=own_adm)
+    if not blocked_msg:
+        for h in history:
+            if h["role"] == "user":
+                blocked_msg = check_restricted_intent(h["text"], actor_role=actor["role"], own_admission_no=own_adm)
+                if blocked_msg:
+                    break
     if blocked_msg:
+        redacted_preview = re.sub(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b", "[REDACTED-ID]", query[:120])
         log_structured_event(
             "ai_cross_user_attempt_blocked" if actor["role"] == "student" else "ai_restricted_intent_blocked",
             actor["role"],
             actor["id"],
-            {"query_preview": query[:120]},
+            {"query_preview": redacted_preview},
             level="warning",
         )
         return jsonify({"ok": True, "data": {"mode": "blocked", "blocked": True, "badge": "VidyaAI • Security Guard", "reply": blocked_msg, "actions": [], "sources": []}, "error": None})
@@ -637,6 +651,9 @@ def api_ai_admin_test_provider() -> Any:
 
 @ai_bp.route("/api/download-pack")
 def api_ai_download_pack() -> Any:
-    """Compatibility metadata endpoint for Live GK AI."""
+    """Admin-only compatibility metadata endpoint for Live GK AI."""
+    actor = _resolve_ai_actor()
+    if not actor or actor["role"] != "admin":
+        return jsonify({"ok": False, "error": "Administrator authentication required."}), 403
     from app.modules.ai_assistant import ai_copilot_service as server_ai
     return jsonify({"ok": True, "engine": server_ai.get_ai_engine_info(), "items": []})

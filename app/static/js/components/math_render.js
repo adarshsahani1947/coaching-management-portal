@@ -51,7 +51,9 @@
     return null;
   }
 
-  function convertLatex(raw) {
+  function convertLatex(raw, depth) {
+    var d = depth || 0;
+    if (d > 20) return escapeHtml(raw);
     var s = String(raw || '');
     var out = '';
     var i = 0;
@@ -66,8 +68,8 @@
           var den = readBraced(s, k);
           if (den) {
             out += '<span class="cmp-math-frac"><span class="cmp-math-num">' +
-              convertLatex(num.content) + '</span><span class="cmp-math-den">' +
-              convertLatex(den.content) + '</span></span>';
+              convertLatex(num.content, d + 1) + '</span><span class="cmp-math-den">' +
+              convertLatex(den.content, d + 1) + '</span></span>';
             i = den.end;
             continue;
           }
@@ -79,7 +81,7 @@
         if (sj < s.length && s[sj] === '[') {
           var closeBr = s.indexOf(']', sj);
           if (closeBr !== -1) {
-            rootIdx = '<sup>' + convertLatex(s.slice(sj + 1, closeBr)) + '</sup>';
+            rootIdx = '<sup>' + convertLatex(s.slice(sj + 1, closeBr), d + 1) + '</sup>';
             sj = closeBr + 1;
           }
         }
@@ -88,7 +90,7 @@
         if (rad) {
           out += '<span class="cmp-math-sqrt">' + rootIdx +
             '<span class="cmp-math-rad">√</span><span class="cmp-math-over">' +
-            convertLatex(rad.content) + '</span></span>';
+            convertLatex(rad.content, d + 1) + '</span></span>';
           i = rad.end;
           continue;
         }
@@ -96,7 +98,7 @@
       if (s.startsWith('\\overline', i)) {
         var ob = readBraced(s, i + 9);
         if (ob) {
-          out += '<span class="cmp-math-overline">' + convertLatex(ob.content) + '</span>';
+          out += '<span class="cmp-math-overline">' + convertLatex(ob.content, d + 1) + '</span>';
           i = ob.end;
           continue;
         }
@@ -120,7 +122,7 @@
         if (ni < s.length && s[ni] === '{') {
           var grp = readBraced(s, ni);
           if (grp) {
-            out += '<' + tag + '>' + convertLatex(grp.content) + '</' + tag + '>';
+            out += '<' + tag + '>' + convertLatex(grp.content, d + 1) + '</' + tag + '>';
             i = grp.end;
             continue;
           }

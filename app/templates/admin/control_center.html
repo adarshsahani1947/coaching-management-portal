@@ -383,10 +383,22 @@
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': tok }
       }).then(function (r) { return r.json(); }).then(function (j) {
         var d = (j && j.data) || {};
+        testOut.textContent = '';
+        var strong = document.createElement('strong');
         if (j && j.ok && d.ok) {
-          testOut.innerHTML = '<strong style="color:#059669;">✓ OK</strong> (' + d.latency_ms + 'ms) — <strong>' + (d.badge || d.provider) + '</strong> • ' + (d.sources_count || 0) + ' source(s)';
+          strong.style.color = '#059669';
+          strong.textContent = '✓ OK';
+          testOut.appendChild(strong);
+          testOut.appendChild(document.createTextNode(' (' + String(d.latency_ms || 0) + 'ms) — '));
+          var badgeEl = document.createElement('strong');
+          badgeEl.textContent = String(d.badge || d.provider || 'AI');
+          testOut.appendChild(badgeEl);
+          testOut.appendChild(document.createTextNode(' • ' + String(d.sources_count || 0) + ' source(s)'));
         } else {
-          testOut.innerHTML = '<strong style="color:#dc2626;">✗ Test failed</strong>: ' + ((j && j.error) || 'Could not reach provider.');
+          strong.style.color = '#dc2626';
+          strong.textContent = '✗ Test failed';
+          testOut.appendChild(strong);
+          testOut.appendChild(document.createTextNode(': ' + String((j && j.error) || 'Could not reach provider.')));
         }
       }).catch(function () {
         testOut.innerHTML = '<strong style="color:#dc2626;">✗ Network error</strong> testing AI provider.';
