@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import io
 import json
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List
 
 REUSABLE_AI_PROMPT = """You are converting an uploaded competitive examination question paper into clean JSON for AS Institute Platform.
 

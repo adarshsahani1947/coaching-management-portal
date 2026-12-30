@@ -26,7 +26,7 @@
     <thead><tr><th>Faculty</th><th>Period</th><th>Amount</th><th>Mode</th><th>Date</th></tr></thead>
     <tbody>
       {% for p in payouts %}
-      <tr><td>{{ p.teacher_name }}</td><td>{{ p.payment_period }}</td><td>{{ currency_symbol }}{{ "%.2f"|format(p.amount) }}</td><td>{{ p.payment_mode }}</td><td>{{ p.payment_date }}</td></tr>
+      <tr><td>{{ p.teacher_name }}</td><td>{{ p.payment_period }}</td><td>{{ currency_symbol }}{{ "%.2f"|format(p.amount) }}</td><td>{{ p.payment_mode }}</td><td>{{ p.payment_date }} <a class="as-btn as-btn-outline as-btn-sm as-no-print" style="margin-left:6px;padding:2px 6px;font-size:0.72rem;" href="{{ url_for('admin.admin_faculty_selective_print', teacher_id=p.teacher_id) }}" target="_blank">🖨️</a></td></tr>
       {% else %}
       <tr><td colspan="5" style="color:var(--as-muted);">No payouts recorded yet.</td></tr>
       {% endfor %}

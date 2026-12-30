@@ -1,93 +1,77 @@
-# Coaching Management Portal (`v1.0.0`)
+# Coaching Management Portal
 
-A modern, lightweight, multi-role **Coaching Management Portal** built with **Flask**, **SQLite** (dual-database architecture separating core institute data from the examination question bank), and a responsive **Electric Indigo SaaS UI** with full **Light/Dark Mode** and **English/Hindi** support.
+An all-in-one, browser-based Coaching Institute Management Portal and Online CBT Mock Test Platform built for **non-IT staff, teachers, students, and administrators**.
 
----
-
-## Key Features
-
-- **Four Role-Isolated Workspaces:**
-  - **Administrator:** Students, admissions & approval queue, faculty & granular permissions, color-coded attendance, 12-month fee ledger & QR receipts, offline exams & randomized seating, admit cards, notices, transport/bus routes, appearance & modular service settings, and audit logs.
-  - **Faculty / Teacher:** Assigned classes & batches, daily attendance register, marks entry, fee collection (when permitted), mock tests & question bank, notices, and personal payouts.
-  - **Student:** Academic overview, digital ID card, attendance summary, fee ledger & QR receipts, released admit cards, session-wise marksheets & re-evaluation requests, and bilingual CBT mock tests.
-  - **Developer Console (`/developer/login`):** Restricted technical diagnostics, read-only SQL explorer (with sensitive column redaction), cache stats/flush, integrity check, security self-audit, and online backups.
-- **Unique 5-Digit Admission Numbers (`YYNNN`):** Atomic, concurrency-safe `TEXT` admission numbers preserving leading zeros (e.g., `26001`–`26999`).
-- **Dedicated Examination Database & Bilingual CBT Engine:**
-  - Separate SQLite database for question bank, tests, sections, attempts, answers, and analytics.
-  - **Guest Examination Portal:** Verify via 5-digit Admission No + Date of Birth (or Walk-In Guest mode) → Candidate Confirmation → Eligible Tests → 2-Step Instructions & Language Selection → Live CBT Runner (server-controlled timer, 5-state palette, Pause/Resume rules, Mark for Review, Clear Response, auto-submit, offline retry queue).
-  - **Match-the-Following Table Builder** & **AI PDF-to-JSON/HTML Master Prompt Importer** (with `[AI Generated]` explanation tagging).
-  - **Result Analytics:** Score distribution SVG, rank, accuracy, top rankers, and solution review.
-- **Offline Exams & Same-Line Class Seating:**
-  - Multi-room seating generator supporting custom rows, columns, and students per bench.
-  - **Same Line / One Behind One** (`class_seat_line_same_col`) puts the same class front-to-back per vertical seat-line for effortless question-paper distribution while keeping adjacent students from different classes — plus **Whole Bench Column Per Class** (`class_bench_col_line`), mixed anti-adjacent, gender policies, and printable notice-board charts / QR-verified admit cards.
-- **Fee Ledger, Instant Receipt Popup & WhatsApp Sharing:**
-  - 12-month fee matrix & defaulter ledger, 1-up / 2-up / 3-up / combined Student+Office A4 PDF receipts with QR verification tokens.
-  - **Instant Post-Payment Popup:** Updating a fee automatically opens print & direct **WhatsApp** share options.
-  - One-click **WhatsApp Sharing** across fee receipts, public admission/guest-exam links, admit cards, notices, and exam marksheets.
-- **Live GK & Math AI Assistant (Hindi Default):**
-  - Searches **Hindi Wikipedia**, **English Wikipedia** (auto-bridged to Hindi via `langlinks`), and **DuckDuckGo Instant Answer API** live with clickable source citations.
-  - Defaults to **Hindi (`हिंदी`)** with instant switching to **English** or **HI+EN**. Includes a safe zero-`eval` step-by-step math solver and optional OpenAI-compatible LLM hook (`AI_API_KEY` for GitHub Models / Groq / Gemini).
-  - **Draggable & Auto-Transparent:** Move the floating launcher or open drawer anywhere (mouse/touch); shrinks and becomes semi-transparent when idle so page content stays readable.
-- **Security & Performance:**
-  - PBKDF2-SHA256 password hashing, CSRF protection, CSP headers, single-active-session enforcement, inactivity auto-logout, brute-force lockout with live countdown, audited sensitive-data views, rate limiting, and per-file `mtime` static cache busting.
-  - Zero heavy runtime dependencies — runs smoothly on **PythonAnywhere**, modest Linux VPS servers, and local machines.
+Everything runs with a clean Web UI (light mode & dark mode, English & Hindi) and two local SQLite databases — **no database server or coding knowledge required**.
 
 ---
 
-## Quick Start & Installation
+## Key Highlights
 
-See [INSTALLATION.md](INSTALLATION.md) for the complete guide. Summary for every environment:
-
-### 1. PythonAnywhere (No Virtualenv — Recommended One-Command Setup)
-> **Step-by-step new-account guide:** [PYTHONANYWHERE_SETUP.md](PYTHONANYWHERE_SETUP.md)
-
-Open a **Bash console** on PythonAnywhere:
-```bash
-git clone --depth 1 https://github.com/adarshsahani1947/coaching-management-portal.git
-cd coaching-management-portal
-pip3 install --user --no-cache-dir -r requirements.txt
-python3 install.py
-```
-`install.py` automatically generates `config/institute.cfg` and `config/secrets.cfg` with strong random keys, initializes both SQLite databases, seeds the Admin & Developer accounts, runs a WSGI smoke test, and prints your exact **WSGI configuration file** and **Web Tab settings** (leave **Virtualenv blank**, map `/static/` → `<project>/app/static`).
-
-### 2. Linux VPS / Production Server (Ubuntu / Debian)
-```bash
-git clone https://github.com/adarshsahani1947/coaching-management-portal.git
-cd coaching-management-portal
-python3 -m venv .venv
-source .venv/bin/activate
-python install.py --install-deps --env production
-pip install gunicorn
-gunicorn -w 2 -b 0.0.0.0:8000 wsgi:application
-```
-
-### 3. Local Machine (Windows PowerShell / macOS / Linux)
-```powershell
-# Windows PowerShell
-git clone https://github.com/adarshsahani1947/coaching-management-portal.git
-cd coaching-management-portal
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python install.py --install-deps --env development
-python run.py
-```
-```bash
-# macOS / Linux
-git clone https://github.com/adarshsahani1947/coaching-management-portal.git
-cd coaching-management-portal
-python3 -m venv .venv
-source .venv/bin/activate
-python install.py --install-deps --env development
-python run.py
-```
-Open `http://127.0.0.1:5000` (or the port printed by `run.py`).
+- **First-Time Web Setup Wizard (`/setup` & `/admin/setup`)**: Change the Admin username & password, enter institute details, choose branding colors, and enable/disable modules right from your browser.
+- **Mobile-First 3-Step Fee Collection**: Touch-friendly month selector pills, quick presets (*Current Month*, *Next 3 Months*, *Full Quarter*), cross-year multi-month receipts, live receipt total, 12-month matrix, batch A4 PDF printing, WhatsApp receipt sharing, and Office Archive ZIP export.
+- **Compact A4 & Selective Printing**: Every printed page uses tight 6mm A4 margins and automatically hides navbars, scrollbars, buttons, and floating icons. Admins can print **chosen data sections** for any **single student** (with audited unmasking for female records) or any **single teacher**.
+- **Complete Online CBT Exam Engine**: Test Series Hub (*Chapter Test*, *Full Test*, *Subject Test*, *Previously Attempted*), single-screen instructions & language selector, standard and multi-section timed mode, diagram zoom lightbox, comprehension jump pill, question bookmarks, grid/list palette, solutions view, and **automatic 7-day cleanup of paused guest tests**.
+- **Staged Mock Test Authoring & Live Error Reports**: Import JSON/file question papers into an **editable preview before saving to the database**, delete/edit individual questions before or after seeding, Admin-only permanent test deletion, and live question & route error alerts shown on **both Admin and Teacher dashboards**.
+- **Offline Exams & Attendance**: Admit cards, seating plans, bench slips, QR attendance scanner, daily/monthly student & faculty attendance, salary payouts, and printable report cards.
 
 ---
 
-## Running Automated Tests
-```bash
-pytest -q
+## 3-Step Quick Start
+
+1. **Install dependencies:**
+   ```bash
+   pip install -r requirements.txt
+   ```
+2. **Initialize config & start the portal:**
+   ```bash
+   python install.py
+   python main.py
+   ```
+3. **Open in your browser:**
+   Go to `http://127.0.0.1:5000` — on a fresh install, you are guided straight to the **First-Time Setup Wizard (`/setup`)** to create your Admin login and institute profile.
+
+> For detailed Windows/Mac/Linux and **PythonAnywhere** cloud hosting steps, see **[SETUP_GUIDE.md](SETUP_GUIDE.md)**.  
+> For a complete list of capabilities and everyday non-IT management instructions, see **[COMPLETE_USER_AND_MANAGEMENT_GUIDE.md](COMPLETE_USER_AND_MANAGEMENT_GUIDE.md)**.
+
+---
+
+## Clean Folder Guide
+
+Only the files needed to run, configure, back up, and use the portal are kept here:
+
+```text
+coaching-management-portal/
+├── main.py                  # Start the web app locally
+├── wsgi.py                  # Cloud hosting entrypoint (PythonAnywhere)
+├── install.py               # One-command setup & folder initializer
+├── requirements.txt         # Required Python packages
+├── README.md                # This overview
+├── SETUP_GUIDE.md           # Step-by-step installation & hosting guide
+├── COMPLETE_USER_AND_MANAGEMENT_GUIDE.md  # Full feature & non-IT user manual
+├── config/                  # Institute & secret config templates (auto-managed by /setup)
+├── scripts/                 # Database backup, restore & integrity check tools
+├── storage/                 # Auto-created SQLite databases, uploads & logs
+├── exam_system/             # Offline/online exam hub, PDF papers & Exam DB migrations
+│   └── exam_hub_routes.py
+└── app/                     # Main Flask application
+    ├── factory.py           # App startup, security headers & blueprints
+    ├── version.py           # Current version number
+    ├── config/              # Settings & feature flag definitions
+    ├── core/                # Security, sessions, audit, encryption & India geography data
+    ├── database/            # Main ERP SQLite schema & migrations
+    ├── api/v1/              # JSON API endpoints (portal_api_routes.py)
+    ├── services/            # Helpers, localization (EN/HI), QR & PDF generators
+    ├── modules/             # Feature areas (admin, setup, teacher, student, mocktest, etc.)
+    ├── templates/           # Web pages + organized app/templates/print/ templates
+    ├── static/              # Stylesheets, JavaScript, logos & mock diagrams
+    └── translations/        # English (en.json) & Hindi (hi.json) language files
 ```
 
-## License & Credits
-Built by **Adarsh Sahani** — Coaching Management Portal `v1.0.0`.
+---
+
+## Helpful Maintenance Commands
+
+- **Backup databases:** `python scripts/backup_database.py`
+- **Restore a backup:** `python scripts/restore_database.py <backup.zip>`
+- **Verify database health:** `python scripts/check_database_integrity.py`

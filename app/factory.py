@@ -29,15 +29,15 @@ from app.config.settings import (
     resolve_flask_secret_key,
 )
 from app.database.schema import get_all_settings, get_db_connection, get_module_flags, init_db
-from app.core.geo_helper import COUNTRIES, DEFAULT_GEO, INDIA_STATES_UTS, get_geo_cascade_json
-from app.modules.administration.routes import admin_bp
-from app.modules.developer.routes import developer_bp
-from app.modules.users.public_routes import public_bp
-from app.modules.examinations.scanner_routes import scanner_bp
-from app.modules.students.routes import student_bp
-from app.modules.teachers.routes import teacher_bp
-from app.modules.examinations.routes import mocktest_bp
-from app.modules.ai_assistant.routes import ai_bp
+from app.core.india_geography_data import COUNTRIES, DEFAULT_GEO, INDIA_STATES_UTS, get_geo_cascade_json
+from app.modules.administration.admin_routes import admin_bp
+from app.modules.developer.developer_routes import developer_bp
+from app.modules.users.auth_and_public_routes import public_bp
+from app.modules.examinations.exam_qr_scanner_routes import scanner_bp
+from app.modules.students.student_routes import student_bp
+from app.modules.teachers.teacher_routes import teacher_bp
+from app.modules.examinations.mocktest_routes import mocktest_bp
+from app.modules.ai_assistant.ai_assistant_routes import ai_bp
 from app.core.security import (
     clear_web_db_token,
     clear_web_role_session,
@@ -46,7 +46,7 @@ from app.core.security import (
     is_api_request,
     is_safe_redirect,
 )
-from app.services.domain import (
+from app.services.portal_helpers import (
     format_aadhaar_grouped,
     get_active_notices,
     get_catalog_subjects_safe,
@@ -57,6 +57,24 @@ from app.services.domain import (
     safe_student_contact,
     safe_whatsapp_phone,
 )
+
+
+def build_pwa_manifest_payload() -> Dict[str, Any]:
+    """Return canonical PWA manifest dictionary shared by /manifest.json and /manifest.webmanifest."""
+    cfg = get_institute_config()
+    return {
+        "name": str(cfg.get("INSTITUTE_FULL_NAME") or cfg.get("SUITE_NAME") or "Coaching Management Portal"),
+        "short_name": str(cfg.get("INSTITUTE_NAME") or "Portal")[:24],
+        "description": str(cfg.get("INSTITUTE_TAGLINE") or "Coaching Management Portal"),
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#f0f9ff",
+        "theme_color": str(cfg.get("THEME_PRIMARY") or "#0284c7"),
+        "icons": [
+            {"src": url_for("static", filename=cfg.get("FAVICON_PATH", "image/favicon.png")), "sizes": "192x192", "type": "image/png"},
+            {"src": url_for("static", filename=cfg.get("LOGO_PATH", "image/logo.jpg")), "sizes": "512x512", "type": "image/jpeg"},
+        ],
+    }
 
 
 def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
@@ -100,21 +118,23 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
     app.register_blueprint(developer_bp)
     app.register_blueprint(mocktest_bp)
     app.register_blueprint(ai_bp)
-    from app.modules.administration.platform_routes import platform_ext_bp
-    from app.modules.privacy.routes import privacy_bp
-    from app.modules.administration.control_center import control_bp
-    from app.modules.administration.tenants import tenants_bp
-    from app.api.v1.ext_routes import api_v1_ext_bp
-    from exam_system.routes import exams_hub_bp
+    from app.modules.administration.platform_settings_routes import platform_ext_bp
+    from app.modules.privacy.privacy_routes import privacy_bp
+    from app.modules.administration.feature_control_center import control_bp
+    from app.modules.administration.centres_and_branches import tenants_bp
+    from app.api.v1.portal_api_routes import api_v1_ext_bp
+    from exam_system.exam_hub_routes import exams_hub_bp
+    from app.modules.setup.setup_wizard_routes import setup_bp
     app.register_blueprint(platform_ext_bp)
     app.register_blueprint(privacy_bp)
     app.register_blueprint(control_bp)
     app.register_blueprint(tenants_bp)
     app.register_blueprint(api_v1_ext_bp)
     app.register_blueprint(exams_hub_bp)
+    app.register_blueprint(setup_bp)
 
     # Register localization & formatting filters
-    from app.services.i18n import format_indian_date, format_inr, normalize_lang, translate
+    from app.services.localization_service import format_indian_date, format_inr, normalize_lang, translate
     app.jinja_env.filters["inr"] = format_inr
     app.jinja_env.filters["indian_date"] = format_indian_date
 
@@ -137,7 +157,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
     # Backward-compatible routes for consolidated Mock Test paths
     @app.route("/mock-tests")
     def _compat_public_mock_tests() -> Any:
-        from app.modules.examinations.routes import public_catalog
+        from app.modules.examinations.mocktest_routes import public_catalog
         return public_catalog()
 
     @app.route("/student/mock-tests")
@@ -278,9 +298,31 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
             log_access(request.method, request.path, response.status_code, elapsed_ms, role or "guest", request.remote_addr or "-")
         return response
 
+    def _log_route_error(status_code: int, err: Any, error_type: str = "route_error") -> None:
+        try:
+            role, uid, _, _, _ = get_active_web_session()
+            rname = str(session.get(f"{role}_name") or session.get(f"{role}_username") or "") if role else ""
+            from app.modules.examinations.engine.analytics import record_portal_error
+            record_portal_error(
+                source="route",
+                route_path=request.path,
+                http_method=request.method,
+                status_code=status_code,
+                error_type=error_type,
+                message=str(err or f"HTTP {status_code} on {request.path}")[:500],
+                details=f"Query: {request.query_string.decode('utf-8', errors='replace')[:300]}" if request.query_string else "",
+                reporter_role=role or "guest",
+                reporter_id=int(uid or 0),
+                reporter_name=rname,
+            )
+        except Exception:
+            pass
+
     @app.errorhandler(403)
     def _err_403(err: Any) -> Any:
         from flask import render_template
+        if request.path.startswith("/mocktest"):
+            _log_route_error(403, err, "http_403")
         if is_api_request():
             return jsonify({"ok": False, "data": None, "error": "Access forbidden."}), 403
         return render_template("errors/403.html", error=err), 403
@@ -288,6 +330,8 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
     @app.errorhandler(404)
     def _err_404(err: Any) -> Any:
         from flask import render_template
+        if request.path.startswith("/mocktest") and not request.path.startswith("/mocktest/static"):
+            _log_route_error(404, err, "http_404")
         if is_api_request():
             return jsonify({"ok": False, "data": None, "error": "Resource not found."}), 404
         return render_template("errors/404.html", error=err), 404
@@ -295,6 +339,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
     @app.errorhandler(500)
     def _err_500(err: Any) -> Any:
         from flask import render_template
+        _log_route_error(500, err, "http_500")
         if is_api_request():
             return jsonify({"ok": False, "data": None, "error": "Internal server error."}), 500
         return render_template("errors/500.html", error=err), 500
@@ -304,6 +349,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
         if isinstance(err, HTTPException):
             return err
         log_exception(err, request.method, request.path, request.remote_addr or "-")
+        _log_route_error(500, err, type(err).__name__)
         if is_api_request():
             return jsonify({"ok": False, "data": None, "error": "Internal server error."}), 500
         flash("An unexpected error occurred and was recorded in the developer log.", "danger")
@@ -335,21 +381,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
     @app.route("/manifest.webmanifest")
     def _manifest_webmanifest() -> Response:
         import json as _json
-        cfg = get_institute_config()
-        name = str(cfg.get("INSTITUTE_FULL_NAME") or cfg.get("SUITE_NAME") or "Coaching Management Portal")
-        short = str(cfg.get("INSTITUTE_NAME") or "Portal")[:24]
-        manifest = {
-            "name": name,
-            "short_name": short,
-            "start_url": "/",
-            "display": "standalone",
-            "background_color": "#f0f9ff",
-            "theme_color": str(cfg.get("THEME_PRIMARY") or "#0284c7"),
-            "icons": [
-                {"src": "/favicon.ico", "sizes": "64x64 32x32 16x16", "type": "image/png"},
-            ],
-        }
-        resp = Response(_json.dumps(manifest), mimetype="application/manifest+json")
+        resp = Response(_json.dumps(build_pwa_manifest_payload()), mimetype="application/manifest+json")
         resp.headers["Cache-Control"] = "public, max-age=3600"
         return resp
 
@@ -427,6 +459,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                 ver = APP_VERSION
             return url_for("static", filename=filename, v=ver)
 
+        from app.modules.setup.setup_wizard_routes import get_setup_status
         return {
             "cfg": cfg,
             "settings": settings,
@@ -460,6 +493,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
             "session_remaining_sec": rem_sec,
             "public_notices": cached_notices,
             "config_status": get_config_setup_status(),
+            "setup_status": get_setup_status(),
             "csrf_token": get_csrf_token,
             "current_year": str(now.year),
             "maintenance_mode": bool(settings.get("maintenance_mode", False)),
@@ -473,7 +507,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
         try:
             from app.core.cache import ttl_get_or_load
             from app.database.schema import get_db_path
-            from app.modules.administration.appearance import ALLOWED_PRESETS, get_effective_appearance
+            from app.modules.administration.theme_appearance_service import ALLOWED_PRESETS, get_effective_appearance
             role, uid, _, _, _ = get_active_web_session()
             if not uid or role not in ("student", "teacher", "admin", "developer"):
                 eff = ttl_get_or_load(

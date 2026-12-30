@@ -51,7 +51,7 @@
   {% include "layout/_address_fields.html" %}
   <button type="submit" class="as-btn as-btn-primary" style="margin-top:12px;">💾 Enroll Student</button>
 </form>
-<script>
+<script nonce="{{ csp_nonce }}">
 (function(){
   const btn = document.getElementById("asTchrPreviewNumsBtn");
   const hint = document.getElementById("asTchrNextHint");

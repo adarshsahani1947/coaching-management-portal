@@ -342,7 +342,7 @@
 </form>
 {% endif %}
 
-<script>
+<script nonce="{{ csp_nonce }}">
 function asToggleEditSub(sid) {
   var r = document.getElementById("asEditSubRow_" + sid);
   if (r) r.style.display = (r.style.display === "none" || !r.style.display) ? "table-row" : "none";
@@ -592,7 +592,7 @@ function asToggleEditSub(sid) {
 </form>
 {% endif %}
 
-<script>
+<script nonce="{{ csp_nonce }}">
 function asCalcRoomCap() {
   var r = parseInt(document.getElementById("asRmRows").value, 10) || 1;
   var c = parseInt(document.getElementById("asRmCols").value, 10) || 1;

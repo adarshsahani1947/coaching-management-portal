@@ -8,7 +8,7 @@ from app.services.pdf.styles import (
     get_pdf_styles,
     register_unicode_fonts,
 )
-from app.services.pdf.documents import (
+from app.services.pdf.pdf_reports_service import (
     build_admin_summary_report_pdf,
     build_admission_form_pdf,
     build_attendance_report_pdf,

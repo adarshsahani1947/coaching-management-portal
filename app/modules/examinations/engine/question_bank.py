@@ -8,7 +8,6 @@ and delete safeguards.
 from __future__ import annotations
 
 import json
-import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 
 from exam_system.database.connection import (
@@ -24,7 +23,7 @@ from app.modules.examinations.engine import (
 
 
 def _normalize_options(raw_options: List[Dict[str, Any]], q_type: str) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    min_opts = 0 if q_type in ("numerical", "fill_blank") else (2 if q_type == "true_false" else 4)
+    min_opts = 0 if q_type in ("numerical", "integer", "fill_blank") else (2 if q_type == "true_false" else 4)
     if min_opts == 0 and not raw_options:
         return [], None
     if not isinstance(raw_options, list) or len(raw_options) < min_opts:
@@ -234,47 +233,80 @@ def hydrate_questions_media(conn: Any, q_by_id: Dict[int, Dict[str, Any]], *, in
                     t_obj["rows"].append(cells)
 
     for fr in conn.execute(
-        f"SELECT * FROM mock_question_figures WHERE question_id IN ({ph}) ORDER BY display_order ASC, id ASC",
+        f"SELECT * FROM mock_question_figures WHERE question_id IN ({ph}) ORDER BY display_order ASC, id ASC",  # nosec B608
         qids,
     ).fetchall():
         fd = dict(fr)
-        if not include_solution_figures and str(fd.get("figure_role") or "") == "solution":
+        fig_role = str(fd.get("figure_role") or "question").strip().lower()
+        if not include_solution_figures and fig_role in ("solution", "explanation"):
             continue
         parent = q_by_id.get(int(fd["question_id"]))
         if parent is not None:
+            cap_en = str(fd.get("caption_en") or "")
+            cap_hi = str(fd.get("caption_hi") or "")
             parent["figures"].append({
                 "id": int(fd["id"]),
-                "figure_role": str(fd.get("figure_role") or "question"),
-                "option_key": str(fd.get("option_key") or ""),
-                "caption_en": str(fd.get("caption_en") or ""),
-                "caption_hi": str(fd.get("caption_hi") or ""),
+                "figure_role": fig_role,
+                "option_key": str(fd.get("option_key") or "").strip().upper(),
+                "caption": cap_en or cap_hi,
+                "caption_en": cap_en,
+                "caption_hi": cap_hi,
                 "mime_type": str(fd.get("mime_type") or ""),
                 "image_url": str(fd.get("image_url") or ""),
             })
 
     for qd in q_by_id.values():
+        qd.setdefault("direction_text_en", "")
+        qd.setdefault("direction_text_hi", "")
+        qd.setdefault("passage_text_hi", "")
         en_t = next((t for t in qd["tables"] if t["lang"] == "en"), None)
         hi_t = next((t for t in qd["tables"] if t["lang"] == "hi"), None)
         if en_t and en_t["rows"]:
-            qd["table_en_json"] = json.dumps({"headers": en_t["headers"], "rows": en_t["rows"]}, ensure_ascii=False)
+            en_payload: Dict[str, Any] = {"headers": en_t["headers"], "rows": en_t["rows"]}
+            if en_t.get("title"):
+                en_payload["title"] = en_t["title"]
+            qd["table_en_json"] = json.dumps(en_payload, ensure_ascii=False)
         if hi_t and hi_t["rows"]:
-            qd["table_hi_json"] = json.dumps({"headers": hi_t["headers"], "rows": hi_t["rows"]}, ensure_ascii=False)
+            hi_payload: Dict[str, Any] = {"headers": hi_t["headers"], "rows": hi_t["rows"]}
+            if hi_t.get("title"):
+                hi_payload["title"] = hi_t["title"]
+            qd["table_hi_json"] = json.dumps(hi_payload, ensure_ascii=False)
         q_fig = next((f for f in qd["figures"] if f["figure_role"] == "question" and f["image_url"]), None)
         if q_fig:
             qd["image_url"] = q_fig["image_url"]
         if include_solution_figures:
-            s_fig = next((f for f in qd["figures"] if f["figure_role"] == "solution" and f["image_url"]), None)
+            s_fig = next((f for f in qd["figures"] if f["figure_role"] in ("solution", "explanation") and f["image_url"]), None)
             if s_fig:
                 qd["solution_image_url"] = s_fig["image_url"]
+        # Back-sync option-role relational figures onto matching options when image_url is blank
+        opt_figs_by_key: Dict[str, str] = {}
+        for f in qd["figures"]:
+            if f["figure_role"] == "option" and f.get("option_key") and f.get("image_url"):
+                opt_figs_by_key.setdefault(str(f["option_key"]).upper(), str(f["image_url"]))
+        if opt_figs_by_key and isinstance(qd.get("options"), list):
+            for opt in qd["options"]:
+                ok = str(opt.get("option_key") or "").strip().upper()
+                if not str(opt.get("image_url") or "").strip() and ok in opt_figs_by_key:
+                    opt["image_url"] = opt_figs_by_key[ok]
 
 
-def create_question(data: Dict[str, Any], actor_role: str, actor_id: int) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+def insert_question_in_conn(
+    conn: Any,
+    data: Dict[str, Any],
+    actor_role: str,
+    actor_id: int,
+    now_iso: Optional[str] = None,
+) -> Tuple[Optional[int], Optional[str]]:
+    """Validate and insert a single question (options, tags, tables, figures) inside an existing transaction."""
     q_type = str(data.get("question_type") or "single_mcq").strip().lower()
     if q_type not in VALID_QUESTION_TYPES:
         return None, f"Invalid question_type '{q_type}'. Must be 'single_mcq' or 'multi_mcq'."
     text_en = str(data.get("question_text_en") or data.get("question_text") or "").strip()
     text_hi = str(data.get("question_text_hi") or "").strip()
-    if not text_en and not text_hi:
+    direction_en = str(data.get("direction_text_en") or "").strip()
+    direction_hi = str(data.get("direction_text_hi") or "").strip()
+    image_url = str(data.get("image_url") or "").strip()
+    if not text_en and not text_hi and not image_url:
         return None, "Question text (English or Hindi) is required."
 
     options, opt_err = _normalize_options(data.get("options") or [], q_type)
@@ -291,9 +323,17 @@ def create_question(data: Dict[str, Any], actor_role: str, actor_id: int) -> Tup
     neg_marks = max(0.0, min(100.0, float(data.get("neg_marks") if data.get("neg_marks") is not None else 1.0)))
     explanation_en = str(data.get("explanation_en") or data.get("explanation") or "").strip()
     explanation_hi = str(data.get("explanation_hi") or "").strip()
-    image_url = str(data.get("image_url") or "").strip()
     solution_image_url = str(data.get("solution_image_url") or "").strip()
     passage_text = str(data.get("passage_text") or "").strip()
+    passage_text_hi = str(data.get("passage_text_hi") or "").strip()
+    if not passage_text and data.get("passage_en"):
+        p_en = str(data.get("passage_en") or "").strip()
+        p_hi = str(data.get("passage_hi") or passage_text_hi or "").strip()
+        passage_text = f"{p_en} ||| {p_hi}" if (p_en and p_hi) else (p_en or p_hi)
+        if p_hi and not passage_text_hi:
+            passage_text_hi = p_hi
+    elif not passage_text_hi and " ||| " in passage_text:
+        passage_text_hi = passage_text.split(" ||| ", 1)[1].strip()
     table_en_json = str(data.get("table_en_json") or "").strip()
     table_hi_json = str(data.get("table_hi_json") or "").strip()
     assertion_text = str(data.get("assertion_text") or "").strip()
@@ -307,60 +347,70 @@ def create_question(data: Dict[str, Any], actor_role: str, actor_id: int) -> Tup
         status = "published"
     tags = [str(t).strip()[:60] for t in (data.get("tags") or []) if str(t).strip()]
 
-    now = utc_now_iso()
-    with db_transaction() as conn:
-        cur = conn.execute(
+    now = now_iso or utc_now_iso()
+    cur = conn.execute(
+        """
+        INSERT INTO mock_questions (
+            question_type, question_text_en, question_text_hi,
+            direction_text_en, direction_text_hi,
+            explanation_en, explanation_hi, subject, topic, chapter,
+            difficulty, pos_marks, neg_marks, image_url, solution_image_url,
+            passage_text, passage_text_hi, table_en_json, table_hi_json, assertion_text,
+            reason_text, match_pairs_json, numeric_answer, numeric_tolerance,
+            math_enabled, status, created_by_role, created_by_id,
+            created_at_utc, updated_at_utc
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            q_type, text_en, text_hi,
+            direction_en, direction_hi,
+            explanation_en, explanation_hi,
+            subject, topic, chapter, difficulty, pos_marks, neg_marks,
+            image_url, solution_image_url, passage_text, passage_text_hi, table_en_json,
+            table_hi_json, assertion_text, reason_text, match_pairs_json,
+            numeric_answer, numeric_tolerance, math_enabled, status,
+            actor_role, int(actor_id), now, now,
+        ),
+    )
+    qid = int(cur.lastrowid)
+    for opt in options:
+        conn.execute(
             """
-            INSERT INTO mock_questions (
-                question_type, question_text_en, question_text_hi,
-                explanation_en, explanation_hi, subject, topic, chapter,
-                difficulty, pos_marks, neg_marks, image_url, solution_image_url,
-                passage_text, table_en_json, table_hi_json, assertion_text,
-                reason_text, match_pairs_json, numeric_answer, numeric_tolerance,
-                math_enabled, status, created_by_role, created_by_id,
-                created_at_utc, updated_at_utc
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO mock_question_options (
+                question_id, option_key, option_text_en, option_text_hi,
+                image_url, is_correct, display_order
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                q_type, text_en, text_hi, explanation_en, explanation_hi,
-                subject, topic, chapter, difficulty, pos_marks, neg_marks,
-                image_url, solution_image_url, passage_text, table_en_json,
-                table_hi_json, assertion_text, reason_text, match_pairs_json,
-                numeric_answer, numeric_tolerance, math_enabled, status,
-                actor_role, int(actor_id), now, now,
+                qid, opt["option_key"], opt["option_text_en"], opt["option_text_hi"],
+                opt["image_url"], opt["is_correct"], opt["display_order"],
             ),
         )
-        qid = int(cur.lastrowid)
-        for opt in options:
-            conn.execute(
-                """
-                INSERT INTO mock_question_options (
-                    question_id, option_key, option_text_en, option_text_hi,
-                    image_url, is_correct, display_order
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    qid, opt["option_key"], opt["option_text_en"], opt["option_text_hi"],
-                    opt["image_url"], opt["is_correct"], opt["display_order"],
-                ),
-            )
-        for tag in sorted(set(tags)):
-            conn.execute(
-                "INSERT OR IGNORE INTO mock_question_tags (question_id, tag_name) VALUES (?, ?)",
-                (qid, tag),
-            )
-        _sync_question_tables_and_figures(
-            conn,
-            qid,
-            table_en_json=table_en_json,
-            table_hi_json=table_hi_json,
-            tables=data.get("tables"),
-            image_url=image_url,
-            solution_image_url=solution_image_url,
-            options=options,
-            figures=data.get("figures"),
-            now_iso=now,
+    for tag in sorted(set(tags)):
+        conn.execute(
+            "INSERT OR IGNORE INTO mock_question_tags (question_id, tag_name) VALUES (?, ?)",
+            (qid, tag),
         )
+    _sync_question_tables_and_figures(
+        conn,
+        qid,
+        table_en_json=table_en_json,
+        table_hi_json=table_hi_json,
+        tables=data.get("tables"),
+        image_url=image_url,
+        solution_image_url=solution_image_url,
+        options=options,
+        figures=data.get("figures"),
+        now_iso=now,
+    )
+    return qid, None
+
+
+def create_question(data: Dict[str, Any], actor_role: str, actor_id: int) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    with db_transaction() as conn:
+        qid, err = insert_question_in_conn(conn, data, actor_role, actor_id)
+        if err or not qid:
+            return None, err or "Failed to create question."
     return get_question(qid, include_answers=True), None
 
 
@@ -422,14 +472,19 @@ def update_question(question_id: int, data: Dict[str, Any], actor_role: str, act
             return None, opt_err
 
     now = utc_now_iso()
+    eff_direction_en = str(data.get("direction_text_en") if "direction_text_en" in data else existing.get("direction_text_en", "")).strip()
+    eff_direction_hi = str(data.get("direction_text_hi") if "direction_text_hi" in data else existing.get("direction_text_hi", "")).strip()
+    eff_passage = str(data.get("passage_text") if "passage_text" in data else existing.get("passage_text", "")).strip()
+    eff_passage_hi = str(data.get("passage_text_hi") if "passage_text_hi" in data else existing.get("passage_text_hi", "")).strip()
     with db_transaction() as conn:
         conn.execute(
             """
             UPDATE mock_questions SET
                 question_type = ?, question_text_en = ?, question_text_hi = ?,
+                direction_text_en = ?, direction_text_hi = ?,
                 explanation_en = ?, explanation_hi = ?, subject = ?, topic = ?,
                 chapter = ?, difficulty = ?, pos_marks = ?, neg_marks = ?,
-                image_url = ?, solution_image_url = ?, passage_text = ?,
+                image_url = ?, solution_image_url = ?, passage_text = ?, passage_text_hi = ?,
                 table_en_json = ?, table_hi_json = ?, assertion_text = ?,
                 reason_text = ?, match_pairs_json = ?, numeric_answer = ?,
                 numeric_tolerance = ?, math_enabled = ?, status = ?, updated_at_utc = ?
@@ -439,6 +494,8 @@ def update_question(question_id: int, data: Dict[str, Any], actor_role: str, act
                 q_type,
                 text_en,
                 text_hi,
+                eff_direction_en,
+                eff_direction_hi,
                 str(data.get("explanation_en") if "explanation_en" in data else existing["explanation_en"]).strip(),
                 str(data.get("explanation_hi") if "explanation_hi" in data else existing["explanation_hi"]).strip(),
                 str(data.get("subject") or existing["subject"]).strip()[:100],
@@ -449,7 +506,8 @@ def update_question(question_id: int, data: Dict[str, Any], actor_role: str, act
                 max(0.0, min(100.0, float(data.get("neg_marks") if data.get("neg_marks") is not None else existing["neg_marks"]))),
                 str(data.get("image_url") if "image_url" in data else existing["image_url"]).strip(),
                 str(data.get("solution_image_url") if "solution_image_url" in data else existing.get("solution_image_url", "")).strip(),
-                str(data.get("passage_text") if "passage_text" in data else existing.get("passage_text", "")).strip(),
+                eff_passage,
+                eff_passage_hi,
                 str(data.get("table_en_json") if "table_en_json" in data else existing.get("table_en_json", "")).strip(),
                 str(data.get("table_hi_json") if "table_hi_json" in data else existing.get("table_hi_json", "")).strip(),
                 str(data.get("assertion_text") if "assertion_text" in data else existing.get("assertion_text", "")).strip(),
@@ -490,6 +548,7 @@ def update_question(question_id: int, data: Dict[str, Any], actor_role: str, act
         eff_img = str(data.get("image_url") if "image_url" in data else existing.get("image_url", "")).strip()
         eff_simg = str(data.get("solution_image_url") if "solution_image_url" in data else existing.get("solution_image_url", "")).strip()
         eff_opts = options if options is not None else existing.get("options")
+        eff_figs = data["figures"] if "figures" in data else existing.get("figures")
         _sync_question_tables_and_figures(
             conn,
             int(question_id),
@@ -499,7 +558,7 @@ def update_question(question_id: int, data: Dict[str, Any], actor_role: str, act
             image_url=eff_img,
             solution_image_url=eff_simg,
             options=eff_opts,
-            figures=data.get("figures"),
+            figures=eff_figs,
             now_iso=now,
         )
     return get_question(question_id, include_answers=True), None
@@ -539,6 +598,8 @@ def duplicate_question(question_id: int, actor_role: str, actor_id: int) -> Tupl
         "question_type": existing["question_type"],
         "question_text_en": (existing["question_text_en"] + " (Copy)").strip() if existing["question_text_en"] else "",
         "question_text_hi": existing["question_text_hi"],
+        "direction_text_en": existing.get("direction_text_en", ""),
+        "direction_text_hi": existing.get("direction_text_hi", ""),
         "explanation_en": existing["explanation_en"],
         "explanation_hi": existing["explanation_hi"],
         "subject": existing["subject"],
@@ -550,6 +611,7 @@ def duplicate_question(question_id: int, actor_role: str, actor_id: int) -> Tupl
         "image_url": existing["image_url"],
         "solution_image_url": existing.get("solution_image_url", ""),
         "passage_text": existing.get("passage_text", ""),
+        "passage_text_hi": existing.get("passage_text_hi", ""),
         "table_en_json": existing.get("table_en_json", ""),
         "table_hi_json": existing.get("table_hi_json", ""),
         "assertion_text": existing.get("assertion_text", ""),
@@ -561,6 +623,7 @@ def duplicate_question(question_id: int, actor_role: str, actor_id: int) -> Tupl
         "status": "draft",
         "options": existing["options"],
         "tags": existing["tags"],
+        "figures": existing.get("figures"),
     }
     return create_question(payload, actor_role, actor_id)
 
@@ -629,7 +692,7 @@ def list_questions(
         item = get_question(int(r["id"]), include_answers=include_answers)
         if item:
             items.append(item)
-    from app.services.domain import build_page_numbers
+    from app.services.portal_helpers import build_page_numbers
 
     total_pages = max(1, (total + per_page - 1) // per_page)
     page = min(page, total_pages)

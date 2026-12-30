@@ -1,0 +1,222 @@
+{% extends "layout/base.html" %}
+{% block title %}Selective Student Print — {{ student.name }}{% endblock %}
+{% block extra_head %}
+<style nonce="{{ csp_nonce }}">
+  @media print {
+    @page { size: A4 portrait; margin: 6mm; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="sel-print-toolbar as-no-print">
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+    <div>
+      <h1 style="margin:0;font-size:1.15rem;">🖨️ Selective Student Print — {{ student.name }}</h1>
+      <p style="margin:3px 0 0;font-size:0.82rem;color:var(--text-muted);">Choose only the data sections you want on paper. Compact density fits maximum records in fewer A4 pages.</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      {% if is_female %}
+        {% if revealed %}
+        <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_student_selective_print', student_id=student.id) }}">🛡️ Mask Contacts</a>
+        {% else %}
+        <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_student_selective_print', student_id=student.id, reveal=1) }}" data-confirm="Unmask this female student's contact details? This action will be recorded in the sensitive access audit log.">👁️ Reveal Contact (Audited)</a>
+        {% endif %}
+      {% endif %}
+      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_student_dossier', student_id=student.id) }}">&larr; Back to Dossier</a>
+      <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="window.print()">🖨️ Print Selected Data</button>
+    </div>
+  </div>
+  <div class="sel-print-checks" id="selPrintChecks">
+    <label><input type="checkbox" data-target="sec-profile" checked /> Profile</label>
+    <label><input type="checkbox" data-target="sec-guardian" checked /> Guardian &amp; Address</label>
+    <label><input type="checkbox" data-target="sec-attendance" checked /> Attendance</label>
+    <label><input type="checkbox" data-target="sec-fees" checked /> Fee Ledger</label>
+    <label><input type="checkbox" data-target="sec-offline-exams" checked /> Offline Exams</label>
+    <label><input type="checkbox" data-target="sec-cbt" checked /> Online CBT Tests</label>
+    <label style="margin-left:auto;color:var(--primary);"><input type="checkbox" id="selPrintCompact" checked /> Compact Density (Fewer Pages)</label>
+  </div>
+</div>
+
+<div class="sel-print-sheet is-compact" id="selPrintSheet">
+  <div class="sel-print-hdr">
+    <div class="sel-print-hdr-left">
+      <img class="sel-print-logo" src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.style.display='none'" />
+      <div>
+        <div class="sel-print-inst">{{ cfg.INSTITUTE_FULL_NAME or cfg.INSTITUTE_NAME }}</div>
+        <div class="sel-print-sub">{{ cfg.INSTITUTE_ADDRESS or cfg.INSTITUTE_TAGLINE }}</div>
+        <div class="sel-print-sub" style="font-weight:700;color:#0369a1;">STUDENT RECORD SHEET &bull; ADM #{{ student.admission_number or student.id }}</div>
+      </div>
+    </div>
+    <div style="text-align:right;font-size:0.72rem;color:#334155;">
+      <div><strong>Printed:</strong> {{ generated_at }}</div>
+      <div><strong>By:</strong> {{ generated_by }}</div>
+      <div><strong>Status:</strong> {{ student.status }}</div>
+    </div>
+  </div>
+
+  <!-- 1. Profile -->
+  <section class="sel-print-section" id="sec-profile">
+    <div class="sel-print-sec-title">1. Student Profile</div>
+    <div style="display:flex;gap:12px;align-items:flex-start;">
+      {% if student.photo %}
+      <img class="sel-print-photo" src="{{ url_for('public.serve_private_media', filename=student.photo) }}" alt="{{ student.name }}" onerror="this.style.display='none'" />
+      {% endif %}
+      <div class="sel-print-kv-grid" style="flex:1;">
+        <div><strong>Name:</strong> {{ student.name }}</div>
+        <div><strong>Admission No:</strong> {{ student.admission_number or '-' }}</div>
+        <div><strong>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}:</strong> {{ student.school_class or '-' }} / {{ student.batch or '-' }}</div>
+        <div><strong>Roll No:</strong> {{ student.roll_number or '-' }}</div>
+        <div><strong>Stream / Session:</strong> {{ student.stream or '-' }} / {{ student.academic_session or '-' }}</div>
+        <div><strong>Gender / DOB:</strong> {{ student.gender or '-' }} / {{ student.dob or '-' }}</div>
+        <div><strong>Admission Date:</strong> {{ student.admission_date or '-' }}</div>
+        <div><strong>Monthly Fee / Bus:</strong> {{ currency_symbol }}{{ "%.2f"|format(student.monthly_fee or 0) }}{% if student.bus_route_name %} + {{ currency_symbol }}{{ "%.2f"|format(student.bus_monthly_fee or 0) }} ({{ student.bus_route_name }}){% endif %}</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Guardian & Address -->
+  <section class="sel-print-section" id="sec-guardian">
+    <div class="sel-print-sec-title">2. Guardian, Contact &amp; Address {% if is_female and not revealed %}(Masked){% elif is_female and revealed %}(Unmasked — Audited){% endif %}</div>
+    <div class="sel-print-kv-grid">
+      <div><strong>Father's Name:</strong> {{ student.father_name or '-' }}</div>
+      <div><strong>Mother's Name:</strong> {{ student.mother_name or '-' }}</div>
+      <div><strong>Mobile:</strong> {{ contact.phone or '-' }}</div>
+      <div><strong>Emergency Mobile:</strong> {{ contact.emergency_phone or '-' }}</div>
+      <div><strong>Email:</strong> {{ contact.email or '-' }}</div>
+      <div><strong>ID / Aadhaar:</strong> <code>{{ contact.national_id or '-' }}</code></div>
+      <div><strong>Village / Locality:</strong> {{ student.address_line or '-' }}</div>
+      <div><strong>Post Office / PS:</strong> {{ student.post_office or '-' }} / {{ student.police_station or '-' }}</div>
+      <div><strong>Block / Subdivision:</strong> {{ student.city_block or '-' }} / {{ student.subdivision or '-' }}</div>
+      <div><strong>District / State / {{ postal_code_label }}:</strong> {{ student.district or '-' }}, {{ student.state or '-' }} — {{ student.postal_code or '-' }}</div>
+    </div>
+  </section>
+
+  <!-- 3. Attendance -->
+  <section class="sel-print-section" id="sec-attendance">
+    <div class="sel-print-sec-title">3. Attendance Summary ({{ att_summary.pct }}% — P:{{ att_summary.present }} / A:{{ att_summary.absent }} / L:{{ att_summary.leave }} / Total:{{ att_summary.total }})</div>
+    {% if att_recent %}
+    <table class="sel-print-tbl">
+      <thead><tr><th>Date</th><th>Status</th><th>{{ cfg.GROUP_LABEL }}</th><th>Marked By</th><th>Remark</th></tr></thead>
+      <tbody>
+        {% for a in att_recent %}
+        <tr>
+          <td>{{ a.att_date }}</td>
+          <td><strong>{{ a.status }}</strong></td>
+          <td>{{ a.batch or '-' }}</td>
+          <td>{{ a.marked_by_teacher or '-' }}</td>
+          <td>{{ a.remark or '-' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div style="font-size:0.74rem;color:#64748b;padding:2px 4px;">No attendance entries recorded yet.</div>
+    {% endif %}
+  </section>
+
+  <!-- 4. Fee Ledger -->
+  <section class="sel-print-section" id="sec-fees">
+    <div class="sel-print-sec-title">4. Fee Ledger — Total Paid: {{ currency_symbol }}{{ "%.2f"|format(fee_totals.total_paid) }} (Tuition: {{ currency_symbol }}{{ "%.2f"|format(fee_totals.tuition_total) }}, Bus: {{ currency_symbol }}{{ "%.2f"|format(fee_totals.bus_total) }}, Receipts: {{ fee_totals.receipt_count }})</div>
+    {% if fees %}
+    <table class="sel-print-tbl">
+      <thead><tr><th>Period</th><th>Receipt</th><th>Date</th><th>Mode</th><th>Tuition</th><th>Bus</th><th>Total</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for f in fees %}
+        <tr>
+          <td>{{ f.month_year }}</td>
+          <td>{{ f.receipt_no or '-' }}</td>
+          <td>{{ f.payment_date or '-' }}</td>
+          <td>{{ f.payment_mode or '-' }}</td>
+          <td>{{ currency_symbol }}{{ "%.2f"|format(f.tuition_fee or 0) }}</td>
+          <td>{{ currency_symbol }}{{ "%.2f"|format(f.bus_fee or 0) }}</td>
+          <td><strong>{{ currency_symbol }}{{ "%.2f"|format(f.amount or 0) }}</strong></td>
+          <td>{{ f.status or 'Paid' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div style="font-size:0.74rem;color:#64748b;padding:2px 4px;">No fee receipts recorded yet.</div>
+    {% endif %}
+  </section>
+
+  <!-- 5. Offline Exams -->
+  <section class="sel-print-section" id="sec-offline-exams">
+    <div class="sel-print-sec-title">5. Offline Exam Marks</div>
+    {% if offline_marks %}
+    <table class="sel-print-tbl">
+      <thead><tr><th>Exam</th><th>Session</th><th>Subject</th><th>Marks</th><th>Max</th><th>Pass</th><th>Remarks</th></tr></thead>
+      <tbody>
+        {% for m in offline_marks %}
+        <tr>
+          <td>{{ m.exam_name }}</td>
+          <td>{{ m.academic_session or '-' }}</td>
+          <td>{{ m.subject_name }}</td>
+          <td><strong>{% if m.is_absent %}AB{% else %}{{ m.marks_obtained if m.marks_obtained is not none else '-' }}{% endif %}</strong></td>
+          <td>{{ m.max_marks }}</td>
+          <td>{{ m.pass_marks }}</td>
+          <td>{{ m.remarks or '-' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div style="font-size:0.74rem;color:#64748b;padding:2px 4px;">No offline exam marks recorded yet.</div>
+    {% endif %}
+  </section>
+
+  <!-- 6. Online CBT Tests -->
+  <section class="sel-print-section" id="sec-cbt">
+    <div class="sel-print-sec-title">6. Online CBT Mock Tests</div>
+    {% if cbt_attempts %}
+    <table class="sel-print-tbl">
+      <thead><tr><th>Test Title</th><th>Type</th><th>Status</th><th>Score</th><th>% / Acc</th><th>C / W / Sk</th><th>Date</th></tr></thead>
+      <tbody>
+        {% for c in cbt_attempts %}
+        <tr>
+          <td>{{ c.test_title or ('Test #' ~ c.attempt_number) }}</td>
+          <td>{{ c.test_type or '-' }}</td>
+          <td>{{ c.status }}</td>
+          <td>{% if c.total_score is not none %}{{ "%.2f"|format(c.total_score) }} / {{ "%.2f"|format(c.max_marks or 0) }}{% else %}-{% endif %}</td>
+          <td>{% if c.percentage is not none %}{{ "%.1f"|format(c.percentage) }}% / {{ "%.1f"|format(c.accuracy_pct or 0) }}%{% else %}-{% endif %}</td>
+          <td>{% if c.total_questions is not none %}{{ c.correct_count or 0 }} / {{ c.incorrect_count or 0 }} / {{ (c.total_questions or 0) - (c.attempted_count or 0) }}{% else %}-{% endif %}</td>
+          <td>{{ (c.submitted_at_utc or c.started_at_utc or '')[:10] or '-' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div style="font-size:0.74rem;color:#64748b;padding:2px 4px;">No online CBT test attempts recorded yet.</div>
+    {% endif %}
+  </section>
+
+  <div class="sel-print-sig-row">
+    <div>Student / Guardian Signature</div>
+    <div>Office Seal &amp; Date</div>
+    <div style="text-align:center;">
+      {% if principal_signature_path %}
+      <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" style="max-height:26px;display:block;margin:0 auto 2px;" />
+      {% endif %}
+      Principal / Authorized Signatory
+    </div>
+  </div>
+</div>
+
+<script nonce="{{ csp_nonce }}">
+(function(){
+  var sheet = document.getElementById("selPrintSheet");
+  var compact = document.getElementById("selPrintCompact");
+  document.querySelectorAll("#selPrintChecks input[data-target]").forEach(function(cb){
+    cb.addEventListener("change", function(){
+      var sec = document.getElementById(cb.getAttribute("data-target"));
+      if (sec) sec.classList.toggle("is-unchecked", !cb.checked);
+    });
+  });
+  if (compact && sheet) {
+    compact.addEventListener("change", function(){
+      sheet.classList.toggle("is-compact", compact.checked);
+    });
+  }
+})();
+</script>
+{% endblock %}

@@ -1,149 +1,190 @@
 {% extends "layout/base.html" %}
 {% block title %}Mock Test Management — {{ cfg.INSTITUTE_NAME }}{% endblock %}
 {% block content %}
-<div class="as-card">
-  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;">
-    <div>
-      <h1 style="margin:0;font-size:1.35rem;">🎯 Independent Mock Test Management</h1>
-      <p style="margin:4px 0 0;color:var(--as-muted);font-size:0.9rem;">
-        Create, schedule, publish, duplicate, and analyze mock tests. Role: <strong>{{ actor.role|title }}</strong>
-        {% if actor.role == 'teacher' %}(scoped to your own tests &amp; questions){% endif %}
-      </p>
-    </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <a class="as-btn as-btn-outline" href="{{ url_for('mocktest.question_bank_view') }}">📚 Question Bank ({{ question_total }})</a>
-      <a class="as-btn as-btn-outline" href="{{ url_for('mocktest.student_dashboard') }}">🎓 Student View</a>
-    </div>
+<div class="cmp-page-head">
+  <div>
+    <h1>🎯 Mock Test Management &amp; JSON Staging</h1>
+    <p class="cmp-page-sub">
+      Import JSON/CSV/XLSX into an editable preview first, edit details or delete unwanted questions before seeding to DB, and manage live tests.
+      Role: <strong>{{ actor.role|title }}</strong>
+    </p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <a class="cmp-btn cmp-btn-outline" href="{{ url_for('mocktest.error_reports_console') }}">🚨 Error Reports</a>
+    <a class="cmp-btn cmp-btn-outline" href="{{ url_for('mocktest.question_bank_view') }}">📚 Question Bank ({{ question_total }})</a>
+    <a class="cmp-btn cmp-btn-outline" href="{{ url_for('mocktest.student_dashboard') }}">🎓 Student View</a>
   </div>
 </div>
 
-<div class="as-card" style="margin-top:16px;">
-  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
-    <h2 style="margin:0;font-size:1.1rem;">➕ Create New Categorized Mock Test (Direct JSON Seed to Exam DB)</h2>
+<!-- Stage 1: Upload / Parse File Into Editable Preview (ZERO DB Writes) -->
+<div class="cmp-card">
+  <div class="cmp-card-title" style="flex-wrap:wrap;gap:10px;">
+    <div>
+      <h2 style="margin:0;">📂 Step 1: Load Question Paper JSON / File (Editable Preview — Zero DB Writes)</h2>
+      <p style="margin:2px 0 0;font-size:0.82rem;color:var(--text-secondary);">
+        Uploading a file ONLY loads the configuration &amp; questions onto this screen so you can review, edit, or delete questions before seeding into the database.
+      </p>
+    </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('mocktest.api_questions_sample_json') }}">⬇️ Sample JSON</a>
-      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('mocktest.question_bank_view') }}#qbMasterPromptCard">🤖 AI PDF-to-JSON Prompt</a>
+      <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.api_questions_sample_json') }}">⬇️ Sample JSON</a>
+      <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.question_bank_view') }}#qbMasterPromptCard">🤖 AI Prompt</a>
     </div>
   </div>
-  <form id="mtCreateForm" onsubmit="return submitNewTest(event)" enctype="multipart/form-data">
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;">
-      <div>
-        <label class="as-label">Test Name *</label>
-        <input class="as-input" name="title" required placeholder="e.g. BSSC CGL Full Practice Set 1" />
+
+  <div class="mt-stage-upload-box">
+    <div class="cmp-form-grid">
+      <div class="cmp-field" style="margin:0;">
+        <label for="mtPaperFile">Choose File (.json, .html, .csv, .xlsx)</label>
+        <input class="cmp-input" type="file" id="mtPaperFile" accept=".json,.html,.htm,.csv,.xlsx" />
       </div>
-      <div>
-        <label class="as-label">Exam Category *</label>
-        <select class="as-input" name="category_id" id="mtCatSelect" onchange="toggleNewCatInput()">
+      <div class="cmp-field" style="margin:0;display:flex;flex-direction:column;justify-content:flex-end;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="mtLoadPreviewBtn" class="cmp-btn cmp-btn-primary">📥 Load Config &amp; Questions for Editing</button>
+          <button type="button" id="mtClearStageBtn" class="cmp-btn cmp-btn-secondary" style="display:none;">✕ Clear Staging</button>
+        </div>
+      </div>
+    </div>
+    <details style="margin-top:10px;">
+      <summary style="cursor:pointer;font-size:0.82rem;font-weight:700;color:var(--primary);">Or paste raw JSON text directly</summary>
+      <textarea id="mtRawJsonInput" class="cmp-textarea" rows="4" style="margin-top:8px;font-family:monospace;font-size:0.8rem;" placeholder='{"title": "Sample Mock Test", "duration_mins": 60, "questions": [...]}'></textarea>
+      <button type="button" id="mtParseRawJsonBtn" class="cmp-btn cmp-btn-outline cmp-btn-sm" style="margin-top:6px;">Parse Pasted JSON</button>
+    </details>
+    <div id="mtParseStatus" style="margin-top:8px;font-size:0.86rem;font-weight:600;"></div>
+  </div>
+</div>
+
+<!-- Stage 2: Editable Test Configuration Form -->
+<div class="cmp-card">
+  <div class="cmp-card-title" style="flex-wrap:wrap;gap:8px;">
+    <h2 style="margin:0;" id="mtConfigHeading">⚙️ Step 2: Test Configuration (Create Manually or Edit Loaded JSON)</h2>
+    <span class="cmp-badge cmp-badge-warning" id="mtStagedBadge" style="display:none;">STAGED — NOT YET IN DATABASE</span>
+  </div>
+  <form id="mtCreateForm">
+    <div class="cmp-form-grid">
+      <div class="cmp-field">
+        <label for="mtTitle">Test Name *</label>
+        <input class="cmp-input" id="mtTitle" name="title" required placeholder="e.g. BSSC CGL Full Practice Set 1" />
+      </div>
+      <div class="cmp-field">
+        <label for="mtCatSelect">Exam Category</label>
+        <select class="cmp-select" name="category_id" id="mtCatSelect">
           <option value="">Auto-Detect from Title</option>
           {% for cat in categories %}
             <option value="{{ cat.id }}">{{ cat.name_en }}{% if cat.name_hi %} ({{ cat.name_hi }}){% endif %}</option>
           {% endfor %}
           <option value="__NEW__">➕ Add New Category...</option>
         </select>
-        <input class="as-input" name="new_category_name" id="mtNewCatInput" placeholder="e.g. Bihar STET / CTET" style="display:none;margin-top:6px;" />
+        <input class="cmp-input" name="new_category_name" id="mtNewCatInput" placeholder="e.g. Bihar STET / CTET" style="display:none;margin-top:6px;" />
       </div>
-      <div>
-        <label class="as-label">Subject</label>
-        <input class="as-input" name="subject" value="General" placeholder="General Studies, Mathematics..." />
+      <div class="cmp-field">
+        <label for="mtSubject">Subject</label>
+        <input class="cmp-input" id="mtSubject" name="subject" value="General" placeholder="General Studies, Mathematics…" />
       </div>
-      <div>
-        <label class="as-label">Test Type</label>
-        <select class="as-input" name="test_type">
-          <option value="full_length">Full-Length Test</option>
-          <option value="subject_wise">Subject-Wise Test</option>
-          <option value="chapter_wise">Chapter-Wise Test</option>
+      <div class="cmp-field">
+        <label for="mtTestType">Test Type</label>
+        <select class="cmp-select" id="mtTestType" name="test_type">
+          <option value="full_length">Full Test (Full-Length)</option>
+          <option value="subject_wise">Subject Test</option>
+          <option value="chapter_wise">Chapter Test</option>
           <option value="topic_wise">Topic-Wise Test</option>
           <option value="practice">Practice Test</option>
         </select>
       </div>
-      <div>
-        <label class="as-label">Duration (minutes)</label>
-        <input class="as-input" type="number" name="duration_mins" value="60" min="1" max="360" />
-      </div>
-      <div>
-        <label class="as-label">Per-Question Time Limit</label>
-        <select class="as-input" name="per_question_time_limit_sec">
-          <option value="0">No Per-Question Limit</option>
-          <option value="30">30 seconds</option>
-          <option value="45">45 seconds</option>
-          <option value="60">60 seconds</option>
-          <option value="90">90 seconds</option>
+      <div class="cmp-field">
+        <label for="mtUiMode">CBT Layout Mode</label>
+        <select class="cmp-select" id="mtUiMode" name="ui_mode">
+          <option value="standard">Standard (Grid / List Palette)</option>
+          <option value="multi_section">Multi-Section / Part A-B-C Mode</option>
         </select>
       </div>
-      <div>
-        <label class="as-label">Max Attempts (0 = Unlimited)</label>
-        <input class="as-input" type="number" name="max_attempts" value="3" min="0" max="100" />
+      <div class="cmp-field">
+        <label for="mtDuration">Duration (minutes)</label>
+        <input class="cmp-input" id="mtDuration" type="number" name="duration_mins" value="60" min="1" max="360" />
       </div>
-      <div>
-        <label class="as-label">Positive Marks</label>
-        <input class="as-input" type="number" step="0.25" name="default_pos_marks" value="4" />
+      <div class="cmp-field">
+        <label for="mtMaxAttempts">Max Attempts (0 = Unlimited)</label>
+        <input class="cmp-input" id="mtMaxAttempts" type="number" name="max_attempts" value="3" min="0" max="100" />
       </div>
-      <div>
-        <label class="as-label">Negative Marks</label>
-        <input class="as-input" type="number" step="0.25" name="default_neg_marks" value="1" />
+      <div class="cmp-field">
+        <label for="mtPosMarks">Positive Marks (+)</label>
+        <input class="cmp-input" id="mtPosMarks" type="number" step="0.25" name="default_pos_marks" value="4" />
       </div>
-      <div>
-        <label class="as-label">Passing Marks</label>
-        <input class="as-input" type="number" step="0.5" name="passing_marks" value="0" />
+      <div class="cmp-field">
+        <label for="mtNegMarks">Negative Marks (-)</label>
+        <input class="cmp-input" id="mtNegMarks" type="number" step="0.25" name="default_neg_marks" value="1" />
       </div>
-      <div>
-        <label class="as-label">Result Visibility</label>
-        <select class="as-input" name="result_visibility">
+      <div class="cmp-field">
+        <label for="mtPassingMarks">Passing / Cutoff Marks</label>
+        <input class="cmp-input" id="mtPassingMarks" type="number" step="0.5" name="passing_marks" value="0" />
+      </div>
+      <div class="cmp-field">
+        <label for="mtStatus">Status on Save</label>
+        <select class="cmp-select" id="mtStatus" name="status">
+          <option value="published">Publish Immediately</option>
+          <option value="draft">Save as Draft</option>
+        </select>
+      </div>
+      <div class="cmp-field">
+        <label for="mtResVis">Result Visibility</label>
+        <select class="cmp-select" id="mtResVis" name="result_visibility">
           <option value="immediate">Immediate after submit</option>
           <option value="after_end_date">After end date</option>
           <option value="manual">Manual release</option>
           <option value="hidden">Hidden</option>
         </select>
       </div>
-      <div>
-        <label class="as-label">Explanation Visibility</label>
-        <select class="as-input" name="explanation_visibility">
+      <div class="cmp-field">
+        <label for="mtExpVis">Explanation Visibility</label>
+        <select class="cmp-select" id="mtExpVis" name="explanation_visibility">
           <option value="immediate">Immediate after submit</option>
           <option value="after_end_date">After end date</option>
           <option value="hidden">Hidden</option>
         </select>
       </div>
-      <div>
-        <label class="as-label">Initial Status</label>
-        <select class="as-input" name="status">
-          <option value="published">Publish Immediately (if questions added)</option>
-          <option value="draft">Save as Draft</option>
-        </select>
-      </div>
-      <div>
-        <label class="as-label">Attach Existing Question IDs (optional)</label>
-        <input class="as-input" name="question_ids" placeholder="e.g. 1,2,3,4" />
+      <div class="cmp-field">
+        <label for="mtManualQids">Attach Existing Question IDs (manual mode)</label>
+        <input class="cmp-input" id="mtManualQids" name="question_ids" placeholder="e.g. 1,2,3,4" />
       </div>
     </div>
 
-    <div style="margin:12px 0;padding:12px 14px;border-radius:12px;background:var(--primary-soft);border:1px dashed var(--primary);">
-      <label class="as-label" style="margin-bottom:4px;">📂 Upload Question Paper File (.json, .html, .csv, .xlsx) — Seeds Questions, Options, Tables &amp; Figures into Database</label>
-      <input class="as-input" type="file" name="paper_file" id="mtPaperFile" accept=".json,.html,.htm,.csv,.xlsx" style="background:var(--bg-surface);" />
-      <div style="font-size:0.78rem;color:var(--text-secondary);margin-top:5px;">
-        All questions, options, match-the-following tables, and figures/images from the uploaded file are parsed and saved directly into the dedicated Examination Database tables (never served from static JSON files).
-      </div>
+    <div class="cmp-field">
+      <label for="mtInstructions">Instructions</label>
+      <textarea class="cmp-textarea" id="mtInstructions" name="instructions" rows="2" placeholder="Read all instructions carefully before beginning…"></textarea>
     </div>
 
-    <div style="display:flex;flex-wrap:wrap;gap:14px;margin:12px 0;">
-      <label><input type="checkbox" name="negative_marking_enabled" checked /> Negative Marking</label>
-      <label><input type="checkbox" name="randomize_questions" /> Randomize Questions</label>
-      <label><input type="checkbox" name="randomize_options" /> Randomize Options</label>
-      <label><input type="checkbox" name="allow_pause" checked /> Allow Pause</label>
-      <label><input type="checkbox" name="allow_resume" checked /> Allow Resume</label>
-      <label><input type="checkbox" name="auto_submit_on_timeout" checked /> Auto-Submit on Timeout</label>
+    <div style="display:flex;flex-wrap:wrap;gap:14px;margin:10px 0 14px;font-size:0.86rem;">
+      <label><input type="checkbox" id="mtNegEn" name="negative_marking_enabled" checked /> Negative Marking</label>
+      <label><input type="checkbox" id="mtRandQ" name="randomize_questions" /> Randomize Questions</label>
+      <label><input type="checkbox" id="mtRandOpt" name="randomize_options" /> Randomize Options</label>
+      <label><input type="checkbox" id="mtAllowPause" name="allow_pause" checked /> Allow Pause</label>
+      <label><input type="checkbox" id="mtAllowResume" name="allow_resume" checked /> Allow Resume</label>
+      <label><input type="checkbox" id="mtAutoSub" name="auto_submit_on_timeout" checked /> Auto-Submit on Timeout</label>
     </div>
-    <div style="margin-bottom:10px;">
-      <label class="as-label">Instructions</label>
-      <textarea class="as-input" name="instructions" rows="2" placeholder="Read all instructions carefully before beginning..."></textarea>
+
+    <!-- Interactive Staged Questions Editor (Shown after JSON/File Load) -->
+    <div id="mtStagedQuestionsPanel" style="display:none;margin:14px 0;padding:14px;border:1px solid var(--primary);border-radius:12px;background:var(--bg-surface-alt);">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <div>
+          <h3 style="margin:0;">📝 Staged Questions Preview &amp; Editor</h3>
+          <div style="font-size:0.8rem;color:var(--text-secondary);" id="mtStagedSummary">0 question(s) • 0 marks</div>
+        </div>
+        <input type="search" id="mtStagedSearch" class="cmp-input" style="max-width:240px;" placeholder="Filter staged questions…" />
+      </div>
+      <div id="mtStagedWarnings" style="display:none;margin-bottom:10px;"></div>
+      <div id="mtStagedList" class="mt-staged-list"></div>
     </div>
-    <button type="submit" id="mtCreateBtn" class="as-btn as-btn-primary">🚀 Create Mock Test &amp; Seed DB</button>
-    <span id="mtCreateMsg" style="margin-left:10px;font-size:0.88rem;font-weight:600;"></span>
+
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+      <button type="submit" id="mtCreateBtn" class="cmp-btn cmp-btn-primary">🚀 Create Mock Test</button>
+      <span id="mtCreateMsg" style="font-size:0.88rem;font-weight:600;"></span>
+    </div>
   </form>
 </div>
 
-<div class="as-card" style="margin-top:16px;">
-  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
-    <h2 style="margin:0;font-size:1.1rem;">📋 Existing Mock Tests ({{ tests|length }})</h2>
+<!-- Existing Mock Tests Table -->
+<div class="cmp-card">
+  <div class="cmp-card-title" style="flex-wrap:wrap;gap:10px;">
+    <h2 style="margin:0;">📋 Existing Mock Tests ({{ tests|length }})</h2>
     <div class="cbt-cat-chips" id="mtManageCatFilter" style="margin:0;">
       <button type="button" class="cbt-cat-chip is-active" data-mcat="ALL">All ({{ tests|length }})</button>
       {% for cat in categories if cat.total_count > 0 %}
@@ -152,15 +193,15 @@
     </div>
   </div>
   {% if tests %}
-  <div style="overflow-x:auto;">
-    <table class="as-table" id="mtManageTable">
+  <div class="cmp-table-wrap">
+    <table class="cmp-table" id="mtManageTable">
       <thead>
         <tr>
           <th>ID</th>
           <th>Category</th>
           <th>Title &amp; Subject</th>
           <th>Type</th>
-          <th>Questions / Marks</th>
+          <th>Qs / Marks</th>
           <th>Duration</th>
           <th>Status</th>
           <th>Attempts</th>
@@ -174,21 +215,31 @@
           <td><span class="cmp-badge cmp-badge-primary">{{ t.category_name or 'General' }}</span></td>
           <td>
             <strong>{{ t.title }}</strong><br/>
-            <span style="font-size:0.8rem;color:var(--as-muted);">{{ t.subject }} &bull; v{{ t.version }}</span>
+            <span style="font-size:0.78rem;color:var(--text-muted);">{{ t.subject }} &bull; v{{ t.version }}</span>
           </td>
           <td>{{ t.test_type|replace('_',' ')|title }}</td>
-          <td>{{ t.total_questions }} Qs / {{ t.total_marks }} M</td>
-          <td>{{ (t.duration_sec // 60) }} min{% if t.per_question_time_limit_sec %} ({{ t.per_question_time_limit_sec }}s/Q){% endif %}</td>
-          <td><span class="as-badge">{{ t.status|upper }}</span></td>
-          <td>{{ t.completed_attempts }} done / {{ t.active_attempts }} live</td>
-          <td style="display:flex;gap:6px;flex-wrap:wrap;">
-            {% if t.status != 'published' %}
-            <button class="as-btn as-btn-primary as-btn-sm" onclick="setTestStatus({{ t.id }}, 'published')">Publish</button>
-            {% else %}
-            <button class="as-btn as-btn-outline as-btn-sm" onclick="setTestStatus({{ t.id }}, 'archived')">Archive</button>
-            {% endif %}
-            <button class="as-btn as-btn-outline as-btn-sm" onclick="duplicateTest({{ t.id }})">Duplicate</button>
-            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('mocktest.take_test_view', test_id=t.id) }}">Preview</a>
+          <td class="tabular-nums">{{ t.total_questions }} Qs / {{ t.total_marks }} M</td>
+          <td class="tabular-nums">{{ (t.duration_sec // 60) }} min</td>
+          <td><span class="cmp-badge {{ 'cmp-badge-success' if t.status == 'published' else 'cmp-badge-warning' }}">{{ t.status|upper }}</span></td>
+          <td class="tabular-nums">{{ t.completed_attempts }} done / {{ t.active_attempts }} live</td>
+          <td>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="cmp-btn cmp-btn-primary cmp-btn-sm" data-edit-test="{{ t.id }}">✏️ Edit &amp; Qs</button>
+              {% if t.status != 'published' %}
+                <button type="button" class="cmp-btn cmp-btn-mint cmp-btn-sm" data-status-test="{{ t.id }}" data-status-val="published">Publish</button>
+              {% else %}
+                <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" data-status-test="{{ t.id }}" data-status-val="archived">Archive</button>
+              {% endif %}
+              <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" data-dup-test="{{ t.id }}">Duplicate</button>
+              <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.take_test_view', test_id=t.id) }}">Preview</a>
+              {% if actor.role == 'admin' %}
+                <button type="button" class="cmp-btn cmp-btn-danger cmp-btn-sm"
+                        data-delete-test="{{ t.id }}"
+                        data-delete-title="{{ t.title }}"
+                        data-delete-qs="{{ t.total_questions }}"
+                        data-delete-atts="{{ t.completed_attempts + t.active_attempts }}">🗑️ Delete</button>
+              {% endif %}
+            </div>
           </td>
         </tr>
         {% endfor %}
@@ -196,114 +247,65 @@
     </table>
   </div>
   {% else %}
-  <p style="color:var(--as-muted);">No mock tests created yet. Upload a JSON question paper above or add questions in the Question Bank first.</p>
+    <p style="color:var(--text-muted);margin:0;">No mock tests created yet. Upload a JSON question paper above or add questions in the Question Bank.</p>
   {% endif %}
 </div>
 
-<script nonce="{{ csp_nonce }}">
-const CSRF = document.querySelector('meta[name="csrf-token"]').content;
-function toggleNewCatInput() {
-  const sel = document.getElementById('mtCatSelect');
-  const inp = document.getElementById('mtNewCatInput');
-  if (!sel || !inp) return;
-  const isNew = sel.value === '__NEW__';
-  inp.style.display = isNew ? 'block' : 'none';
-  inp.required = isNew;
-  if (isNew) inp.focus();
-}
-document.querySelectorAll('#mtManageCatFilter [data-mcat]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const code = btn.getAttribute('data-mcat');
-    document.querySelectorAll('#mtManageCatFilter [data-mcat]').forEach(b => b.classList.toggle('is-active', b === btn));
-    document.querySelectorAll('#mtManageTable tbody tr').forEach(tr => {
-      tr.style.display = (code === 'ALL' || tr.getAttribute('data-row-cat') === code) ? '' : 'none';
-    });
-  });
-});
-async function submitNewTest(e) {
-  e.preventDefault();
-  const f = e.target;
-  const msg = document.getElementById('mtCreateMsg');
-  const btn = document.getElementById('mtCreateBtn');
-  const fileInp = document.getElementById('mtPaperFile');
-  const hasFile = fileInp && fileInp.files && fileInp.files.length > 0;
-  if (btn) btn.disabled = true;
-  msg.textContent = hasFile ? '⏳ Seeding uploaded paper into Exam DB & creating test...' : '⏳ Creating mock test...';
+<!-- Edit Existing Test & Delete Questions Modal -->
+<div id="mtEditTestModal" class="cmp-modal-backdrop" aria-hidden="true">
+  <div class="cmp-modal-box" style="max-width:860px;max-height:90vh;overflow-y:auto;" role="dialog" aria-modal="true">
+    <button type="button" class="cmp-modal-close" data-close-modal="mtEditTestModal">✕ Close</button>
+    <h3 id="mtEditModalTitle" style="margin:0 0 12px;">Edit Mock Test &amp; Manage Questions</h3>
+    <form id="mtEditMetaForm" class="cmp-form-grid" style="margin-bottom:14px;">
+      <input type="hidden" id="mtEditId" />
+      <div class="cmp-field"><label>Test Title *</label><input class="cmp-input" id="mtEditTitle" required /></div>
+      <div class="cmp-field"><label>Subject</label><input class="cmp-input" id="mtEditSubject" /></div>
+      <div class="cmp-field"><label>Duration (mins)</label><input class="cmp-input" type="number" id="mtEditDuration" min="1" /></div>
+      <div class="cmp-field"><label>Positive Marks</label><input class="cmp-input" type="number" step="0.25" id="mtEditPos" /></div>
+      <div class="cmp-field"><label>Negative Marks</label><input class="cmp-input" type="number" step="0.25" id="mtEditNeg" /></div>
+      <div class="cmp-field"><label>Status</label>
+        <select class="cmp-select" id="mtEditStatus">
+          <option value="draft">Draft</option>
+          <option value="published">Published</option>
+          <option value="archived">Archived</option>
+        </select>
+      </div>
+      <div class="cmp-field" style="grid-column:1 / -1;"><label>Instructions</label><textarea class="cmp-textarea" id="mtEditInstr" rows="2"></textarea></div>
+      <div style="grid-column:1 / -1;display:flex;gap:8px;align-items:center;">
+        <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-sm">💾 Save Test Settings</button>
+        <span id="mtEditMetaMsg" style="font-size:0.84rem;font-weight:600;"></span>
+      </div>
+    </form>
 
-  try {
-    let r;
-    if (hasFile || (f.category_id && f.category_id.value === '__NEW__')) {
-      const fd = new FormData(f);
-      if (fd.get('category_id') === '__NEW__') fd.set('category_id', '');
-      r = await fetch('/mocktest/api/tests/create-from-file', {
-        method: 'POST',
-        headers: {'X-CSRFToken': CSRF},
-        body: fd
-      });
-    } else {
-      const qids = (f.question_ids.value || '').split(',').map(x => parseInt(x.trim(), 10)).filter(n => !isNaN(n) && n > 0);
-      const payload = {
-        title: f.title.value,
-        category_id: f.category_id && f.category_id.value ? parseInt(f.category_id.value, 10) : null,
-        subject: f.subject.value,
-        test_type: f.test_type.value,
-        duration_mins: parseInt(f.duration_mins.value || '60', 10),
-        per_question_time_limit_sec: parseInt(f.per_question_time_limit_sec.value || '0', 10),
-        max_attempts: parseInt(f.max_attempts.value || '0', 10),
-        default_pos_marks: parseFloat(f.default_pos_marks.value || '4'),
-        default_neg_marks: parseFloat(f.default_neg_marks.value || '1'),
-        passing_marks: parseFloat(f.passing_marks.value || '0'),
-        result_visibility: f.result_visibility.value,
-        explanation_visibility: f.explanation_visibility.value,
-        negative_marking_enabled: f.negative_marking_enabled.checked,
-        randomize_questions: f.randomize_questions.checked,
-        randomize_options: f.randomize_options.checked,
-        allow_pause: f.allow_pause.checked,
-        allow_resume: f.allow_resume.checked,
-        auto_submit_on_timeout: f.auto_submit_on_timeout.checked,
-        instructions: f.instructions.value,
-        status: (f.status && f.status.value === 'published' && qids.length > 0) ? 'published' : 'draft',
-        question_ids: qids
-      };
-      r = await fetch('/mocktest/api/tests', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json', 'X-CSRFToken': CSRF},
-        body: JSON.stringify(payload)
-      });
-    }
-    const d = await r.json();
-    if (d.ok) {
-      const seeded = d.import_result ? (d.import_result.imported_count || 0) : 0;
-      msg.textContent = seeded > 0 ? `✅ Test created & ${seeded} question(s) seeded into DB! Reloading...` : '✅ Test created! Reloading...';
-      location.reload();
-    } else {
-      msg.textContent = '❌ ' + (d.error || 'Error creating test.');
-    }
-  } catch (err) {
-    msg.textContent = '❌ Network error creating test.';
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-  return false;
-}
-async function setTestStatus(id, status) {
-  const r = await fetch(`/mocktest/api/tests/${id}/status`, {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json', 'X-CSRFToken': CSRF},
-    body: JSON.stringify({status})
-  });
-  const d = await r.json();
-  if (d.ok) location.reload();
-  else alert(d.error || 'Failed to update status.');
-}
-async function duplicateTest(id) {
-  const r = await fetch(`/mocktest/api/tests/${id}/duplicate`, {
-    method: 'POST',
-    headers: {'X-CSRFToken': CSRF}
-  });
-  const d = await r.json();
-  if (d.ok) location.reload();
-  else alert(d.error || 'Failed to duplicate.');
-}
-</script>
+    <div style="border-top:1px solid var(--border-subtle);padding-top:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+        <h4 style="margin:0;">Questions in This Test (<span id="mtEditQCount">0</span> Qs / <span id="mtEditQMarks">0</span> M)</h4>
+        <label style="font-size:0.8rem;display:flex;align-items:center;gap:5px;">
+          <input type="checkbox" id="mtDeleteOrphanChk" checked /> Also remove orphan question from Question Bank
+        </label>
+      </div>
+      <div id="mtEditQuestionsList" class="mt-staged-list"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Admin-Only Delete Test Confirmation Modal -->
+<div id="mtDeleteTestModal" class="cmp-modal-backdrop" aria-hidden="true">
+  <div class="cmp-modal-box" style="max-width:460px;" role="alertdialog" aria-modal="true">
+    <button type="button" class="cmp-modal-close" data-close-modal="mtDeleteTestModal">✕ Close</button>
+    <h3 style="margin:0 0 8px;color:var(--danger);">🗑️ Permanently Delete Mock Test?</h3>
+    <p id="mtDelDesc" style="font-size:0.9rem;color:var(--text-secondary);margin:0 0 12px;"></p>
+    <label style="display:flex;align-items:flex-start;gap:8px;font-size:0.85rem;margin-bottom:14px;cursor:pointer;">
+      <input type="checkbox" id="mtDelPurgeOrphans" checked style="margin-top:2px;" />
+      <span>Also delete questions used <strong>only</strong> by this test from the Question Bank.</span>
+    </label>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button type="button" class="cmp-btn cmp-btn-secondary" data-close-modal="mtDeleteTestModal">Cancel</button>
+      <button type="button" class="cmp-btn cmp-btn-danger" id="mtDelConfirmBtn">Delete From Database</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script src="{{ static_v('js/pages/mocktest_manage.js') }}"></script>
 {% endblock %}

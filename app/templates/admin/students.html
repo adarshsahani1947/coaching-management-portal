@@ -85,6 +85,7 @@
           <td><span class="as-badge as-badge-{{ 'success' if s.status == 'Active' else 'warning' }}">{{ s.status }}</span></td>
           <td style="white-space:nowrap;">
             <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_student_dossier', student_id=s.id) }}">Dossier</a>
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_student_selective_print', student_id=s.id) }}" target="_blank">🖨️ Print</a>
             <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_student_id_card', student_id=s.id) }}" target="_blank">🪪 ID</a>
             <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_student_form', student_id=s.id) }}">Edit</a>
           </td>
@@ -100,7 +101,7 @@
   {% endif %}
 </div>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 function asToggleAllStuSel(checked) {
   document.querySelectorAll(".as-stu-cb").forEach(function(cb){ cb.checked = checked; });
   asUpdateStuSelBar();

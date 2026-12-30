@@ -1,16 +1,37 @@
 {% extends "layout/base.html" %}
 {% block title %}My Fee Ledger — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/pages/fees.css') }}" />
+{% endblock %}
 {% block content %}
+{% set paid_rows = fees | selectattr('status', 'equalto', 'Paid') | list %}
 <div class="as-page-head">
   <div>
-    <h1>💳 My Fee Ledger &amp; Candidate Receipts</h1>
-    <p class="as-page-sub">Download crisp Sky-Blue Candidate Fee Receipts in 1-up, 2-up, or 3-up A4 formats.</p>
+    <h1>💳 My Fee Ledger &amp; Receipts</h1>
+    <p class="as-page-sub">Download crisp A4 Candidate Fee Receipts or verify any payment via QR code.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;" class="as-no-print">
+    <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="window.print()">🖨️ Print Ledger</button>
   </div>
 </div>
+
+<div class="as-card" style="padding:14px 16px;">
+  <div class="fee-kpi-bar" style="grid-template-columns:repeat(2,minmax(0,1fr));">
+    <div class="fee-kpi-tile is-paid">
+      <span class="fee-kpi-label">Receipts</span>
+      <span class="fee-kpi-val">{{ paid_rows|length }}</span>
+    </div>
+    <div class="fee-kpi-tile is-collected">
+      <span class="fee-kpi-label">Total Records</span>
+      <span class="fee-kpi-val">{{ fees|length }}</span>
+    </div>
+  </div>
+</div>
+
 <div class="as-card">
   <div class="as-table-wrap">
     <table class="as-table">
-      <thead><tr><th>Receipt No</th><th>Period</th><th>Amount</th><th>Mode</th><th>Date</th><th>Download / Verify</th></tr></thead>
+      <thead><tr><th>Receipt No</th><th>Period</th><th>Amount</th><th>Mode</th><th>Date</th><th class="as-no-print">Download / Verify</th></tr></thead>
       <tbody>
         {% for f in fees %}
         <tr>
@@ -19,13 +40,13 @@
           <td><strong>{{ currency_symbol }}{{ "%.2f"|format(f.display_amount if f.display_amount is defined else f.amount) }}</strong></td>
           <td>{{ f.payment_mode }}</td>
           <td>{{ f.payment_date }}</td>
-          <td style="display:flex;gap:6px;flex-wrap:wrap;">
+          <td class="as-no-print" style="display:flex;gap:6px;flex-wrap:wrap;">
             {% if f.status == 'Paid' %}
-            <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('student.student_fee_receipt', fee_id=f.id, layout='1up') }}" target="_blank">📄 Student 1-Up</a>
+            <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('student.student_fee_receipt', fee_id=f.id, layout='1up') }}" target="_blank">📄 1-Up</a>
             <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('student.student_fee_receipt', fee_id=f.id, layout='2up') }}" target="_blank">2-Up</a>
-            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('student.student_fee_receipt', fee_id=f.id, copy='both') }}" target="_blank">Student+Office</a>
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('student.student_fee_receipt', fee_id=f.id, copy='both') }}" target="_blank">Both</a>
             {% if f.verify_token %}
-            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('public.verify_receipt', token=f.verify_token) }}" target="_blank">✅ Verify QR</a>
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('public.verify_receipt', token=f.verify_token) }}" target="_blank">✅ QR</a>
             {% endif %}
             {% set _swa_url = url_for('public.verify_receipt', token=f.verify_token, _external=True) if f.verify_token else '' %}
             {% set _swa_amt = f.display_amount if f.display_amount is defined else f.amount %}
@@ -37,7 +58,7 @@
           </td>
         </tr>
         {% else %}
-        <tr><td colspan="6" style="color:var(--as-muted);">No fee receipts found yet.</td></tr>
+        <tr><td colspan="6" style="color:var(--text-muted);">No fee receipts found yet.</td></tr>
         {% endfor %}
       </tbody>
     </table>

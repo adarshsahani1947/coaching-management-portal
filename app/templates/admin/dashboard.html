@@ -24,13 +24,30 @@
   {{ kpi_card('Fees (' ~ current_period ~ ')', currency_symbol ~ ("%.0f"|format(stats.fees_collected_month)), stats.fees_paid_month ~ ' paid  •  ' ~ stats.fees_unpaid_month ~ ' due', '💳', 'yellow') }}
 </div>
 
+<!-- Non-Blocking First-Time Setup Wizard Banner -->
+{% if setup_status is defined and not setup_status.web_setup_completed %}
+<div class="cmp-card" style="padding:13px 16px;margin-bottom:16px;border-left:4px solid var(--primary);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+  <div>
+    <div style="font-weight:800;font-size:0.94rem;color:var(--text-primary);">🧙 First-Time Setup Incomplete</div>
+    <div style="font-size:0.82rem;color:var(--text-secondary);">Change your default Admin username/password, set your Institute name/logo, and choose active modules in 2 minutes.</div>
+  </div>
+  <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('setup.admin_setup_wizard') }}">🚀 Launch Setup Wizard</a>
+</div>
+{% endif %}
+
 <!-- Smart Needs-Attention Action Strip -->
-{% if stats.pending_admissions > 0 or stats.not_marked_today > 0 %}
+{% set _err_open = (error_summary.open_count if error_summary is defined else 0) %}
+{% if stats.pending_admissions > 0 or stats.not_marked_today > 0 or _err_open > 0 %}
 <div class="cmp-card" style="padding:12px 16px;margin-bottom:16px;border-left:4px solid var(--yellow);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
   <div style="display:flex;align-items:center;gap:8px;font-weight:800;font-size:0.88rem;color:var(--text-primary);">
     <span>⚡</span> Needs Attention Today
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    {% if _err_open > 0 %}
+      <a class="cmp-btn cmp-btn-danger cmp-btn-sm" href="{{ url_for('mocktest.error_reports_console', status='open') }}">
+        🚨 {{ _err_open }} Open Error Report{{ '' if _err_open == 1 else 's' }} →
+      </a>
+    {% endif %}
     {% if stats.pending_admissions > 0 %}
       <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('admin.admin_admissions') }}">
         Review {{ stats.pending_admissions }} Pending Approval{{ '' if stats.pending_admissions == 1 else 's' }} →
@@ -42,6 +59,35 @@
       </a>
     {% endif %}
     <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ url_for('control_center.admin_control_center') }}">🤖 AI &amp; Control Center</a>
+  </div>
+</div>
+{% endif %}
+
+<!-- Live CBT & Route Error Reports Panel -->
+{% if error_summary is defined and error_summary.open_count > 0 %}
+<div class="cmp-card" style="border-left:4px solid var(--danger);margin-bottom:16px;">
+  <div class="cmp-card-title" style="flex-wrap:wrap;gap:8px;">
+    <h2 style="margin:0;">🚨 Open CBT &amp; Route Error Reports</h2>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+      <span class="cmp-badge cmp-badge-warning">{{ error_summary.question_open_count }} Question</span>
+      <span class="cmp-badge cmp-badge-danger">{{ error_summary.route_open_count }} Route</span>
+      <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('mocktest.error_reports_console', status='open') }}">View / Resolve All →</a>
+    </div>
+  </div>
+  <div class="cmp-table-wrap">
+    <table class="cmp-table">
+      <thead><tr><th>Source</th><th>Location</th><th>Issue</th><th>Reporter</th></tr></thead>
+      <tbody>
+        {% for er in error_summary.recent[:5] %}
+        <tr>
+          <td><span class="cmp-badge {{ 'cmp-badge-warning' if er.source == 'question' else 'cmp-badge-danger' }}">{{ er.source|upper }}</span></td>
+          <td style="font-size:0.82rem;">{% if er.test_title %}{{ er.test_title }}{% elif er.route_path %}<code>{{ er.route_path }}</code>{% else %}—{% endif %}</td>
+          <td style="font-size:0.84rem;">{{ (er.message or er.reason or er.question_text_en or 'Issue reported')[:110] }}</td>
+          <td style="font-size:0.8rem;">{{ er.reporter_name or er.reporter_role|title }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
   </div>
 </div>
 {% endif %}
@@ -89,7 +135,7 @@
     </div>
   </div>
   <form method="GET" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
-    <input id="asDashQuickInput" name="q" value="{{ search_q }}" class="cmp-input" style="flex:1;min-width:240px;"
+    <input id="asDashQuickInput" name="q" value="{{ search_q }}" class="cmp-input" style="flex:1;min-width:0;width:100%;"
            placeholder="Search student name, 5-digit admission no, roll no, or mobile…" autocomplete="off" />
     <button type="submit" class="cmp-btn cmp-btn-primary">🔍 Search</button>
     {% if search_q %}<a class="cmp-btn cmp-btn-secondary" href="{{ url_for('admin.admin_dashboard') }}">Clear</a>{% endif %}
@@ -109,6 +155,7 @@
           <td style="white-space:nowrap;">
             <button type="button" class="cmp-btn cmp-btn-primary cmp-btn-sm" onclick="asRevealSensitive({{ s.id }})">👁 View</button>
             <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('admin.admin_student_dossier', student_id=s.id) }}">Dossier</a>
+            <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('admin.admin_student_selective_print', student_id=s.id) }}" target="_blank">🖨 Print</a>
             <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('admin.admin_student_id_card', student_id=s.id) }}" target="_blank">ID</a>
             {% if modules.module_fees %}
               <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ url_for('admin.admin_fees', q=s.name) }}">Fees</a>

@@ -6,16 +6,25 @@ compares historical attempts, and computes student & manager performance dashboa
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-from exam_system.database.connection import get_exam_db_connection as get_db_connection
+from exam_system.database.connection import (
+    exam_db_transaction as db_transaction,
+    get_exam_db_connection as get_db_connection,
+)
 from app.modules.examinations.engine import (
+    VALID_ERROR_CATEGORIES,
+    VALID_REPORT_STATUSES,
     can_manage_resource,
     parse_utc_iso,
     safe_json_loads,
     utc_now,
+    utc_now_iso,
 )
+
+logger = logging.getLogger("as_app_log")
 
 
 def _fmt_human_date(iso_str: str) -> str:
@@ -218,6 +227,19 @@ def get_attempt_result_and_review(
             int(r["question_id"]): round(float(r["avg_sec"] or 0.0), 1)
             for r in q_time_rows
         }
+        bookmarked_question_ids: List[int] = []
+        try:
+            bm_rows = conn.execute(
+                """
+                SELECT question_id FROM mock_test_bookmarks
+                WHERE user_role = ? AND user_id = ? AND test_id = ?
+                ORDER BY id ASC
+                """,
+                (str(att["user_role"]), int(att["user_id"]), int(att["test_id"])),
+            ).fetchall()
+            bookmarked_question_ids = [int(r["question_id"]) for r in bm_rows]
+        except Exception as exc:
+            logger.debug("Bookmark hydration skipped in analytics: %s", exc)
     finally:
         conn.close()
 
@@ -288,15 +310,18 @@ def get_attempt_result_and_review(
         b_end = my_max if bi == num_buckets - 1 else round(b_start + step, 1)
         is_last = (bi == num_buckets - 1)
         cnt = sum(1 for sc in peer_scores if (sc >= b_start and (sc <= b_end if is_last else sc < b_end)))
-        in_rng = lambda val: (val >= b_start and (val <= b_end if is_last else val < b_end))
+
+        def _in_rng(val: float, s: float = b_start, e: float = b_end, last: bool = is_last) -> bool:
+            return val >= s and (val <= e if last else val < e)
+
         dist_buckets.append({
             "label": f"{b_start:g} to {b_end:g}",
             "short_label": f"{b_start:g}–{b_end:g}",
             "mid_score": round((b_start + b_end) / 2.0, 2),
             "count": cnt,
-            "has_me": in_rng(my_score),
-            "has_avg": in_rng(peer_avg),
-            "has_median": in_rng(peer_median),
+            "has_me": _in_rng(my_score),
+            "has_avg": _in_rng(peer_avg),
+            "has_median": _in_rng(peer_median),
         })
         b_start = b_end
 
@@ -377,6 +402,32 @@ def get_attempt_result_and_review(
         spent_sec = int(vis.get("total_time_sec") or 0)
         avg_q_sec = float(q_peer_avg_time.get(int(qid), spent_sec))
         speed_tag = _classify_speed(is_corr_val, spent_sec, avg_q_sec)
+        raw_figs = q.get("figures") or []
+        rev_figs: List[Dict[str, Any]] = []
+        opt_fig_url_by_key: Dict[str, str] = {}
+        for f in raw_figs:
+            if not isinstance(f, dict):
+                continue
+            f_role = str(f.get("figure_role") or "question").strip().lower()
+            if not can_see_explanations and f_role in ("solution", "explanation"):
+                continue
+            cap_en = str(f.get("caption_en") or "")
+            cap_hi = str(f.get("caption_hi") or "")
+            ok_u = str(f.get("option_key") or "").strip().upper()
+            img_u = str(f.get("image_url") or "")
+            rev_figs.append({
+                "id": f.get("id"),
+                "figure_role": f_role,
+                "option_key": ok_u,
+                "caption": str(f.get("caption") or cap_en or cap_hi),
+                "caption_en": cap_en,
+                "caption_hi": cap_hi,
+                "mime_type": str(f.get("mime_type") or ""),
+                "image_url": img_u,
+            })
+            if f_role == "option" and ok_u and img_u:
+                opt_fig_url_by_key.setdefault(ok_u, img_u)
+
         review_items.append({
             "number": idx,
             "question_id": int(qid),
@@ -384,6 +435,8 @@ def get_attempt_result_and_review(
             "question_type": q.get("question_type", "single_mcq"),
             "question_text_en": q.get("question_text_en", ""),
             "question_text_hi": q.get("question_text_hi", ""),
+            "direction_text_en": q.get("direction_text_en", ""),
+            "direction_text_hi": q.get("direction_text_hi", ""),
             "subject": q.get("subject", "General"),
             "topic": q.get("topic", ""),
             "chapter": q.get("chapter", ""),
@@ -393,22 +446,26 @@ def get_attempt_result_and_review(
             "image_url": q.get("image_url", ""),
             "solution_image_url": q.get("solution_image_url", "") if can_see_explanations else "",
             "passage_text": q.get("passage_text", ""),
+            "passage_text_hi": q.get("passage_text_hi", ""),
             "assertion_text": q.get("assertion_text", ""),
             "reason_text": q.get("reason_text", ""),
             "math_enabled": bool(q.get("math_enabled")),
             "table_en_json": q.get("table_en_json", ""),
             "table_hi_json": q.get("table_hi_json", ""),
+            "tables": q.get("tables") or [],
+            "figures": rev_figs,
             "options": [
                 {
                     "option_key": o["option_key"],
                     "option_text_en": o.get("option_text_en", ""),
                     "option_text_hi": o.get("option_text_hi", ""),
-                    "image_url": o.get("image_url", ""),
+                    "image_url": str(o.get("image_url") or "").strip() or opt_fig_url_by_key.get(str(o["option_key"]).strip().upper(), ""),
                     "is_correct": bool(o.get("is_correct")) if can_see_explanations else None,
                 }
                 for o in (q.get("options") or [])
             ],
             "selected_options": selected,
+            "text_answer": str(ans.get("text_answer") or ""),
             "correct_options": correct_keys if can_see_explanations else [],
             "explanation_en": q.get("explanation_en", "") if can_see_explanations else "",
             "explanation_hi": q.get("explanation_hi", "") if can_see_explanations else "",
@@ -512,6 +569,27 @@ def get_attempt_result_and_review(
             "duration_sec": duration_sec,
         })
 
+    summary_dict = {
+        "total_score": float(res["total_score"]),
+        "max_marks": float(res["max_marks"]),
+        "percentage": float(res["percentage"]),
+        "passed": bool(res["passed"]),
+        "cutoff_marks": cutoff_marks,
+        "cutoff_is_default": cutoff_is_default,
+        "cutoff_gap": cutoff_gap,
+        "correct_count": int(res["correct_count"]),
+        "incorrect_count": int(res["incorrect_count"]),
+        "unattempted_count": int(res["unattempted_count"]),
+        "attempted_count": int(res["correct_count"]) + int(res["incorrect_count"]),
+        "total_questions": total_q,
+        "accuracy_pct": float(res["accuracy_pct"]),
+        "positive_marks_total": float(res["positive_marks_total"]),
+        "negative_marks_total": float(res["negative_marks_total"]),
+        "time_taken_sec": int(res["time_taken_sec"]),
+        "duration_sec": duration_sec,
+        "avg_time_per_question_sec": float(res["avg_time_per_question_sec"]),
+    }
+
     return {
         "attempt_uid": att["attempt_uid"],
         "test_id": int(att["test_id"]),
@@ -529,27 +607,12 @@ def get_attempt_result_and_review(
         "submitted_date_label": submitted_date_label,
         "result_hidden": False,
         "explanations_visible": can_see_explanations,
+        "ui_mode": str(snapshot.get("ui_mode") or test_live.get("ui_mode") or "standard"),
+        "strict_section_order": bool(snapshot.get("strict_section_order", test_live.get("strict_section_order", 0))),
+        "bookmarked_question_ids": bookmarked_question_ids,
         "sections": snap_sections,
-        "summary": {
-            "total_score": float(res["total_score"]),
-            "max_marks": float(res["max_marks"]),
-            "percentage": float(res["percentage"]),
-            "passed": bool(res["passed"]),
-            "cutoff_marks": cutoff_marks,
-            "cutoff_is_default": cutoff_is_default,
-            "cutoff_gap": cutoff_gap,
-            "correct_count": int(res["correct_count"]),
-            "incorrect_count": int(res["incorrect_count"]),
-            "unattempted_count": int(res["unattempted_count"]),
-            "attempted_count": int(res["correct_count"]) + int(res["incorrect_count"]),
-            "total_questions": total_q,
-            "accuracy_pct": float(res["accuracy_pct"]),
-            "positive_marks_total": float(res["positive_marks_total"]),
-            "negative_marks_total": float(res["negative_marks_total"]),
-            "time_taken_sec": int(res["time_taken_sec"]),
-            "duration_sec": duration_sec,
-            "avg_time_per_question_sec": float(res["avg_time_per_question_sec"]),
-        },
+        "summary": summary_dict,
+        "result": summary_dict,
         "sectional_rows": sectional_rows,
         "subject_breakdown": subj_bd,
         "topic_breakdown": safe_json_loads(res["topic_breakdown_json"], {}),
@@ -733,3 +796,533 @@ def get_test_analytics_for_manager(test_id: int, actor_role: str, actor_id: int)
         "pass_rate_pct": pass_rate,
         "attempts": attempts,
     }, None, 200
+
+
+# ------------------------------------------------------------------------------
+# Unified CBT Question & Portal Route Error Reporting Service
+# ------------------------------------------------------------------------------
+def record_portal_error(
+    *,
+    source: str = "route",
+    route_path: str = "",
+    http_method: str = "GET",
+    status_code: int = 500,
+    error_type: str = "",
+    message: str = "",
+    details: str = "",
+    reporter_role: str = "",
+    reporter_id: int = 0,
+    reporter_name: str = "",
+    test_id: Optional[int] = None,
+    question_id: Optional[int] = None,
+) -> Optional[int]:
+    """Safely record a portal/route/system error into `portal_error_reports` (NEVER raises)."""
+    try:
+        clean_src = str(source or "route").strip().lower()[:32] or "route"
+        clean_route = str(route_path or "").strip()[:240]
+        clean_method = str(http_method or "GET").strip().upper()[:16] or "GET"
+        clean_code = max(100, min(599, int(status_code or 500)))
+        clean_type = str(error_type or "route_error").strip()[:80]
+        clean_msg = " ".join(str(message or "").strip().split())[:1000]
+        clean_details = str(details or "").strip()[:4000]
+        clean_role = str(reporter_role or "").strip()[:32]
+        clean_rid = int(reporter_id or 0)
+        clean_rname = str(reporter_name or "").strip()[:120]
+        tid_val = int(test_id) if test_id is not None and str(test_id).isdigit() else None
+        qid_val = int(question_id) if question_id is not None and str(question_id).isdigit() else None
+        now_iso = utc_now_iso()
+        with db_transaction(immediate=True) as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO portal_error_reports (
+                    source, route_path, http_method, status_code, error_type,
+                    message, details, reporter_role, reporter_id, reporter_name,
+                    test_id, question_id, status, resolution_note,
+                    resolved_by_role, resolved_by_id, resolved_by_name,
+                    created_at_utc, updated_at_utc
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', '', '', NULL, '', ?, ?)
+                """,
+                (
+                    clean_src,
+                    clean_route,
+                    clean_method,
+                    clean_code,
+                    clean_type,
+                    clean_msg,
+                    clean_details,
+                    clean_role,
+                    clean_rid,
+                    clean_rname,
+                    tid_val,
+                    qid_val,
+                    now_iso,
+                    now_iso,
+                ),
+            )
+            return int(cur.lastrowid)
+    except Exception as exc:
+        logger.debug("record_portal_error suppressed exception: %s", exc)
+        return None
+
+
+def create_error_report(
+    data: Dict[str, Any],
+    actor_role: str,
+    actor_id: int,
+    actor_name: str = "",
+) -> Tuple[Optional[Dict[str, Any]], Optional[str], int]:
+    """Create a question report or route/test error report from Solutions, Preview, or general portal routes."""
+    payload = dict(data or {})
+    raw_qid = payload.get("question_id")
+    has_qid = str(raw_qid or "").isdigit() and int(raw_qid) > 0
+    raw_source = str(payload.get("source") or ("question" if has_qid else "route")).strip().lower()
+    source = "question" if (raw_source == "question" and has_qid) else "route"
+
+    msg_text = " ".join(str(payload.get("reason") or payload.get("message") or "").strip().split())[:1000]
+    if not msg_text:
+        return None, "Please provide a reason or error description.", 400
+
+    raw_tid = payload.get("test_id")
+    test_id = int(raw_tid) if str(raw_tid or "").isdigit() and int(raw_tid) > 0 else None
+    raw_aid = payload.get("attempt_id")
+    attempt_id = int(raw_aid) if str(raw_aid or "").isdigit() and int(raw_aid) > 0 else None
+    route_path = str(payload.get("route_path") or "").strip()[:240]
+    eff_name = str(actor_name or actor_role).strip()[:120]
+    now_iso = utc_now_iso()
+
+    if source == "question":
+        qid = int(raw_qid)
+        err_cat = str(payload.get("error_category") or "question_error").strip().lower()
+        if err_cat not in VALID_ERROR_CATEGORIES:
+            err_cat = "question_error"
+        with db_transaction(immediate=True) as conn:
+            # Resolve attempt_id/test_id from attempt_uid if supplied
+            if attempt_id is None and payload.get("attempt_uid"):
+                arow = conn.execute(
+                    "SELECT id, test_id FROM mock_test_attempts WHERE attempt_uid = ?",
+                    (str(payload["attempt_uid"]).strip(),),
+                ).fetchone()
+                if arow:
+                    attempt_id = int(arow["id"])
+                    if test_id is None:
+                        test_id = int(arow["test_id"])
+            cur = conn.execute(
+                """
+                INSERT INTO question_reports (
+                    attempt_id, test_id, question_id, reporter_role, reporter_id,
+                    reporter_name, error_category, route_path, reason, status,
+                    created_at_utc, updated_at_utc
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
+                """,
+                (
+                    attempt_id,
+                    test_id,
+                    qid,
+                    str(actor_role),
+                    int(actor_id),
+                    eff_name,
+                    err_cat,
+                    route_path,
+                    msg_text[:500],
+                    now_iso,
+                    now_iso,
+                ),
+            )
+            rid = int(cur.lastrowid)
+        return {
+            "id": rid,
+            "source": "question",
+            "test_id": test_id,
+            "question_id": qid,
+            "attempt_id": attempt_id,
+            "error_category": err_cat,
+            "route_path": route_path,
+            "message": msg_text[:500],
+            "reason": msg_text[:500],
+            "reporter_role": str(actor_role),
+            "reporter_id": int(actor_id),
+            "reporter_name": eff_name,
+            "status": "open",
+            "resolution_note": "",
+            "created_at_utc": now_iso,
+            "updated_at_utc": now_iso,
+        }, None, 201
+
+    http_method = str(payload.get("http_method") or "GET").strip().upper()[:16] or "GET"
+    try:
+        status_code = max(100, min(599, int(payload.get("status_code") or 500)))
+    except Exception:
+        status_code = 500
+    error_type = str(payload.get("error_type") or payload.get("error_category") or "route_error").strip()[:80]
+    details = str(payload.get("details") or "").strip()[:4000]
+    qid_opt = int(raw_qid) if has_qid else None
+    rid = record_portal_error(
+        source=raw_source if raw_source in ("route", "system", "cbt", "api") else "route",
+        route_path=route_path,
+        http_method=http_method,
+        status_code=status_code,
+        error_type=error_type,
+        message=msg_text,
+        details=details,
+        reporter_role=str(actor_role),
+        reporter_id=int(actor_id),
+        reporter_name=eff_name,
+        test_id=test_id,
+        question_id=qid_opt,
+    )
+    if rid is None:
+        return None, "Could not save error report.", 500
+    return {
+        "id": rid,
+        "source": "route",
+        "route_path": route_path,
+        "http_method": http_method,
+        "status_code": status_code,
+        "error_type": error_type,
+        "message": msg_text,
+        "details": details,
+        "test_id": test_id,
+        "question_id": qid_opt,
+        "reporter_role": str(actor_role),
+        "reporter_id": int(actor_id),
+        "reporter_name": eff_name,
+        "status": "open",
+        "resolution_note": "",
+        "created_at_utc": now_iso,
+        "updated_at_utc": now_iso,
+    }, None, 201
+
+
+def list_error_reports(
+    actor_role: str,
+    actor_id: int,
+    *,
+    status: str = "all",
+    source: str = "all",
+    test_id: Optional[int] = None,
+    page: int = 1,
+    per_page: int = 25,
+    teacher_can_manage_mock_tests: bool = False,
+) -> Dict[str, Any]:
+    """List unified CBT question reports + portal/route error reports with strict RBAC scoping."""
+    role = str(actor_role or "").strip().lower()
+    uid = int(actor_id or 0)
+    status_f = str(status or "all").strip().lower()
+    source_f = str(source or "all").strip().lower()
+    page = max(1, int(page or 1))
+    per_page = max(1, min(100, int(per_page or 25)))
+
+    if role not in ("admin", "teacher"):
+        return {
+            "items": [],
+            "open_count": 0,
+            "question_open_count": 0,
+            "route_open_count": 0,
+            "total": 0,
+            "page": page,
+            "per_page": per_page,
+        }
+
+    is_unrestricted = (role == "admin") or (role == "teacher" and bool(teacher_can_manage_mock_tests))
+    conn = get_db_connection()
+    try:
+        q_items: List[Dict[str, Any]] = []
+        r_items: List[Dict[str, Any]] = []
+
+        # 1. Question reports
+        qr_where = ["1=1"]
+        qr_params: List[Any] = []
+        if not is_unrestricted:
+            qr_where.append(
+                "((mt.created_by_role = 'teacher' AND mt.created_by_id = ?) OR (mq.created_by_role = 'teacher' AND mq.created_by_id = ?))"
+            )
+            qr_params.extend([uid, uid])
+        if test_id is not None:
+            qr_where.append("qr.test_id = ?")
+            qr_params.append(int(test_id))
+
+        qr_rows = conn.execute(
+            f"""
+            SELECT qr.*,
+                   COALESCE(mt.title, '') AS test_title,
+                   COALESCE(mq.question_text_en, mq.question_text_hi, '') AS question_preview
+            FROM question_reports qr
+            LEFT JOIN mock_tests mt ON mt.id = qr.test_id
+            LEFT JOIN mock_questions mq ON mq.id = qr.question_id
+            WHERE {' AND '.join(qr_where)}
+            ORDER BY qr.created_at_utc DESC, qr.id DESC
+            """,  # nosec B608
+            qr_params,
+        ).fetchall()
+        for r in qr_rows:
+            d = dict(r)
+            q_items.append({
+                "id": int(d["id"]),
+                "source": "question",
+                "test_id": int(d["test_id"]) if d.get("test_id") is not None else None,
+                "test_title": str(d.get("test_title") or ""),
+                "question_id": int(d["question_id"]),
+                "question_preview": str(d.get("question_preview") or "")[:160],
+                "attempt_id": int(d["attempt_id"]) if d.get("attempt_id") is not None else None,
+                "error_category": str(d.get("error_category") or "question_error"),
+                "error_type": str(d.get("error_category") or "question_error"),
+                "route_path": str(d.get("route_path") or ""),
+                "http_method": "",
+                "status_code": None,
+                "message": str(d.get("reason") or ""),
+                "reason": str(d.get("reason") or ""),
+                "details": "",
+                "reporter_role": str(d.get("reporter_role") or ""),
+                "reporter_id": int(d.get("reporter_id") or 0),
+                "reporter_name": str(d.get("reporter_name") or d.get("reporter_role") or ""),
+                "status": str(d.get("status") or "open").lower(),
+                "resolution_note": str(d.get("resolution_note") or ""),
+                "resolved_by_role": str(d.get("resolved_by_role") or ""),
+                "resolved_by_name": str(d.get("resolved_by_name") or ""),
+                "created_at_utc": str(d.get("created_at_utc") or ""),
+                "updated_at_utc": str(d.get("updated_at_utc") or d.get("created_at_utc") or ""),
+            })
+
+        # 2. Portal / route error reports
+        has_per = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'portal_error_reports' LIMIT 1"
+        ).fetchone()
+        if has_per:
+            per_where = ["1=1"]
+            per_params: List[Any] = []
+            if not is_unrestricted:
+                per_where.append(
+                    "(per.test_id IS NULL OR (mt.created_by_role = 'teacher' AND mt.created_by_id = ?))"
+                )
+                per_params.append(uid)
+            if test_id is not None:
+                per_where.append("per.test_id = ?")
+                per_params.append(int(test_id))
+
+            per_rows = conn.execute(
+                f"""
+                SELECT per.*, COALESCE(mt.title, '') AS test_title
+                FROM portal_error_reports per
+                LEFT JOIN mock_tests mt ON mt.id = per.test_id
+                WHERE {' AND '.join(per_where)}
+                ORDER BY per.created_at_utc DESC, per.id DESC
+                """,  # nosec B608
+                per_params,
+            ).fetchall()
+            for r in per_rows:
+                d = dict(r)
+                r_items.append({
+                    "id": int(d["id"]),
+                    "source": "route",
+                    "raw_source": str(d.get("source") or "route"),
+                    "test_id": int(d["test_id"]) if d.get("test_id") is not None else None,
+                    "test_title": str(d.get("test_title") or ""),
+                    "question_id": int(d["question_id"]) if d.get("question_id") is not None else None,
+                    "question_preview": "",
+                    "attempt_id": None,
+                    "error_category": str(d.get("error_type") or "route_error"),
+                    "error_type": str(d.get("error_type") or "route_error"),
+                    "route_path": str(d.get("route_path") or ""),
+                    "http_method": str(d.get("http_method") or "GET"),
+                    "status_code": int(d.get("status_code") or 500),
+                    "message": str(d.get("message") or ""),
+                    "reason": str(d.get("message") or ""),
+                    "details": str(d.get("details") or ""),
+                    "reporter_role": str(d.get("reporter_role") or ""),
+                    "reporter_id": int(d.get("reporter_id") or 0),
+                    "reporter_name": str(d.get("reporter_name") or d.get("reporter_role") or "System"),
+                    "status": str(d.get("status") or "open").lower(),
+                    "resolution_note": str(d.get("resolution_note") or ""),
+                    "resolved_by_role": str(d.get("resolved_by_role") or ""),
+                    "resolved_by_name": str(d.get("resolved_by_name") or ""),
+                    "created_at_utc": str(d.get("created_at_utc") or ""),
+                    "updated_at_utc": str(d.get("updated_at_utc") or d.get("created_at_utc") or ""),
+                })
+    finally:
+        conn.close()
+
+    q_open = sum(1 for x in q_items if x["status"] == "open")
+    r_open = sum(1 for x in r_items if x["status"] == "open")
+
+    merged: List[Dict[str, Any]] = []
+    if source_f in ("all", "question"):
+        merged.extend(q_items)
+    if source_f in ("all", "route"):
+        merged.extend(r_items)
+
+    if status_f != "all" and status_f in VALID_REPORT_STATUSES:
+        merged = [x for x in merged if x["status"] == status_f]
+
+    merged.sort(key=lambda x: (x["created_at_utc"], x["id"]), reverse=True)
+    total = len(merged)
+    start = (page - 1) * per_page
+    paged = merged[start : start + per_page]
+
+    return {
+        "items": paged,
+        "open_count": q_open + r_open,
+        "question_open_count": q_open,
+        "route_open_count": r_open,
+        "total": total,
+        "page": page,
+        "per_page": per_page,
+    }
+
+
+def resolve_error_report(
+    report_id: int,
+    *,
+    status: str = "resolved",
+    resolution_note: str = "",
+    source: str = "",
+    actor_role: str = "admin",
+    actor_id: int = 0,
+    actor_name: str = "",
+    teacher_can_manage_mock_tests: bool = False,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str], int]:
+    """Update status and resolution note of a question or route error report with RBAC enforcement."""
+    new_status = str(status or "resolved").strip().lower()
+    if new_status not in VALID_REPORT_STATUSES:
+        return None, f"Invalid status '{new_status}'.", 400
+    role = str(actor_role or "").strip().lower()
+    if role not in ("admin", "teacher"):
+        return None, "Administrator or Faculty access required.", 403
+    uid = int(actor_id or 0)
+    is_unrestricted = (role == "admin") or (role == "teacher" and bool(teacher_can_manage_mock_tests))
+    note = str(resolution_note or "").strip()[:1000]
+    src_hint = str(source or "").strip().lower()
+    if src_hint and src_hint not in ("question", "route"):
+        return None, "Invalid source; must be 'question' or 'route'.", 400
+    now_iso = utc_now_iso()
+    eff_actor_name = str(actor_name or role).strip()[:120]
+
+    with db_transaction(immediate=True) as conn:
+        target_src = src_hint
+        if not target_src:
+            if conn.execute("SELECT 1 FROM question_reports WHERE id = ?", (int(report_id),)).fetchone():
+                target_src = "question"
+            elif conn.execute("SELECT 1 FROM portal_error_reports WHERE id = ?", (int(report_id),)).fetchone():
+                target_src = "route"
+            else:
+                return None, "Error report not found.", 404
+
+        if target_src == "question":
+            row = conn.execute(
+                """
+                SELECT qr.*, mt.created_by_role AS test_owner_role, mt.created_by_id AS test_owner_id,
+                       mq.created_by_role AS q_owner_role, mq.created_by_id AS q_owner_id
+                FROM question_reports qr
+                LEFT JOIN mock_tests mt ON mt.id = qr.test_id
+                LEFT JOIN mock_questions mq ON mq.id = qr.question_id
+                WHERE qr.id = ?
+                """,
+                (int(report_id),),
+            ).fetchone()
+            if not row:
+                return None, "Question report not found.", 404
+            if not is_unrestricted:
+                owns_test = str(row["test_owner_role"] or "") == "teacher" and int(row["test_owner_id"] or 0) == uid
+                owns_q = str(row["q_owner_role"] or "") == "teacher" and int(row["q_owner_id"] or 0) == uid
+                if not (owns_test or owns_q):
+                    return None, "You do not have permission to resolve this report.", 403
+            conn.execute(
+                """
+                UPDATE question_reports
+                SET status = ?, resolution_note = ?, resolved_by_role = ?,
+                    resolved_by_id = ?, resolved_by_name = ?, updated_at_utc = ?
+                WHERE id = ?
+                """,
+                (new_status, note, role, uid, eff_actor_name, now_iso, int(report_id)),
+            )
+            upd = dict(conn.execute("SELECT * FROM question_reports WHERE id = ?", (int(report_id),)).fetchone())
+            upd["source"] = "question"
+            upd["message"] = upd.get("reason", "")
+            return upd, None, 200
+
+        row = conn.execute(
+            """
+            SELECT per.*, mt.created_by_role AS test_owner_role, mt.created_by_id AS test_owner_id
+            FROM portal_error_reports per
+            LEFT JOIN mock_tests mt ON mt.id = per.test_id
+            WHERE per.id = ?
+            """,
+            (int(report_id),),
+        ).fetchone()
+        if not row:
+            return None, "Portal error report not found.", 404
+        if not is_unrestricted:
+            if row["test_id"] is None:
+                return None, "You do not have permission to resolve global portal route error reports.", 403
+            owns_test = str(row["test_owner_role"] or "") == "teacher" and int(row["test_owner_id"] or 0) == uid
+            if not owns_test:
+                return None, "You do not have permission to resolve this report.", 403
+        conn.execute(
+            """
+            UPDATE portal_error_reports
+            SET status = ?, resolution_note = ?, resolved_by_role = ?,
+                resolved_by_id = ?, resolved_by_name = ?, updated_at_utc = ?
+            WHERE id = ?
+            """,
+            (new_status, note, role, uid, eff_actor_name, now_iso, int(report_id)),
+        )
+        upd = dict(conn.execute("SELECT * FROM portal_error_reports WHERE id = ?", (int(report_id),)).fetchone())
+        upd["source"] = "route"
+        return upd, None, 200
+
+
+def get_dashboard_error_summary(
+    role: str,
+    user_id: int,
+    limit: int = 8,
+    *,
+    teacher_can_manage_mock_tests: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Safe dashboard summary for Admin & Teacher dashboards (NEVER raises even if Exam DB is unavailable)."""
+    empty: Dict[str, Any] = {
+        "open_count": 0,
+        "question_open_count": 0,
+        "route_open_count": 0,
+        "recent": [],
+    }
+    try:
+        r_norm = str(role or "").strip().lower()
+        if r_norm not in ("admin", "teacher"):
+            return empty
+        can_mgr = bool(teacher_can_manage_mock_tests) if teacher_can_manage_mock_tests is not None else False
+        if r_norm == "teacher" and teacher_can_manage_mock_tests is None:
+            try:
+                from app.database.schema import get_db_connection as get_main_db_connection
+
+                mconn = get_main_db_connection()
+                try:
+                    trow = mconn.execute(
+                        "SELECT can_manage_mock_tests FROM teachers WHERE id = ?",
+                        (int(user_id or 0),),
+                    ).fetchone()
+                    if trow:
+                        can_mgr = int(trow["can_manage_mock_tests"] or 0) == 1
+                finally:
+                    mconn.close()
+            except Exception as exc:
+                logger.debug("Main DB teacher permission lookup fallback in dashboard error summary: %s", exc)
+                can_mgr = False
+
+        res = list_error_reports(
+            r_norm,
+            int(user_id or 0),
+            status="open",
+            source="all",
+            page=1,
+            per_page=max(1, min(50, int(limit or 8))),
+            teacher_can_manage_mock_tests=can_mgr,
+        )
+        return {
+            "open_count": int(res.get("open_count") or 0),
+            "question_open_count": int(res.get("question_open_count") or 0),
+            "route_open_count": int(res.get("route_open_count") or 0),
+            "recent": list(res.get("items") or []),
+        }
+    except Exception as exc:
+        logger.debug("get_dashboard_error_summary suppressed exception: %s", exc)
+        return empty
+

@@ -9,7 +9,7 @@ import json
 import re
 import secrets
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional
 
 QUESTION_STATUS_NOT_VISITED = "not_visited"
 QUESTION_STATUS_NOT_ANSWERED = "not_answered"
@@ -42,6 +42,25 @@ VALID_QUESTION_TYPES = {
 VALID_TEST_STATUSES = {"draft", "published", "scheduled", "archived"}
 VALID_RESULT_VISIBILITY = {"immediate", "after_end_date", "manual", "hidden"}
 VALID_EXPLANATION_VISIBILITY = {"immediate", "after_submit", "after_end_date", "hidden"}
+VALID_UI_MODES = {"standard", "multi_section"}
+VALID_REPORT_STATUSES = {"open", "in_review", "resolved", "dismissed"}
+VALID_ERROR_CATEGORIES = {
+    "question_error",
+    "wrong_question",
+    "wrong_answer",
+    "wrong_options",
+    "wrong_option",
+    "typo",
+    "missing_image",
+    "wrong_explanation",
+    "formatting",
+    "translation",
+    "translation_error",
+    "image_missing",
+    "formatting_error",
+    "route_error",
+    "other",
+}
 
 
 def utc_now() -> datetime:
@@ -102,3 +121,31 @@ def can_manage_resource(actor_role: str, actor_id: int, created_by_role: str, cr
     if actor_role == "teacher":
         return str(created_by_role) == "teacher" and int(created_by_id or 0) == int(actor_id or 0)
     return False
+
+
+_ANALYTICS_EXPORTS = {
+    "get_dashboard_error_summary",
+    "record_portal_error",
+    "list_error_reports",
+    "create_error_report",
+    "resolve_error_report",
+}
+_ENGINE_EXPORTS = {
+    "purge_expired_guest_paused_attempts",
+    "submit_section",
+    "toggle_bookmark",
+    "list_bookmarks",
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name in _ANALYTICS_EXPORTS:
+        from app.modules.examinations.engine import analytics as _analytics
+
+        return getattr(_analytics, name)
+    if name in _ENGINE_EXPORTS:
+        from app.modules.examinations.engine import exam_engine as _exam_engine
+
+        return getattr(_exam_engine, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+

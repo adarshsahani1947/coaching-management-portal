@@ -94,6 +94,7 @@
           {{ nav_item('adm_exams', url_for('admin.admin_exams'), '📝', 'Offline Exams', ep == 'admin.admin_exams') }}
           {{ nav_item('adm_mock', url_for('mocktest.manage_console'), '🎯', 'Online CBT Tests', ep.startswith('mocktest.') and ep != 'mocktest.question_bank_view') }}
           {{ nav_item('adm_qbank', url_for('mocktest.question_bank_view'), '📚', 'Question Bank', ep == 'mocktest.question_bank_view') }}
+          {{ nav_item('adm_reports', url_for('mocktest.error_reports_console'), '🚨', 'Error Reports', ep == 'mocktest.error_reports_console') }}
           {{ nav_item('adm_exhub', url_for('exams_hub.hub_home'), '🧪', 'Exam DB Hub', ep.startswith('exams_hub.')) }}
           {{ nav_item('adm_admit', url_for('admin.admin_admit_cards'), '🎫', 'Admit Cards', ep == 'admin.admin_admit_cards') }}
           {% if modules.module_qr_scan %}
@@ -107,6 +108,7 @@
       <div data-nav-group="admin_settings">
         <button type="button" class="cmp-nav-section-head" data-toggle-group="admin_settings"><span>Settings</span><span>▾</span></button>
         <div class="cmp-nav-group-items">
+          {{ nav_item('adm_setup', url_for('setup.admin_setup_wizard'), '🧙', 'Setup Wizard', ep == 'setup.admin_setup_wizard') }}
           {{ nav_item('adm_cc', url_for('control_center.admin_control_center'), '🎛️', 'Control Center', ep == 'control_center.admin_control_center') }}
           {{ nav_item('adm_centres', url_for('tenants.manage_centres'), '🏢', 'Centres', ep == 'tenants.manage_centres') }}
           {{ nav_item('adm_mods', url_for('admin.admin_modules'), '⚙️', 'Modules', ep == 'admin.admin_modules') }}
@@ -141,8 +143,9 @@
         <button type="button" class="cmp-nav-section-head" data-toggle-group="tch_exams"><span>Examinations</span><span>▾</span></button>
         <div class="cmp-nav-group-items">
           {{ nav_item('tch_exams', url_for('teacher.teacher_exams'), '📝', 'Marks & Exams', ep == 'teacher.teacher_exams') }}
-          {{ nav_item('tch_mock', url_for('mocktest.manage_console'), '🎯', 'Online CBT Tests', ep.startswith('mocktest.') and ep != 'mocktest.question_bank_view') }}
+          {{ nav_item('tch_mock', url_for('mocktest.manage_console'), '🎯', 'Online CBT Tests', ep.startswith('mocktest.') and ep not in ('mocktest.question_bank_view', 'mocktest.error_reports_console')) }}
           {{ nav_item('tch_qbank', url_for('mocktest.question_bank_view'), '📚', 'Question Bank', ep == 'mocktest.question_bank_view') }}
+          {{ nav_item('tch_reports', url_for('mocktest.error_reports_console'), '🚨', 'Error Reports', ep == 'mocktest.error_reports_console') }}
           {{ nav_item('tch_admit', url_for('teacher.teacher_admit_cards'), '🎫', 'Admit Cards', ep == 'teacher.teacher_admit_cards') }}
           {% if modules.module_qr_scan %}
             {{ nav_item('tch_scan', url_for('scanner.exam_scanner'), '📷', 'QR Scanner', ep == 'scanner.exam_scanner') }}
@@ -191,7 +194,7 @@
     {% endif %}
   </nav>
 
-  {# Contextual Bottom Quick Card (mirrors Screenshot #15 translucent card + yellow pill CTA) #}
+  {# Contextual Bottom Quick Card (translucent card + pill CTA) #}
   <div class="cmp-sidebar-cta">
     {% if effective_nav_role == 'admin' %}
       <div class="cmp-sidebar-cta-title">Quick Backup</div>

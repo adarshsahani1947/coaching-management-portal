@@ -87,12 +87,16 @@
   --as-text: var(--text-primary);
   --as-muted: var(--text-secondary);
   --as-border: var(--border-subtle);
+  --as-border-subtle: var(--border-subtle);
+  --as-danger: var(--danger);
+  --as-primary-border: var(--border-strong);
+  --as-primary-soft: var(--primary-soft);
+  --as-warning: #d97706;
   --as-radius: var(--radius-lg);
   --as-shadow: var(--shadow-card);
   --as-navy-top: var(--sidebar-from);
   --as-navy-bot: var(--sidebar-to);
   --as-banner-text: #ffffff;
-  --saas-font: var(--font-sans);
 }
 
 /* Complete Dark Mode Token Palette */
@@ -155,6 +159,11 @@ html[data-as-theme="dark"] {
   --as-text: var(--text-primary);
   --as-muted: var(--text-secondary);
   --as-border: var(--border-subtle);
+  --as-border-subtle: var(--border-subtle);
+  --as-danger: var(--danger);
+  --as-primary-border: var(--border-strong);
+  --as-primary-soft: var(--primary-soft);
+  --as-warning: #facc15;
   --as-shadow: var(--shadow-card);
 }
 

@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
-from app.core.crypto import (
+from app.core.encryption_service import (
     build_totp_provisioning_uri,
     decrypt_sensitive,
     encrypt_sensitive,

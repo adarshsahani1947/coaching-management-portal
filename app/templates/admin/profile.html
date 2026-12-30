@@ -18,7 +18,8 @@
       <div class="as-field"><label>Full Name *</label><input name="full_name" required value="{{ admin.full_name }}" /></div>
       <div class="as-field"><label>Email</label><input name="email" type="email" value="{{ admin.email or '' }}" /></div>
       <div class="as-field"><label>Phone</label><input name="phone" value="{{ admin.phone or '' }}" /></div>
-      <div class="as-field"><label>New Password (leave blank to keep)</label><input name="new_password" type="password" placeholder="Min 6 characters" /></div>
+      <div class="as-field"><label>Current Password (required for username/password change)</label><input name="current_password" type="password" autocomplete="current-password" placeholder="Enter current password" /></div>
+      <div class="as-field"><label>New Password (leave blank to keep)</label><input name="new_password" type="password" autocomplete="new-password" placeholder="Min 8 characters" /></div>
     </div>
     <h3 style="margin-top:14px;">Postal Address</h3>
     {% set addr = admin %}

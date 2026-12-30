@@ -202,7 +202,7 @@
   {% include "layout/_pagination.html" %}
 </div>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 (function(){
   var ROSTER = {{ students | tojson }};
   var ATT_MAP = {{ att_map | tojson }};

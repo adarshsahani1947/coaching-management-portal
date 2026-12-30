@@ -73,7 +73,7 @@
   >{{ '🔒 Verify OTP to Submit Faculty Registration' if otp_required else '✅ Submit Faculty Registration' }}</button>
 </form>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 (function(){
   const requireOtp = {{ 'true' if settings.get('require_reg_otp') else 'false' }};
   let otpVerified = false;

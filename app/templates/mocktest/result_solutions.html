@@ -1,16 +1,25 @@
+{% set _theme_mode = as_appearance.theme_mode if as_appearance is defined and as_appearance.theme_mode in ('dark', 'light') else 'dark' %}
 <!DOCTYPE html>
-<html lang="{{ lang or 'en' }}" data-theme="light">
+<html lang="{{ lang or 'en' }}" data-theme="{{ _theme_mode }}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="csrf-token" content="{{ csrf_token() }}" />
   <title>Solutions — {{ result.test_title }}</title>
   <link rel="stylesheet" href="{{ static_v('css/core/tokens.css') }}" />
   <link rel="stylesheet" href="{{ static_v('css/core/base.css') }}" />
   <link rel="stylesheet" href="{{ static_v('css/core/layout.css') }}" />
   <link rel="stylesheet" href="{{ static_v('css/components/ui.css') }}" />
   <link rel="stylesheet" href="{{ static_v('css/pages/cbt.css') }}" />
+  <link rel="stylesheet" href="{{ static_v('css/core/print.css') }}" media="print" />
+  {% if as_appearance is defined and as_appearance.tokens %}
+  {% set _tk = as_appearance.tokens %}
+  <style id="cmpDynamicThemeStyle" nonce="{{ csp_nonce }}">
+    :root { --primary: {{ _tk.primary }}; --primary-hover: {{ _tk.primary_hover }}; --primary-soft: {{ _tk.primary_soft }}; }
+  </style>
+  {% endif %}
 </head>
-<body>
+<body class="cbt-dark-shell">
   <div class="cbt-runner sol-workspace" id="solRunnerRoot">
     <!-- Top Solutions Header Bar -->
     <header class="cbt-topbar sol-topbar">
@@ -66,7 +75,10 @@
             <span id="solQMarksBadge" class="cmp-badge">0</span>
             <span id="solQPctBadge" class="sol-pct-badge tabular-nums"></span>
           </div>
-          <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" id="solSaveBtn">🔖 Save</button>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" id="solReportBtn" title="Report Question Error">⚠ Report</button>
+            <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" id="solSaveBtn">🔖 Save</button>
+          </div>
         </div>
 
         <!-- Scrollable Question, Options & Solution -->
@@ -189,9 +201,35 @@
     </div>
   </div>
 
+  <!-- Report Question Error Modal -->
+  <div id="solReportModal" class="cmp-modal-backdrop" aria-hidden="true">
+    <div class="cmp-modal-box" style="max-width:460px;" role="dialog" aria-modal="true">
+      <button type="button" class="cmp-modal-close" data-close-modal="solReportModal">✕ Close</button>
+      <h3 style="margin:0 0 10px;">⚠ Report Error to Teacher &amp; Admin</h3>
+      <div class="cmp-field">
+        <label for="solReportCategory">Category</label>
+        <select id="solReportCategory" class="cmp-select">
+          <option value="wrong_answer">Wrong Answer / Key</option>
+          <option value="question_error">Question / Typo Error</option>
+          <option value="image_error">Broken Diagram / Image</option>
+          <option value="translation_error">Translation Error</option>
+        </select>
+      </div>
+      <div class="cmp-field">
+        <label for="solReportReason">Describe the issue</label>
+        <textarea id="solReportReason" class="cmp-textarea" rows="3" maxlength="500" placeholder="Explain what is wrong…"></textarea>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="cmp-btn cmp-btn-secondary" data-close-modal="solReportModal">Cancel</button>
+        <button type="button" class="cmp-btn cmp-btn-danger" id="solReportSubmitBtn">Submit Report</button>
+      </div>
+    </div>
+  </div>
+
   <script id="solStateJson" type="application/json">{{ result_json|safe }}</script>
   <script src="{{ static_v('js/core/app.js') }}"></script>
   <script src="{{ static_v('js/components/math_render.js') }}"></script>
+  <script src="{{ static_v('js/components/cbt_common.js') }}"></script>
   <script src="{{ static_v('js/pages/cbt_solutions.js') }}"></script>
 </body>
 </html>

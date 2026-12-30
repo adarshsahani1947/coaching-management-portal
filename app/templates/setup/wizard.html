@@ -1,0 +1,186 @@
+{% extends "layout/base.html" %}
+{% block title %}First-Time Setup Wizard — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/pages/setup.css') }}" />
+{% endblock %}
+{% block content %}
+<div class="setup-shell">
+  <div class="setup-header">
+    <div>
+      <h1>🧙 {{ 'Institute Setup & Reconfiguration Wizard' if is_admin_mode else 'First-Time Portal Setup' }}</h1>
+      <p style="margin:2px 0 0;color:var(--text-secondary);font-size:0.9rem;">
+        Easy 4-step setup — no coding or config-file editing needed.
+      </p>
+    </div>
+    {% if is_admin_mode %}
+      <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('admin.admin_dashboard') }}">Skip for Now →</a>
+    {% endif %}
+  </div>
+
+  <!-- Stepper -->
+  <div class="setup-stepper" id="setupStepper" role="tablist">
+    <button type="button" class="setup-step-pill is-active" data-step="1"><span>1</span> Admin Account</button>
+    <button type="button" class="setup-step-pill" data-step="2"><span>2</span> Institute Details</button>
+    <button type="button" class="setup-step-pill" data-step="3"><span>3</span> Theme &amp; Modules</button>
+    <button type="button" class="setup-step-pill" data-step="4"><span>4</span> Review &amp; Launch</button>
+  </div>
+
+  <form method="POST" enctype="multipart/form-data" id="setupWizardForm" class="cmp-card setup-card">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="modules_submitted" value="1" />
+
+    <!-- STEP 1: Admin Username & Password Security -->
+    <section class="setup-panel is-active" data-step-panel="1">
+      <h2>🔐 Step 1: Secure Your Admin Account</h2>
+      <p style="font-size:0.86rem;color:var(--text-secondary);">Change the default username and set a strong password (at least 8 characters).</p>
+      <div class="cmp-form-grid">
+        <div class="cmp-field">
+          <label for="suAdminUser">New Admin Username *</label>
+          <input class="cmp-input" id="suAdminUser" name="admin_username" required minlength="3" maxlength="40" value="{{ admin.username or '' }}" placeholder="e.g. director_admin" />
+        </div>
+        <div class="cmp-field">
+          <label for="suAdminName">Admin Full Name *</label>
+          <input class="cmp-input" id="suAdminName" name="admin_full_name" required value="{{ admin.full_name or 'Principal Administrator' }}" placeholder="Your Full Name" />
+        </div>
+        <div class="cmp-field">
+          <label for="suAdminEmail">Admin Email</label>
+          <input class="cmp-input" id="suAdminEmail" name="admin_email" type="email" value="{{ admin.email or '' }}" placeholder="admin@institute.com" />
+        </div>
+        <div class="cmp-field">
+          <label for="suAdminPhone">Admin Phone (10-digit)</label>
+          <input class="cmp-input" id="suAdminPhone" name="admin_phone" value="{{ admin.phone or '' }}" placeholder="9876543210" />
+        </div>
+        {% if is_admin_mode %}
+        <div class="cmp-field">
+          <label for="suCurPw">Current Password (required if changing username or password)</label>
+          <input class="cmp-input" id="suCurPw" name="current_password" type="password" autocomplete="current-password" placeholder="Enter current password" />
+        </div>
+        {% endif %}
+        <div class="cmp-field">
+          <label for="suNewPw">{{ 'New Password (leave blank to keep current)' if is_admin_mode else 'Admin Password (min 8 chars) *' }}</label>
+          <input class="cmp-input" id="suNewPw" name="new_password" type="password" {{ '' if is_admin_mode else 'required minlength=8' }} autocomplete="new-password" placeholder="Strong password (8+ chars)" />
+          <div class="setup-pw-meter"><div id="setupPwBar"></div></div>
+          <small id="setupPwText" style="color:var(--text-muted);font-size:0.75rem;"></small>
+        </div>
+        <div class="cmp-field">
+          <label for="suConfPw">Confirm Password</label>
+          <input class="cmp-input" id="suConfPw" name="confirm_password" type="password" autocomplete="new-password" placeholder="Re-enter password" />
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 2: Institute Identity & Academics -->
+    <section class="setup-panel" data-step-panel="2">
+      <h2>🏫 Step 2: Institute Identity &amp; Academic Defaults</h2>
+      <div class="cmp-form-grid">
+        <div class="cmp-field">
+          <label for="suInstShort">Institute Short Name *</label>
+          <input class="cmp-input" id="suInstShort" name="institute_name" required value="{{ cfg_data.INSTITUTE_NAME or '' }}" placeholder="e.g. Bright Academy" />
+        </div>
+        <div class="cmp-field">
+          <label for="suInstFull">Institute Full Name *</label>
+          <input class="cmp-input" id="suInstFull" name="institute_full_name" required value="{{ cfg_data.INSTITUTE_FULL_NAME or '' }}" placeholder="e.g. Bright Future Coaching Academy" />
+        </div>
+        <div class="cmp-field" style="grid-column:1 / -1;">
+          <label for="suTagline">Tagline / Motto</label>
+          <input class="cmp-input" id="suTagline" name="institute_tagline" value="{{ cfg_data.INSTITUTE_TAGLINE or '' }}" placeholder="Excellence in Education" />
+        </div>
+        <div class="cmp-field" style="grid-column:1 / -1;">
+          <label for="suAddr">Address</label>
+          <input class="cmp-input" id="suAddr" name="institute_address" value="{{ cfg_data.INSTITUTE_ADDRESS or '' }}" placeholder="Street, Town, District, State" />
+        </div>
+        <div class="cmp-field">
+          <label for="suPhone">Office Phone</label>
+          <input class="cmp-input" id="suPhone" name="institute_phone" value="{{ cfg_data.INSTITUTE_PHONE or '' }}" placeholder="+91 9876543210" />
+        </div>
+        <div class="cmp-field">
+          <label for="suEmail">Office Email</label>
+          <input class="cmp-input" id="suEmail" name="institute_email" type="email" value="{{ cfg_data.INSTITUTE_EMAIL or '' }}" placeholder="info@institute.com" />
+        </div>
+        <div class="cmp-field">
+          <label for="suSession">Academic Session</label>
+          <input class="cmp-input" id="suSession" name="academic_session" value="{{ default_academic_session }}" placeholder="2026-27" />
+        </div>
+        <div class="cmp-field">
+          <label for="suLang">Default Language</label>
+          <select class="cmp-select" id="suLang" name="default_language">
+            <option value="en" {{ 'selected' if lang != 'hi' else '' }}>English</option>
+            <option value="hi" {{ 'selected' if lang == 'hi' else '' }}>हिन्दी (Hindi)</option>
+          </select>
+        </div>
+        <div class="cmp-field">
+          <label for="suCurrency">Currency Symbol</label>
+          <input class="cmp-input" id="suCurrency" name="currency_symbol" value="{{ currency_symbol }}" maxlength="5" />
+        </div>
+        <div class="cmp-field">
+          <label for="suLogo">Institute Logo (optional PNG/JPG)</label>
+          <input class="cmp-input" id="suLogo" name="institute_logo" type="file" accept="image/*" />
+        </div>
+        <div class="cmp-field" style="grid-column:1 / -1;">
+          <label for="suClasses">Classes / Courses (comma separated)</label>
+          <input class="cmp-input" id="suClasses" name="class_options" value="{{ cfg_data.CLASS_OPTIONS_LIST|join(', ') }}" placeholder="Class 9, Class 10, BSSC, BPSC" />
+        </div>
+        <div class="cmp-field" style="grid-column:1 / -1;">
+          <label for="suBatches">Batches / Sections (comma separated)</label>
+          <input class="cmp-input" id="suBatches" name="batch_options" value="{{ cfg_data.BATCH_OPTIONS_LIST|join(', ') }}" placeholder="Morning A, Evening B" />
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 3: Theme & Non-IT Module Switches -->
+    <section class="setup-panel" data-step-panel="3">
+      <h2>🎨 Step 3: Choose Appearance &amp; Active Features</h2>
+      <div class="cmp-form-grid" style="margin-bottom:16px;">
+        <div class="cmp-field">
+          <label for="suThemeMode">Default Display Mode</label>
+          <select class="cmp-select" id="suThemeMode" name="theme_mode">
+            <option value="light" {{ 'selected' if as_appearance.theme_mode == 'light' else '' }}>☀️ Light Mode</option>
+            <option value="dark" {{ 'selected' if as_appearance.theme_mode == 'dark' else '' }}>🌙 Dark Mode</option>
+          </select>
+        </div>
+        <div class="cmp-field">
+          <label>Brand Color Theme</label>
+          <div class="setup-swatches">
+            {% for pname, phex in [('indigo','#5e35f2'), ('ocean','#0284c7'), ('emerald','#059669'), ('sunset','#ea580c'), ('rose','#e11d48')] %}
+            <label class="setup-swatch">
+              <input type="radio" name="theme_preset" value="{{ pname }}" {{ 'checked' if (as_appearance.theme_preset or 'indigo') == pname else '' }} />
+              <span style="background:{{ phex }};"></span>
+              <small>{{ pname|title }}</small>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+
+      <h3 style="margin:8px 0;">Toggle Portal Modules (Turn On/Off Anytime)</h3>
+      <div class="setup-modules-grid">
+        {% for mdef in module_defs %}
+        <label class="setup-mod-card">
+          <input type="checkbox" name="{{ mdef.key }}" value="1" {{ 'checked' if module_flags.get(mdef.key, True) else '' }} />
+          <div>
+            <strong>{{ mdef.label }}</strong>
+            {% if mdef.desc %}<small>{{ mdef.desc }}</small>{% endif %}
+          </div>
+        </label>
+        {% endfor %}
+      </div>
+    </section>
+
+    <!-- STEP 4: Review & Finish -->
+    <section class="setup-panel" data-step-panel="4">
+      <h2>✅ Step 4: Review &amp; Save Configuration</h2>
+      <p style="font-size:0.88rem;color:var(--text-secondary);">Everything is saved cleanly to the database and <code>config/institute.cfg</code>. Public setup access will be locked automatically for security.</p>
+      <div id="setupReviewSummary" class="setup-review-box"></div>
+    </section>
+
+    <div class="setup-nav-bar">
+      <button type="button" id="setupPrevBtn" class="cmp-btn cmp-btn-secondary" style="visibility:hidden;">← Back</button>
+      <button type="button" id="setupNextBtn" class="cmp-btn cmp-btn-primary">Next Step →</button>
+      <button type="submit" id="setupFinishBtn" class="cmp-btn cmp-btn-mint" style="display:none;">🚀 Save &amp; Complete Setup</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script src="{{ static_v('js/pages/setup_wizard.js') }}"></script>
+{% endblock %}

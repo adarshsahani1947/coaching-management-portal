@@ -173,7 +173,7 @@
 {% endblock %}
 
 {% block extra_js %}
-<script>
+<script nonce="{{ csp_nonce }}">
 (function(){
   var currentExamId = 0;
   var currentSubjects = [];

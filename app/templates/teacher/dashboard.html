@@ -35,6 +35,34 @@
   {{ kpi_card('Pending Admissions', stats.pending_admissions, stats.pending_regs ~ ' new • ' ~ stats.pending_edits ~ ' edits', '📥', 'yellow') }}
 </div>
 
+{% if error_summary is defined and error_summary.open_count > 0 %}
+<div class="cmp-card" style="border-left:4px solid var(--danger);margin-bottom:16px;">
+  <div class="cmp-card-title" style="flex-wrap:wrap;gap:8px;">
+    <h2 style="margin:0;">🚨 Open CBT &amp; Route Error Reports</h2>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+      <span class="cmp-badge cmp-badge-warning">{{ error_summary.question_open_count }} Question</span>
+      <span class="cmp-badge cmp-badge-danger">{{ error_summary.route_open_count }} Route</span>
+      <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('mocktest.error_reports_console', status='open') }}">Review / Resolve →</a>
+    </div>
+  </div>
+  <div class="cmp-table-wrap">
+    <table class="cmp-table">
+      <thead><tr><th>Source</th><th>Location</th><th>Issue</th><th>Reporter</th></tr></thead>
+      <tbody>
+        {% for er in error_summary.recent[:5] %}
+        <tr>
+          <td><span class="cmp-badge {{ 'cmp-badge-warning' if er.source == 'question' else 'cmp-badge-danger' }}">{{ er.source|upper }}</span></td>
+          <td style="font-size:0.82rem;">{% if er.test_title %}{{ er.test_title }}{% elif er.route_path %}<code>{{ er.route_path }}</code>{% else %}—{% endif %}</td>
+          <td style="font-size:0.84rem;">{{ (er.message or er.reason or er.question_text_en or 'Issue reported')[:110] }}</td>
+          <td style="font-size:0.8rem;">{{ er.reporter_name or er.reporter_role|title }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
 <div class="as-hub-grid" style="margin-bottom:18px;">
   {% if modules.module_attendance %}
   <a href="{{ url_for('teacher.teacher_attendance') }}" class="as-hub-card">

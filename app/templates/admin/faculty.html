@@ -245,6 +245,7 @@
                 {% for st in ('Active', 'Inactive', 'Left') %}<option value="{{ st }}" {{ 'selected' if t.status == st else '' }}>{{ st }}</option>{% endfor %}
               </select>
             </form>
+            <a class="as-btn as-btn-outline as-btn-sm" style="margin-top:6px;" href="{{ url_for('admin.admin_faculty_selective_print', teacher_id=t.id) }}" target="_blank">🖨️ Print Data</a>
           </td>
           <td>
             {% if perm_filter %}
@@ -282,7 +283,7 @@
   {% endif %}
 </div>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 function asToggleFacultyPanel(panelId) {
   var el = document.getElementById(panelId);
   if (!el) return;

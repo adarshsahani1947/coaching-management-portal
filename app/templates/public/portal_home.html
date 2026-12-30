@@ -2,8 +2,15 @@
 {% block title %}{{ cfg.INSTITUTE_FULL_NAME }} — Portal Login{% endblock %}
 
 {% block content %}
-<div class="auth-hero-grid">
-  <!-- Left Hero Showcase (Vibrant Electric Indigo Gradient matching Screenshot #15) -->
+<div id="portalHomeRoot" class="auth-hero-grid"
+     data-recover-search="{{ url_for('public.recover_id_search') }}"
+     data-recover-resend="{{ url_for('public.recover_id_resend') }}"
+     data-recover-verify="{{ url_for('public.recover_id_verify') }}"
+     data-reset-search="{{ url_for('public.reset_password_search') }}"
+     data-reset-resend="{{ url_for('public.reset_password_resend') }}"
+     data-reset-verify="{{ url_for('public.reset_password_verify_otp') }}"
+     data-reset-confirm="{{ url_for('public.reset_password_confirm') }}">
+  <!-- Left Hero Showcase -->
   <section class="auth-hero-card">
     <div style="display:flex;align-items:center;gap:14px;margin-bottom:18px;">
       <div class="cmp-brand-badge" style="width:62px;height:62px;font-size:1.4rem;">
@@ -235,100 +242,5 @@
 {% endblock %}
 
 {% block extra_js %}
-<script nonce="{{ csp_nonce }}">
-(function () {
-  var esc = function (v) { return String(v || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
-  document.querySelectorAll('[data-role-tab]').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      document.querySelectorAll('[data-role-tab]').forEach(function (b) { b.classList.remove('is-active'); });
-      btn.classList.add('is-active');
-      var r = btn.dataset.roleTab;
-      document.getElementById('asLoginRole').value = r;
-      document.getElementById('recRole').value = r;
-      document.getElementById('rstRole').value = r;
-    });
-  });
-  function bindOtpBtn(inpId, btnId) {
-    var inp = document.getElementById(inpId), btn = document.getElementById(btnId);
-    if (!inp || !btn) return;
-    var sync = function () { btn.disabled = !/^\d{6}$/.test((inp.value || '').trim()); };
-    inp.addEventListener('input', sync); sync();
-  }
-  bindOtpBtn('recOtp', 'recVerifyBtn');
-  bindOtpBtn('rstOtp', 'rstVerifyBtn');
-
-  document.getElementById('recSendOtpBtn').addEventListener('click', function () {
-    var out = document.getElementById('recResult'); out.innerHTML = '';
-    fetch("{{ url_for('public.recover_id_search') }}", {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role: document.getElementById('recRole').value, method: 'auto', query: document.getElementById('recQuery').value.trim(), channel: document.getElementById('recChannel').value })
-    }).then(function (r) { return r.json(); }).then(function (d) {
-      if (!d.ok) { out.innerHTML = '<div class="as-alert as-alert-danger">' + esc(d.error) + '</div>'; return; }
-      document.getElementById('recInfo').textContent = d.delivery_message || 'If an account matches, a 6-digit OTP has been sent.';
-      document.getElementById('recStep2').style.display = 'block';
-    });
-  });
-  document.getElementById('recResendBtn').addEventListener('click', function () {
-    fetch("{{ url_for('public.recover_id_resend') }}", {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ channel: document.getElementById('recChannel').value })
-    }).then(function (r) { return r.json(); }).then(function (d) {
-      document.getElementById('recInfo').textContent = d.delivery_message || d.error || 'OTP resent.';
-    });
-  });
-  document.getElementById('recVerifyBtn').addEventListener('click', function () {
-    var out = document.getElementById('recResult');
-    fetch("{{ url_for('public.recover_id_verify') }}", {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ otp: document.getElementById('recOtp').value.trim() })
-    }).then(function (r) { return r.json(); }).then(function (d) {
-      if (!d.ok) { out.innerHTML = '<div class="as-alert as-alert-danger">' + esc(d.error) + '</div>'; return; }
-      out.innerHTML = '<div class="as-alert as-alert-success"><div><strong>Username:</strong> <code>' + esc(d.username) + '</code></div></div>';
-      document.getElementById('loginUsername').value = d.username || '';
-    });
-  });
-  document.getElementById('btnRstStart').addEventListener('click', function () {
-    var out = document.getElementById('rstResult'); out.innerHTML = '';
-    fetch("{{ url_for('public.reset_password_search') }}", {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role: document.getElementById('rstRole').value, identifier: document.getElementById('rstIdent').value.trim(), method: 'otp', channel: document.getElementById('rstChannel').value })
-    }).then(function (r) { return r.json(); }).then(function (d) {
-      if (!d.ok) { out.innerHTML = '<div class="as-alert as-alert-danger">' + esc(d.error) + '</div>'; return; }
-      document.getElementById('rstInfo').textContent = d.delivery_message || 'If an account matches, a reset OTP has been sent.';
-      document.getElementById('rstStep2').style.display = 'block';
-    });
-  });
-  document.getElementById('rstResendBtn').addEventListener('click', function () {
-    fetch("{{ url_for('public.reset_password_resend') }}", {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ channel: document.getElementById('rstChannel').value })
-    }).then(function (r) { return r.json(); }).then(function (d) {
-      document.getElementById('rstInfo').textContent = d.delivery_message || d.error || 'OTP resent.';
-    });
-  });
-  document.getElementById('rstVerifyBtn').addEventListener('click', function () {
-    var out = document.getElementById('rstResult');
-    fetch("{{ url_for('public.reset_password_verify_otp') }}", {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ otp: document.getElementById('rstOtp').value.trim() })
-    }).then(function (r) { return r.json(); }).then(function (d) {
-      if (!d.ok) { out.innerHTML = '<div class="as-alert as-alert-danger">' + esc(d.error) + '</div>'; return; }
-      document.getElementById('rstStep3').style.display = 'block';
-      out.innerHTML = '<div class="as-alert as-alert-success">' + esc(d.message) + '</div>';
-    });
-  });
-  document.getElementById('rstConfirmBtn').addEventListener('click', function () {
-    var out = document.getElementById('rstResult');
-    fetch("{{ url_for('public.reset_password_confirm') }}", {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ new_password: document.getElementById('rstNewPw').value, confirm_password: document.getElementById('rstConfirmPw').value })
-    }).then(function (r) { return r.json(); }).then(function (d) {
-      if (!d.ok) { out.innerHTML = '<div class="as-alert as-alert-danger">' + esc(d.error) + '</div>'; return; }
-      out.innerHTML = '<div class="as-alert as-alert-success">' + esc(d.message) + '</div>';
-      document.getElementById('rstStep2').style.display = 'none';
-      document.getElementById('rstStep3').style.display = 'none';
-    });
-  });
-})();
-</script>
+<script src="{{ static_v('js/pages/portal_home.js') }}"></script>
 {% endblock %}

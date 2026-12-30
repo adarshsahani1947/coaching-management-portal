@@ -12,15 +12,23 @@
 {% endblock %}
 
 {% block dashboard_content %}
+<style nonce="{{ csp_nonce }}">
+  @media print {
+    @page { size: A4 portrait; margin: 6mm; }
+    .paper-q-item { padding: 4px 0 !important; break-inside: avoid; page-break-inside: avoid; font-size: 8.2pt !important; }
+    .paper-opt-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 3px !important; margin-top: 3px !important; }
+    .paper-opt-item { padding: 2px 5px !important; font-size: 7.8pt !important; }
+  }
+</style>
 <div class="as-card">
   {% for q in exam.questions %}
-  <div style="padding:12px 0;border-bottom:1px solid #e2e8f0;">
+  <div class="paper-q-item" style="padding:10px 0;border-bottom:1px solid var(--border-subtle);">
     <strong>Q{{ q.question_number }}.</strong>
     {% if q.question_text_en %}{{ q.question_text_en }}{% endif %}
-    {% if q.question_text_hi %}<div style="margin-top:4px;">{{ q.question_text_hi }}</div>{% endif %}
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px;margin-top:8px;">
+    {% if q.question_text_hi %}<div style="margin-top:3px;">{{ q.question_text_hi }}</div>{% endif %}
+    <div class="paper-opt-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px;margin-top:6px;">
       {% for o in q.options %}
-      <div style="padding:4px 8px;border-radius:6px;background:var(--bg-surface-alt);border:1px solid var(--border-subtle);">
+      <div class="paper-opt-item" style="padding:4px 8px;border-radius:6px;background:var(--bg-surface-alt);border:1px solid var(--border-subtle);">
         <strong>({{ o.option_key }})</strong> {{ o.text_en or o.text_hi }}{% if o.text_en and o.text_hi and o.text_en != o.text_hi %} / {{ o.text_hi }}{% endif %}
       </div>
       {% endfor %}

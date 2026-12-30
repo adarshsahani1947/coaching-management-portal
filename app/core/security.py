@@ -35,10 +35,10 @@ def safe_json_for_script(obj: Any) -> str:
         .replace("\u2029", "\\u2029")
     )
 
-from flask import current_app, flash, g, jsonify, redirect, request, session, url_for
+from flask import current_app, flash, jsonify, redirect, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from app.config.settings import get_institute_config, load_secrets, now_in_timezone, resolve_flask_secret_key
+from app.config.settings import load_secrets, now_in_timezone, resolve_flask_secret_key
 from app.database.schema import get_db_connection, get_module_flags
 
 ROLE_TABLE_MAP = {

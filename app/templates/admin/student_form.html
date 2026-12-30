@@ -133,7 +133,7 @@
   </div>
 </form>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 (function(){
   const isEdit = {{ 'true' if is_edit else 'false' }};
   const excludeId = {{ student.get('id') or 0 }};

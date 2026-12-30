@@ -1,14 +1,10 @@
-/* ============================================================================
-   Testbook-Grade Live CBT Examination Runner (`js/pages/cbt_runner.js`)
-   - Server-authoritative countdown timer (`HH:MM:SS`)
-   - Section tabs, bilingual EN/HI toggle per question, option images & tables
-   - Save & Next, Mark for Review & Next, Clear Response, Previous/Next
-   - Collapsible 5-column palette with mid-height `>` handle & 5-state counters
-   - Font size controls (A- / A / A+), Fullscreen, Light/Dark toggle
-   - Offline retry queue, tab_conflict claim modal, 2-step Pause modal
-   - 6-column Submit Summary modal, Report Question, Question Paper & Instructions
-   - Keyboard shortcuts & automatic submission on timeout
-   ============================================================================ */
+/**
+ * CBT Examination Runner (`app/static/js/pages/cbt_runner.js`)
+ * Supports both Standard Single-Section and Multi-Section/Sub-Section Timed Modes,
+ * matching all 15 reference layouts while preserving server-authoritative timers,
+ * tab conflict protection, offline retry queue, bookmarks, structured error reporting,
+ * bidirectional comprehension jump pills, image zoom lightboxes, and Symbols guide.
+ */
 (function () {
   'use strict';
 
@@ -23,14 +19,30 @@
     return;
   }
 
+  var C = window.CBTCommon || {
+    esc: function (s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); },
+    safeUrl: function (u) { return String(u || ''); },
+    renderRich: function (t) { return String(t || '').replace(/\n/g, '<br/>'); },
+    renderTablesHtml: function () { return ''; },
+    renderQuestionFigures: function () { return ''; },
+    renderOptionFigure: function () { return ''; },
+  };
+
   var ATTEMPT_UID = STATE.attempt_uid;
   var TAB_TOKEN = STATE.tab_token || '';
   var QUESTIONS = STATE.questions || [];
-  var SECTIONS = (STATE.test && STATE.test.sections) || [];
+  var ALL_SECTIONS = STATE.sections || (STATE.test && STATE.test.sections) || [];
   var ANSWERS = STATE.answers || {};
   var VISITS = STATE.visits || {};
+  var SUBMITTED_SECTIONS = Array.isArray(STATE.submitted_sections) ? STATE.submitted_sections.map(String) : [];
+  var BOOKMARKED = new Set((STATE.bookmarked_question_ids || []).map(Number));
+  var UI_MODE = String(STATE.ui_mode || (STATE.test && STATE.test.ui_mode) || root.getAttribute('data-ui-mode') || 'standard').toLowerCase();
   var RESULT_URL_BASE = root.getAttribute('data-result-url-base') || '/mocktest/result/__UID__';
   var DASHBOARD_URL = root.getAttribute('data-dashboard-url') || '/mocktest/student';
+
+  // Detect multi-section mode automatically when sections have parents or UI mode explicitly set
+  var HAS_SUBSECTIONS = ALL_SECTIONS.some(function (s) { return s.parent_section_id != null && s.parent_section_id !== ''; });
+  var IS_MULTI_MODE = (UI_MODE === 'multi_section' || HAS_SUBSECTIONS || ALL_SECTIONS.length > 2);
 
   var curIdx = Math.max(0, Math.min(QUESTIONS.length - 1, Number(STATE.current_question_index || 0)));
   var activeLang = (STATE.selected_lang === 'hi') ? 'hi' : 'en';
@@ -40,42 +52,31 @@
   var isPaused = (STATE.status === 'paused');
   var isSubmitting = false;
   var pendingQueue = [];
-  var isOnline = navigator.onLine !== false;
   var curSectionFilter = null;
+  var drawerViewMode = 'grid'; // 'grid' | 'list'
+  var activePartIdx = 0;
+  var pendingConfirmAction = null; // { type: 'test'|'section', sectionId, title }
   var timerId = null;
 
-  var qTimerEl = document.getElementById('cbtQTime');
-  var qTitleEl = document.getElementById('cbtQTitle');
-  var qMarksPosEl = document.getElementById('cbtQPos');
-  var qMarksNegEl = document.getElementById('cbtQNeg');
-  var qTextEl = document.getElementById('cbtQText');
-  var qMediaEl = document.getElementById('cbtQMedia');
-  var qOptionsEl = document.getElementById('cbtQOptions');
-  var qLangSel = document.getElementById('cbtQLangSelect');
-  var palGridEl = document.getElementById('cbtPalGrid');
-  var palSecBanner = document.getElementById('cbtPalSecBanner');
   var workspaceEl = document.getElementById('cbtWorkspace');
   var offlineBanner = document.getElementById('cbtOfflineBanner');
-
-  function safeUrl(u) {
-    u = String(u || '').trim();
-    if (!u) return '';
-    if (u.startsWith('/') || u.startsWith('http://') || u.startsWith('https://') ||
-        u.startsWith('data:image/png;base64,') || u.startsWith('data:image/jpeg;base64,') ||
-        u.startsWith('data:image/webp;base64,')) return u;
-    return '';
-  }
-
-  function escapeHtml(s) {
-    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }
+  var qScrollEl = document.getElementById('cbtQScroll');
+  var passagePaneEl = document.getElementById('cbtPassagePane');
+  var questionPaneEl = document.getElementById('cbtQuestionPane');
+  var jumpPillEl = document.getElementById('cbtJumpPill');
 
   function fmtHMS(total) {
     total = Math.max(0, Math.floor(total));
-    var h = String(Math.floor(total / 3600)).padStart(2, '0');
-    var m = String(Math.floor((total % 3600) / 60)).padStart(2, '0');
-    var s = String(total % 60).padStart(2, '0');
-    return { h: h, m: m, s: s };
+    return {
+      h: String(Math.floor(total / 3600)).padStart(2, '0'),
+      m: String(Math.floor((total % 3600) / 60)).padStart(2, '0'),
+      s: String(total % 60).padStart(2, '0'),
+    };
+  }
+
+  function fmtHMSStr(total) {
+    var t = fmtHMS(total);
+    return t.h + ':' + t.m + ':' + t.s;
   }
 
   function renderTimer() {
@@ -89,7 +90,19 @@
     var box = document.getElementById('cbtTimerBox');
     if (box) box.classList.toggle('is-urgent', remainingSec <= 300);
 
+    var urg = document.getElementById('cbtUrgencyPill');
+    if (urg) {
+      var minsLeft = Math.ceil(remainingSec / 60);
+      if (IS_MULTI_MODE && minsLeft <= 40 && remainingSec > 0) {
+        urg.style.display = 'inline-flex';
+        urg.textContent = 'Last ' + minsLeft + ' Min' + (minsLeft === 1 ? '' : 's');
+      } else {
+        urg.style.display = 'none';
+      }
+    }
+
     var q = QUESTIONS[curIdx];
+    var qTimerEl = document.getElementById('cbtQTime');
     if (q && qTimerEl && !isPaused) {
       var prevSpent = (VISITS[String(q.question_id)] && VISITS[String(q.question_id)].total_time_sec) || 0;
       var delta = Math.max(0, Math.floor((Date.now() - qOpenedAtMs) / 1000));
@@ -109,13 +122,9 @@
     });
   }
 
-  function showTabConflict() {
-    if (window.CMPUI) window.CMPUI.openModal('cbtTabConflictModal');
-  }
-
   function handleSaveError(res, retryFn) {
     if (res && res.status === 409 && res.body && String(res.body.error || '').toLowerCase().indexOf('tab') !== -1) {
-      showTabConflict();
+      if (window.CMPUI) window.CMPUI.openModal('cbtTabConflictModal');
       return;
     }
     if (retryFn) {
@@ -134,8 +143,8 @@
     copy.forEach(function (fn) { fn(); });
   }
 
-  window.addEventListener('online', function () { isOnline = true; flushOfflineQueue(); });
-  window.addEventListener('offline', function () { isOnline = false; if (offlineBanner) offlineBanner.style.display = 'flex'; });
+  window.addEventListener('online', flushOfflineQueue);
+  window.addEventListener('offline', function () { if (offlineBanner) offlineBanner.style.display = 'flex'; });
 
   function getAnswerEntry(qid) {
     var k = String(qid);
@@ -154,116 +163,242 @@
     return 'not_answered';
   }
 
-  function renderTableHtml(rawJson, mathEnabled) {
-    if (!rawJson) return '';
-    try {
-      var tbl = JSON.parse(rawJson);
-      if (!tbl || !Array.isArray(tbl.rows)) return '';
-      var fmtCell = function (val) {
-        var s = String(val || '');
-        if ((mathEnabled || s.indexOf('$') !== -1) && window.CMPMath && window.CMPMath.renderToHtml) {
-          return window.CMPMath.renderToHtml(s, !!mathEnabled);
-        }
-        return escapeHtml(s);
-      };
-      var html = '<table class="cbt-qtable">';
-      if (Array.isArray(tbl.headers) && tbl.headers.length) {
-        html += '<thead><tr>' + tbl.headers.map(function (h) { return '<th>' + fmtCell(h) + '</th>'; }).join('') + '</tr></thead>';
+  function secTitle(s) { return (s && (s.name || s.title)) || 'Section'; }
+  function isSecSubmitted(sid) { return sid != null && SUBMITTED_SECTIONS.indexOf(String(sid)) !== -1; }
+
+  function getTopLevelSections() {
+    if (!ALL_SECTIONS.length) return [];
+    if (HAS_SUBSECTIONS) {
+      return ALL_SECTIONS.filter(function (s) { return s.parent_section_id == null || s.parent_section_id === ''; });
+    }
+    return ALL_SECTIONS;
+  }
+
+  function getChildSections(parentId) {
+    return ALL_SECTIONS.filter(function (s) { return String(s.parent_section_id) === String(parentId); });
+  }
+
+  function activeSectionObj() {
+    var q = QUESTIONS[curIdx];
+    if (!q || !q.section_id) return null;
+    return ALL_SECTIONS.find(function (s) { return String(s.id) === String(q.section_id); }) || null;
+  }
+
+  function renderSectionBars() {
+    var t1 = document.getElementById('cbtTier1Bar');
+    var t2 = document.getElementById('cbtTier2Bar');
+    var strip = document.getElementById('cbtMultiStatusStrip');
+    var subSecBtn = document.getElementById('cbtSubmitSubSecBtn');
+    var topSecs = getTopLevelSections();
+    var curQ = QUESTIONS[curIdx];
+    var curSec = activeSectionObj();
+
+    if (strip) strip.style.display = IS_MULTI_MODE ? 'flex' : 'none';
+    if (subSecBtn) subSecBtn.style.display = (IS_MULTI_MODE && ALL_SECTIONS.length > 0) ? 'inline-flex' : 'none';
+
+    if (t1) {
+      if (!ALL_SECTIONS.length) {
+        t1.innerHTML = '<button type="button" class="cbt-sec-tab is-active" data-sec-id="all">' + C.esc((STATE.test && STATE.test.subject) || 'Test') + '</button>';
+      } else {
+        var html = (!IS_MULTI_MODE) ? '<button type="button" class="cbt-sec-tab' + (curSectionFilter === null ? ' is-active' : '') + '" data-sec-id="all">All</button>' : '';
+        topSecs.forEach(function (s) {
+          var isCur = false;
+          if (HAS_SUBSECTIONS && curSec) {
+            isCur = (String(curSec.parent_section_id) === String(s.id) || String(curSec.id) === String(s.id));
+          } else {
+            isCur = curSectionFilter !== null ? String(curSectionFilter) === String(s.id) : (curQ && String(curQ.section_id) === String(s.id));
+          }
+          var locked = isSecSubmitted(s.id);
+          html += '<button type="button" class="cbt-sec-tab' + (isCur ? ' is-active' : '') + (locked ? ' is-locked' : '') + '" data-sec-id="' + C.esc(s.id) + '">' +
+            (locked ? '✓ ' : '') + C.esc(secTitle(s)) + '</button>';
+        });
+        t1.innerHTML = html;
+        t1.querySelectorAll('.cbt-sec-tab').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var sid = btn.getAttribute('data-sec-id');
+            if (sid === 'all') { curSectionFilter = null; renderCountsAndPalette(); return; }
+            if (isSecSubmitted(sid)) {
+              if (window.CMPUI) window.CMPUI.toast('This section is already submitted.', 'info');
+              return;
+            }
+            var kids = HAS_SUBSECTIONS ? getChildSections(sid) : [];
+            var targetId = kids.length ? (kids.find(function (k) { return !isSecSubmitted(k.id); }) || kids[0]).id : sid;
+            curSectionFilter = targetId;
+            var first = QUESTIONS.findIndex(function (q) { return String(q.section_id) === String(targetId); });
+            if (first >= 0) navigateTo(first);
+            else { renderSectionBars(); renderCountsAndPalette(); }
+          });
+        });
       }
-      html += '<tbody>' + tbl.rows.map(function (row) {
-        return '<tr>' + (row || []).map(function (cell) { return '<td>' + fmtCell(cell) + '</td>'; }).join('') + '</tr>';
-      }).join('') + '</tbody></table>';
-      return html;
-    } catch (e) {
-      return '';
+    }
+
+    if (t2) {
+      var curParentId = (HAS_SUBSECTIONS && curSec) ? (curSec.parent_section_id || curSec.id) : null;
+      var kids = curParentId ? getChildSections(curParentId) : [];
+      if (kids.length) {
+        t2.style.display = 'flex';
+        t2.innerHTML = kids.map(function (k) {
+          var act = curQ && String(curQ.section_id) === String(k.id);
+          var locked = isSecSubmitted(k.id);
+          return '<button type="button" class="cbt-subsec-pill' + (act ? ' is-active' : '') + (locked ? ' is-locked' : '') + '" data-subsec-id="' + C.esc(k.id) + '">' +
+            (locked ? '✓ ' : '') + C.esc(secTitle(k)) + '</button>';
+        }).join('');
+        t2.querySelectorAll('.cbt-subsec-pill').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var sid = btn.getAttribute('data-subsec-id');
+            if (isSecSubmitted(sid)) return;
+            curSectionFilter = sid;
+            var first = QUESTIONS.findIndex(function (q) { return String(q.section_id) === String(sid); });
+            if (first >= 0) navigateTo(first);
+          });
+        });
+      } else {
+        t2.style.display = 'none';
+      }
     }
   }
 
-  function renderRelationalMediaHtml(q) {
-    var html = '';
-    // 1. Render figures strictly from relational DB `q.figures` (fallback to `q.image_url`)
-    var qFigs = Array.isArray(q.figures) ? q.figures.filter(function (f) { return f && f.figure_role === 'question' && safeUrl(f.image_url); }) : [];
-    if (qFigs.length) {
-      qFigs.forEach(function (fg) {
-        var u = safeUrl(fg.image_url);
-        var cap = (activeLang === 'hi' && fg.caption_hi) ? fg.caption_hi : (fg.caption_en || fg.caption_hi || '');
-        html += '<figure class="cbt-qfig"><img class="cbt-qimg" src="' + escapeHtml(u) + '" alt="' + escapeHtml(cap || 'Question diagram') + '" />' +
-          (cap ? '<figcaption>' + escapeHtml(cap) + '</figcaption>' : '') + '</figure>';
-      });
-    } else {
-      var img = safeUrl(q.image_url);
-      if (img) html += '<figure class="cbt-qfig"><img class="cbt-qimg" src="' + escapeHtml(img) + '" alt="Question diagram" /></figure>';
-    }
-
-    // 2. Render tables strictly from relational DB `q.tables` (fallback to `table_en_json`/`table_hi_json`)
-    var dbTables = Array.isArray(q.tables) ? q.tables : [];
-    var langTables = dbTables.filter(function (t) { return t && t.lang === activeLang && Array.isArray(t.rows) && t.rows.length; });
-    if (!langTables.length) {
-      langTables = dbTables.filter(function (t) { return t && Array.isArray(t.rows) && t.rows.length; });
-    }
-    if (langTables.length) {
-      langTables.forEach(function (t) {
-        html += renderTableHtml(JSON.stringify({ headers: t.headers || [], rows: t.rows || [] }), q.math_enabled);
-      });
-    } else {
-      var tblRaw = (activeLang === 'hi' && q.table_hi_json) ? q.table_hi_json : (q.table_en_json || q.table_hi_json || '');
-      html += renderTableHtml(tblRaw, q.math_enabled);
-    }
-    return html;
+  function renderPaletteButton(q, idx, square) {
+    var e = getAnswerEntry(q.question_id);
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = (square ? 'cbt-pal-sq-btn' : 'cbt-pal-btn') + (idx === curIdx ? ' is-current' : '');
+    btn.setAttribute('data-status', e.status);
+    btn.innerHTML = String(q.number) + ((square && (e.status === 'marked_for_review' || e.status === 'answered_and_marked')) ? '<i class="cbt-tri">▲</i>' : '');
+    btn.setAttribute('aria-label', 'Question ' + q.number + ' ' + e.status.replace(/_/g, ' '));
+    btn.addEventListener('click', function () {
+      if (isSecSubmitted(q.section_id)) {
+        if (window.CMPUI) window.CMPUI.toast('This section is already submitted.', 'info');
+        return;
+      }
+      navigateTo(idx);
+      if (workspaceEl && window.innerWidth <= 900) workspaceEl.classList.remove('is-mobile-palette-open');
+    });
+    return btn;
   }
 
   function renderCountsAndPalette() {
     var counts = { not_visited: 0, not_answered: 0, answered: 0, marked_for_review: 0, answered_and_marked: 0 };
     QUESTIONS.forEach(function (q) {
       var e = getAnswerEntry(q.question_id);
-      var st = computeStatus(e);
-      e.status = st;
-      if (counts[st] !== undefined) counts[st]++;
+      e.status = computeStatus(e);
+      if (counts[e.status] !== undefined) counts[e.status]++;
     });
+    var totalAns = counts.answered + counts.answered_and_marked;
     var setC = function (id, v) { var el = document.getElementById(id); if (el) el.textContent = String(v); };
-    setC('cntAnswered', counts.answered);
+    setC('cntAnswered', totalAns);
     setC('cntMarked', counts.marked_for_review);
     setC('cntNotVisited', counts.not_visited);
     setC('cntAnsMarked', counts.answered_and_marked);
     setC('cntNotAnswered', counts.not_answered);
+    setC('cbtTotalAnsweredPill', totalAns);
+    setC('msAnsCount', totalAns);
+    setC('msUnansCount', Math.max(0, QUESTIONS.length - totalAns));
 
-    var mobPalBtn = document.getElementById('cbtMobilePalBtn');
-    if (mobPalBtn) {
-      var doneCnt = counts.answered + counts.answered_and_marked;
-      mobPalBtn.textContent = '📋 ' + doneCnt + '/' + QUESTIONS.length;
+    // Toggle standard vs multi-section drawer sections
+    var viewTabs = document.getElementById('cbtDrawerViewTabs');
+    var stdLeg = document.getElementById('cbtStdLegend');
+    var msCard = document.getElementById('cbtMultiSummaryCard');
+    var partPills = document.getElementById('cbtPartPills');
+    var palGrid = document.getElementById('cbtPalGrid');
+    var palList = document.getElementById('cbtPalList');
+    var palSecBanner = document.getElementById('cbtPalSecBanner');
+    var msAcc = document.getElementById('cbtMultiPalAccordions');
+
+    if (IS_MULTI_MODE && ALL_SECTIONS.length) {
+      if (viewTabs) viewTabs.style.display = 'none';
+      if (stdLeg) stdLeg.style.display = 'none';
+      if (msCard) msCard.style.display = 'block';
+      if (palGrid) palGrid.style.display = 'none';
+      if (palList) palList.style.display = 'none';
+      if (palSecBanner) palSecBanner.style.display = 'none';
+      if (msAcc) msAcc.style.display = 'block';
+
+      var topSecs = getTopLevelSections();
+      if (partPills) {
+        partPills.style.display = 'flex';
+        partPills.innerHTML = topSecs.map(function (s, i) {
+          var lbl = s.part_label || ('PART - ' + String.fromCharCode(65 + i));
+          return '<button type="button" class="cbt-part-pill' + (i === activePartIdx ? ' is-active' : '') + '" data-pidx="' + i + '">' + C.esc(lbl) + '</button>';
+        }).join('');
+        partPills.querySelectorAll('.cbt-part-pill').forEach(function (b) {
+          b.addEventListener('click', function () {
+            activePartIdx = Number(b.getAttribute('data-pidx') || 0);
+            renderCountsAndPalette();
+          });
+        });
+      }
+
+      if (msAcc) {
+        var selTop = topSecs[activePartIdx] || topSecs[0];
+        var kids = HAS_SUBSECTIONS ? getChildSections(selTop.id) : [selTop];
+        msAcc.innerHTML = '<div class="cbt-ms-sec-title">' + C.esc(secTitle(selTop)) + '</div>';
+        kids.forEach(function (k) {
+          var locked = isSecSubmitted(k.id);
+          var det = document.createElement('details');
+          det.className = 'cbt-ms-acc';
+          det.open = !locked;
+          var sum = document.createElement('summary');
+          sum.innerHTML = '<span>' + (locked ? '✓ ' : '') + C.esc(secTitle(k)) + '</span>';
+          det.appendChild(sum);
+          var grid = document.createElement('div');
+          grid.className = 'cbt-pal-grid-7';
+          QUESTIONS.forEach(function (q, idx) {
+            if (String(q.section_id) === String(k.id) || (!HAS_SUBSECTIONS && ALL_SECTIONS.length === 1)) {
+              grid.appendChild(renderPaletteButton(q, idx, true));
+            }
+          });
+          det.appendChild(grid);
+          msAcc.appendChild(det);
+        });
+      }
+      return;
     }
 
-    if (!palGridEl) return;
-    palGridEl.innerHTML = '';
-    QUESTIONS.forEach(function (q, idx) {
-      if (curSectionFilter !== null && String(q.section_id) !== String(curSectionFilter)) return;
-      var e = getAnswerEntry(q.question_id);
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'cbt-pal-btn' + (idx === curIdx ? ' is-current' : '');
-      btn.setAttribute('data-status', e.status);
-      btn.textContent = String(q.number);
-      btn.setAttribute('aria-label', 'Question ' + q.number + ' ' + e.status.replace(/_/g, ' '));
-      btn.addEventListener('click', function () {
-        navigateTo(idx);
-        if (workspaceEl && window.innerWidth <= 900) workspaceEl.classList.remove('is-mobile-palette-open');
-      });
-      palGridEl.appendChild(btn);
+    // Standard Mode: Grid View | List View
+    if (viewTabs) viewTabs.style.display = 'flex';
+    if (stdLeg) stdLeg.style.display = 'grid';
+    if (msCard) msCard.style.display = 'none';
+    if (partPills) partPills.style.display = 'none';
+    if (msAcc) msAcc.style.display = 'none';
+    if (palSecBanner) palSecBanner.style.display = 'block';
+
+    var filtered = QUESTIONS.map(function (q, idx) { return { q: q, idx: idx }; }).filter(function (it) {
+      return curSectionFilter === null || String(it.q.section_id) === String(curSectionFilter);
     });
-  }
 
-  var qScrollEl = document.getElementById('cbtQScroll');
-  var passagePaneEl = document.getElementById('cbtPassagePane');
-  var passageTitleEl = document.getElementById('cbtPassageTitle');
-  var passageRangeEl = document.getElementById('cbtPassageRange');
-  var passageBodyEl = document.getElementById('cbtPassageBody');
-  var passageMediaEl = document.getElementById('cbtPassageMedia');
-
-  function renderRich(raw, forceMath) {
-    if (window.CMPMath && window.CMPMath.renderToHtml) {
-      return window.CMPMath.renderToHtml(raw, !!forceMath);
+    if (drawerViewMode === 'list') {
+      if (palGrid) palGrid.style.display = 'none';
+      if (palList) {
+        palList.style.display = 'flex';
+        palList.innerHTML = '';
+        filtered.forEach(function (it) {
+          var q = it.q, idx = it.idx;
+          var e = getAnswerEntry(q.question_id);
+          var row = document.createElement('button');
+          row.type = 'button';
+          row.className = 'cbt-pal-list-row' + (idx === curIdx ? ' is-current' : '');
+          var stem = (activeLang === 'hi' && q.question_text_hi) ? q.question_text_hi : (q.question_text_en || q.question_text_hi || '');
+          row.innerHTML = '<span class="cbt-pal-btn" data-status="' + e.status + '">' + q.number + '</span>' +
+            '<span class="cbt-pal-list-text">' + C.esc(String(stem).replace(/<[^>]*>/g, '').slice(0, 95)) + '</span>';
+          row.addEventListener('click', function () {
+            navigateTo(idx);
+            if (workspaceEl && window.innerWidth <= 900) workspaceEl.classList.remove('is-mobile-palette-open');
+          });
+          palList.appendChild(row);
+        });
+      }
+    } else {
+      if (palList) palList.style.display = 'none';
+      if (palGrid) {
+        palGrid.style.display = 'grid';
+        palGrid.className = 'cbt-pal-grid-7';
+        palGrid.innerHTML = '';
+        filtered.forEach(function (it) {
+          palGrid.appendChild(renderPaletteButton(it.q, it.idx, false));
+        });
+      }
     }
-    return escapeHtml(raw).replace(/\n/g, '<br>');
   }
 
   function pickPassageLang(rawPassage) {
@@ -271,9 +406,7 @@
     if (!p) return '';
     if (p.indexOf('|||') !== -1) {
       var parts = p.split('|||');
-      var enPart = (parts[0] || '').trim();
-      var hiPart = (parts[1] || '').trim();
-      return (activeLang === 'hi' && hiPart) ? hiPart : (enPart || hiPart);
+      return (activeLang === 'hi' && (parts[1] || '').trim()) ? parts[1].trim() : ((parts[0] || '').trim() || (parts[1] || '').trim());
     }
     return p;
   }
@@ -282,11 +415,27 @@
     var cur = QUESTIONS[idx];
     var p = cur ? String(cur.passage_text || '').trim() : '';
     if (!p) return null;
-    var s = idx;
-    var e = idx;
+    var s = idx, e = idx;
     while (s > 0 && String(QUESTIONS[s - 1].passage_text || '').trim() === p) s--;
     while (e < QUESTIONS.length - 1 && String(QUESTIONS[e + 1].passage_text || '').trim() === p) e++;
     return { start: QUESTIONS[s].number, end: QUESTIONS[e].number, count: e - s + 1 };
+  }
+
+  function updateJumpPill() {
+    if (!jumpPillEl || !qScrollEl || !passagePaneEl || passagePaneEl.style.display === 'none') {
+      if (jumpPillEl) jumpPillEl.style.display = 'none';
+      return;
+    }
+    var hasScroll = qScrollEl.scrollHeight > qScrollEl.clientHeight + 80;
+    if (!hasScroll) {
+      jumpPillEl.style.display = 'none';
+      return;
+    }
+    jumpPillEl.style.display = 'inline-flex';
+    var qTop = questionPaneEl ? questionPaneEl.offsetTop : 400;
+    var nearQuestion = (qScrollEl.scrollTop + qScrollEl.clientHeight * 0.45) >= qTop;
+    jumpPillEl.textContent = nearQuestion ? 'Jump to Comprehension ⌃' : 'Jump to Question ⌄';
+    jumpPillEl.setAttribute('data-dir', nearQuestion ? 'up' : 'down');
   }
 
   function renderQuestion() {
@@ -298,12 +447,47 @@
       entry.status = computeStatus(entry);
     }
 
-    if (qTitleEl) qTitleEl.textContent = 'Question No. ' + q.number;
-    if (qMarksPosEl) qMarksPosEl.textContent = '+' + Number(q.pos_marks || 0);
-    if (qMarksNegEl) qMarksNegEl.textContent = '-' + Number(q.neg_marks || 0);
+    var qTitleEl = document.getElementById('cbtQTitle');
+    var qMarksPosEl = document.getElementById('cbtQPos');
+    var qMarksNegEl = document.getElementById('cbtQNeg');
+    var qLangSel = document.getElementById('cbtQLangSelect');
+    var biBtn = document.getElementById('cbtLangToggleBtn');
+    var bmBtn = document.getElementById('cbtBookmarkBtn');
+    var starBtn = document.getElementById('cbtStarBtn');
+    var prevBtn = document.getElementById('cbtPrevBtn');
+    var markBtn = document.getElementById('cbtMarkNextBtn');
+    var palSecBanner = document.getElementById('cbtPalSecBanner');
+
+    if (qTitleEl) qTitleEl.textContent = String(q.number);
+    if (qMarksPosEl) qMarksPosEl.textContent = '+' + Number(q.pos_marks || 0).toFixed(1);
+    if (qMarksNegEl) qMarksNegEl.textContent = '-' + Number(q.neg_marks || 0).toFixed(1);
     if (qLangSel) qLangSel.value = activeLang;
 
-    // Split-pane for Unseen Passages & Banking Seating Arrangement Puzzles
+    // Auto-hide E|अ toggle on single-language sections (e.g. English Comprehension)
+    var secObj = activeSectionObj();
+    var isBilingual = !(secObj && secObj.is_bilingual === 0) && Boolean(q.question_text_hi && q.question_text_en);
+    if (biBtn) biBtn.style.display = isBilingual ? 'inline-flex' : 'none';
+    if (qLangSel) qLangSel.style.display = isBilingual ? 'inline-block' : 'none';
+
+    // Bookmark & Star state
+    var isBm = BOOKMARKED.has(Number(q.question_id));
+    if (bmBtn) {
+      bmBtn.classList.toggle('is-active', isBm);
+      bmBtn.setAttribute('aria-pressed', isBm ? 'true' : 'false');
+    }
+    var isMarked = !!entry.is_marked_for_review;
+    if (starBtn) {
+      starBtn.textContent = isMarked ? '★' : '☆';
+      starBtn.classList.toggle('is-active', isMarked);
+      starBtn.setAttribute('aria-pressed', isMarked ? 'true' : 'false');
+    }
+    if (markBtn) {
+      markBtn.textContent = isMarked ? 'Unmark Review' : 'Mark For Review';
+      markBtn.classList.toggle('is-unmark', isMarked);
+    }
+    if (prevBtn) prevBtn.style.visibility = (curIdx === 0) ? 'hidden' : 'visible';
+
+    // Passage split / stacked comprehension layout
     var rawPassage = String(q.passage_text || '').trim();
     var hasPassage = Boolean(rawPassage);
     if (qScrollEl) qScrollEl.classList.toggle('has-passage', hasPassage);
@@ -311,51 +495,69 @@
       passagePaneEl.style.display = hasPassage ? 'block' : 'none';
       if (hasPassage) {
         var rng = computePassageRange(curIdx);
-        var isSeating = /seating|circular|parallel|row|table|floor|puzzle|बैठक|वृत्ताकार|पंक्ति/i.test(rawPassage + ' ' + (q.topic || ''));
-        if (passageTitleEl) passageTitleEl.textContent = isSeating ? 'Directions / Seating Puzzle' : 'Reading Passage / Directions';
-        if (passageRangeEl) passageRangeEl.textContent = rng ? ('Q.' + rng.start + '–Q.' + rng.end + ' (' + rng.count + ' Qs)') : '';
-        if (passageBodyEl) {
-          passageBodyEl.style.fontSize = (qFontScale * 0.94) + 'rem';
-          passageBodyEl.innerHTML = renderRich(pickPassageLang(rawPassage), q.math_enabled);
+        var pt = document.getElementById('cbtPassageTitle');
+        var pr = document.getElementById('cbtPassageRange');
+        var pb = document.getElementById('cbtPassageBody');
+        var pm = document.getElementById('cbtPassageMedia');
+        if (pt) pt.textContent = 'Comprehension:';
+        if (pr) pr.textContent = rng ? ('(Que No. ' + rng.start + ' - ' + rng.end + ')') : '';
+        if (pb) {
+          pb.style.fontSize = (qFontScale * 0.96) + 'rem';
+          pb.innerHTML = C.renderRich(pickPassageLang(rawPassage), q.math_enabled);
         }
-        if (passageMediaEl) {
-          passageMediaEl.innerHTML = renderRelationalMediaHtml(q);
-        }
+        if (pm) pm.innerHTML = C.renderTablesHtml(q, activeLang) + C.renderQuestionFigures(q, activeLang, ['passage']);
+      }
+    }
+
+    // Interleaved Pre-Diagram Instruction + Diagram + Post-Diagram Question Stem
+    var dirEl = document.getElementById('cbtQDirection');
+    var mediaTopEl = document.getElementById('cbtQMediaTop');
+    var qTextEl = document.getElementById('cbtQText');
+    var qMediaEl = document.getElementById('cbtQMedia');
+    var dirTxt = (activeLang === 'hi' && q.direction_text_hi) ? q.direction_text_hi : (q.direction_text_en || q.direction_text_hi || '');
+    var qFigsHtml = C.renderQuestionFigures(q, activeLang, ['question', 'stem', 'diagram']);
+    var qTablesHtml = hasPassage ? '' : C.renderTablesHtml(q, activeLang);
+
+    if (dirEl && mediaTopEl && qMediaEl) {
+      if (dirTxt && qFigsHtml) {
+        dirEl.style.display = 'block';
+        dirEl.innerHTML = C.renderRich(dirTxt, q.math_enabled);
+        mediaTopEl.innerHTML = qFigsHtml + qTablesHtml;
+        qMediaEl.innerHTML = '';
+      } else {
+        dirEl.style.display = dirTxt ? 'block' : 'none';
+        dirEl.innerHTML = dirTxt ? C.renderRich(dirTxt, q.math_enabled) : '';
+        mediaTopEl.innerHTML = '';
+        qMediaEl.innerHTML = qFigsHtml + qTablesHtml;
       }
     }
 
     var stem = (activeLang === 'hi' && q.question_text_hi) ? q.question_text_hi : (q.question_text_en || q.question_text_hi || '');
     if (qTextEl) {
-      qTextEl.style.fontSize = (qFontScale * 1.03) + 'rem';
-      qTextEl.innerHTML = renderRich(stem, q.math_enabled);
+      qTextEl.style.fontSize = (qFontScale * 1.02) + 'rem';
+      qTextEl.innerHTML = C.renderRich(stem, q.math_enabled);
     }
 
-    if (qMediaEl) {
-      qMediaEl.innerHTML = hasPassage ? '' : renderRelationalMediaHtml(q);
-    }
-
-    // Highlight active section tab
-    document.querySelectorAll('.cbt-sec-tab').forEach(function (tab) {
-      tab.classList.toggle('is-active', String(tab.getAttribute('data-sec-id')) === String(q.section_id || 'all'));
-    });
     if (palSecBanner) {
-      var secObj = SECTIONS.find(function (s) { return String(s.id) === String(q.section_id); });
-      palSecBanner.textContent = 'SECTION: ' + (secObj ? secObj.name : (q.subject || 'General'));
+      palSecBanner.textContent = secObj ? secTitle(secObj) : (q.subject || 'Test');
     }
 
+    // Numbered Option Cards (1., 2., 3., 4.) with zoomable option figures
+    var qOptionsEl = document.getElementById('cbtQOptions');
     if (qOptionsEl) {
       qOptionsEl.innerHTML = '';
       var inputType = q.question_type === 'multi_mcq' ? 'checkbox' : 'radio';
-      (q.options || []).forEach(function (opt) {
+      (q.options || []).forEach(function (opt, oIdx) {
         var isSel = (entry.selected_options || []).indexOf(opt.option_key) !== -1;
         var label = document.createElement('label');
-        label.className = 'cbt-opt' + (isSel ? ' is-selected' : '');
+        label.className = 'cbt-opt cbt-opt-card' + (isSel ? ' is-selected' : '');
+
         var inp = document.createElement('input');
         inp.type = inputType;
         inp.name = 'cbt_opt_' + q.question_id;
         inp.value = opt.option_key;
         inp.checked = isSel;
-        inp.style.marginTop = '3px';
+        inp.className = 'sr-only';
         inp.addEventListener('change', function () {
           if (inputType === 'radio') {
             entry.selected_options = [opt.option_key];
@@ -366,37 +568,53 @@
             if (!inp.checked && pos !== -1) set.splice(pos, 1);
             entry.selected_options = set;
           }
-          qOptionsEl.querySelectorAll('.cbt-opt').forEach(function (el) {
+          qOptionsEl.querySelectorAll('.cbt-opt-card').forEach(function (el) {
             var box = el.querySelector('input');
             el.classList.toggle('is-selected', !!(box && box.checked));
           });
         });
 
+        var numBadge = document.createElement('span');
+        numBadge.className = 'cbt-opt-num';
+        numBadge.textContent = (oIdx + 1) + '.';
+
         var body = document.createElement('div');
-        body.style.flex = '1';
+        body.className = 'cbt-opt-body';
         var txt = (activeLang === 'hi' && opt.option_text_hi) ? opt.option_text_hi : (opt.option_text_en || opt.option_text_hi || '');
-        var span = document.createElement('span');
-        span.innerHTML = renderRich(txt, q.math_enabled);
-        span.style.fontSize = (qFontScale * 0.96) + 'rem';
-        body.appendChild(span);
-        var oImg = safeUrl(opt.image_url);
-        if (oImg) {
-          var imgEl = document.createElement('img');
-          imgEl.src = oImg;
-          imgEl.alt = 'Option ' + opt.option_key;
-          imgEl.style.cssText = 'display:block;max-height:110px;max-width:100%;margin-top:6px;border-radius:6px;background:#fff;padding:2px;';
-          body.appendChild(imgEl);
+        if (txt) {
+          var span = document.createElement('span');
+          span.innerHTML = C.renderRich(txt, q.math_enabled);
+          span.style.fontSize = (qFontScale * 0.96) + 'rem';
+          body.appendChild(span);
+        }
+        var relFig = C.renderOptionFigure(q, opt.option_key, activeLang);
+        if (relFig) {
+          var fwrap = document.createElement('div');
+          fwrap.innerHTML = relFig;
+          body.appendChild(fwrap);
+        } else if (opt.image_url) {
+          var safeImg = C.safeUrl(opt.image_url);
+          if (safeImg) {
+            var owrap = document.createElement('div');
+            owrap.className = 'cbt-fig-frame cbt-opt-fig';
+            owrap.innerHTML = '<img class="cbt-qimg" src="' + C.esc(safeImg) + '" alt="Option ' + (oIdx + 1) + '" />' +
+              '<button type="button" class="cbt-fig-zoom-btn" data-zoom-src="' + C.esc(safeImg) + '" data-zoom-cap="Option ' + (oIdx + 1) + '" title="Expand">⤢</button>';
+            body.appendChild(owrap);
+          }
         }
 
         label.appendChild(inp);
+        label.appendChild(numBadge);
         label.appendChild(body);
         qOptionsEl.appendChild(label);
       });
     }
 
     qOpenedAtMs = Date.now();
+    renderSectionBars();
     renderCountsAndPalette();
     renderTimer();
+    setTimeout(updateJumpPill, 60);
   }
 
   function commitCurrentDelta() {
@@ -415,6 +633,7 @@
     var prevQ = QUESTIONS[curIdx];
     var delta = commitCurrentDelta();
     curIdx = nextIdx;
+    if (qScrollEl) qScrollEl.scrollTop = 0;
     var nextQ = QUESTIONS[curIdx];
     renderQuestion();
 
@@ -424,16 +643,10 @@
       previous_question_id: prevQ ? prevQ.question_id : null,
       previous_delta_sec: delta
     }).then(function (res) {
-      if (res.body && res.body.data && res.body.data.auto_submitted) {
-        goToResult();
-      } else if (res.body && res.body.data && typeof res.body.data.remaining_sec === 'number') {
-        remainingSec = res.body.data.remaining_sec;
-      } else if (!res.body || !res.body.ok) {
-        handleSaveError(res);
-      }
-    }).catch(function () {
-      if (offlineBanner) offlineBanner.style.display = 'flex';
-    });
+      if (res.body && res.body.data && res.body.data.auto_submitted) goToResult();
+      else if (res.body && res.body.data && typeof res.body.data.remaining_sec === 'number') remainingSec = res.body.data.remaining_sec;
+      else if (!res.body || !res.body.ok) handleSaveError(res);
+    }).catch(function () { if (offlineBanner) offlineBanner.style.display = 'flex'; });
   }
 
   function saveCurrent(opts) {
@@ -462,22 +675,15 @@
 
     var doPost = function () {
       apiPost('/mocktest/api/attempts/' + ATTEMPT_UID + '/answer', payload).then(function (res) {
-        if (res.body && res.body.data && res.body.data.auto_submitted) {
-          goToResult();
-        } else if (res.body && res.body.data && typeof res.body.data.remaining_sec === 'number') {
-          remainingSec = res.body.data.remaining_sec;
-        } else if (!res.body || !res.body.ok) {
-          handleSaveError(res, doPost);
-        }
-      }).catch(function () {
-        handleSaveError(null, doPost);
-      });
+        if (res.body && res.body.data && res.body.data.auto_submitted) goToResult();
+        else if (res.body && res.body.data && typeof res.body.data.remaining_sec === 'number') remainingSec = res.body.data.remaining_sec;
+        else if (!res.body || !res.body.ok) handleSaveError(res, doPost);
+      }).catch(function () { handleSaveError(null, doPost); });
     };
     doPost();
 
-    if (opts.advance && curIdx < QUESTIONS.length - 1) {
-      navigateTo(curIdx + 1);
-    } else if (opts.advance && QUESTIONS.length > 1 && curIdx === QUESTIONS.length - 1) {
+    if (opts.advance && curIdx < QUESTIONS.length - 1) navigateTo(curIdx + 1);
+    else if (opts.advance && QUESTIONS.length > 1 && curIdx === QUESTIONS.length - 1) {
       renderQuestion();
       if (window.CMPUI) window.CMPUI.openModal('cbtLastQuestionModal');
     } else {
@@ -486,11 +692,9 @@
   }
 
   function buildSummaryRowsHtml() {
-    var groups = SECTIONS.length ? SECTIONS : [{ id: null, name: (STATE.test && STATE.test.subject) || 'Test' }];
+    var groups = ALL_SECTIONS.length ? ALL_SECTIONS : [{ id: null, name: (STATE.test && STATE.test.subject) || 'Test' }];
     return groups.map(function (sec) {
-      var list = QUESTIONS.filter(function (q) {
-        return sec.id === null || String(q.section_id) === String(sec.id);
-      });
+      var list = QUESTIONS.filter(function (q) { return sec.id === null || String(q.section_id) === String(sec.id); });
       var ans = 0, notAns = 0, mark = 0, notVis = 0;
       list.forEach(function (q) {
         var st = computeStatus(getAnswerEntry(q.question_id));
@@ -499,8 +703,51 @@
         else if (st === 'marked_for_review' || st === 'answered_and_marked') { mark++; if (st === 'answered_and_marked') ans++; }
         else notVis++;
       });
-      return '<tr><td><strong>' + escapeHtml(sec.name) + '</strong></td><td>' + list.length + '</td><td>' + ans + '</td><td>' + notAns + '</td><td>' + mark + '</td><td>' + notVis + '</td></tr>';
+      return '<tr><td><strong>' + C.esc(secTitle(sec)) + '</strong></td><td>' + list.length + '</td><td>' + ans + '</td><td>' + notAns + '</td><td>' + mark + '</td><td>' + notVis + '</td></tr>';
     }).join('');
+  }
+
+  function openConfirmModal(action) {
+    if (workspaceEl) workspaceEl.classList.remove('is-mobile-palette-open');
+    pendingConfirmAction = action;
+    var list = QUESTIONS;
+    if (action.type === 'section' && action.sectionId != null) {
+      list = QUESTIONS.filter(function (q) { return String(q.section_id) === String(action.sectionId); });
+    }
+    var att = 0, unatt = 0, marked = 0;
+    list.forEach(function (q) {
+      var st = computeStatus(getAnswerEntry(q.question_id));
+      if (st === 'answered' || st === 'answered_and_marked') att++;
+      else unatt++;
+      if (st === 'marked_for_review' || st === 'answered_and_marked') marked++;
+    });
+    var setT = function (id, v) { var el = document.getElementById(id); if (el) el.textContent = String(v); };
+    setT('cbtConfTimeLeft', fmtHMSStr(remainingSec));
+    setT('cbtConfAttempted', att);
+    setT('cbtConfUnattempted', unatt);
+    setT('cbtConfMarked', marked);
+    setT('cbtConfPromptText', action.title || 'Are you sure you want to submit the test?');
+    if (window.CMPUI) window.CMPUI.openModal('cbtSubmitModal');
+  }
+
+  function submitSection(sectionId) {
+    apiPost('/mocktest/api/attempts/' + ATTEMPT_UID + '/submit-section', { section_id: Number(sectionId) })
+      .then(function (res) {
+        if (window.CMPUI) window.CMPUI.closeModal('cbtSubmitModal');
+        if (res.body && res.body.ok) {
+          var data = res.body.data || res.body;
+          if (Array.isArray(data.submitted_sections)) SUBMITTED_SECTIONS = data.submitted_sections.map(String);
+          else if (SUBMITTED_SECTIONS.indexOf(String(sectionId)) === -1) SUBMITTED_SECTIONS.push(String(sectionId));
+          if (window.CMPUI) window.CMPUI.toast('Section submitted and locked.', 'success');
+          var nextIdx = QUESTIONS.findIndex(function (q) { return !isSecSubmitted(q.section_id); });
+          if (nextIdx >= 0) navigateTo(nextIdx);
+          else renderQuestion();
+        } else if (window.CMPUI) {
+          window.CMPUI.toast((res.body && res.body.error) || 'Could not submit section.', 'danger');
+        }
+      }).catch(function () {
+        if (window.CMPUI) window.CMPUI.toast('Network error submitting section.', 'danger');
+      });
   }
 
   function goToResult() {
@@ -512,15 +759,14 @@
     isSubmitting = true;
     apiPost('/mocktest/api/attempts/' + ATTEMPT_UID + '/submit', { auto_submitted: !!autoSub })
       .then(function (res) {
-        if (res.status === 200 || res.status === 409) {
-          goToResult();
-        } else {
+        if (res.status === 200 || res.status === 409) goToResult();
+        else {
           isSubmitting = false;
-          if (window.CMPUI) window.CMPUI.toast((res.body && res.body.error) || 'Submission failed. Please retry.', 'danger');
+          if (window.CMPUI) window.CMPUI.toast((res.body && res.body.error) || 'Submission failed.', 'danger');
         }
       }).catch(function () {
         isSubmitting = false;
-        if (window.CMPUI) window.CMPUI.toast('Network error submitting test. Please retry.', 'danger');
+        if (window.CMPUI) window.CMPUI.toast('Network error submitting test.', 'danger');
       });
   }
 
@@ -532,10 +778,7 @@
       current_question_id: q ? q.question_id : null,
       time_spent_delta_sec: delta
     }).then(function (res) {
-      if (res.body && res.body.data && res.body.data.auto_submitted) {
-        goToResult();
-        return;
-      }
+      if (res.body && res.body.data && res.body.data.auto_submitted) { goToResult(); return; }
       if (res.body && res.body.ok) {
         isPaused = true;
         if (window.CMPUI) window.CMPUI.closeModal('cbtPauseConfirmModal');
@@ -545,27 +788,28 @@
       } else if (window.CMPUI) {
         window.CMPUI.toast((res.body && res.body.error) || 'Pause not permitted.', 'warning');
       }
-    }).catch(function () {
-      if (window.CMPUI) window.CMPUI.toast('Network error while pausing.', 'danger');
-    });
+    }).catch(function () { if (window.CMPUI) window.CMPUI.toast('Network error while pausing.', 'danger'); });
   }
 
   function doResume() {
-    apiPost('/mocktest/api/attempts/' + ATTEMPT_UID + '/resume', {})
-      .then(function (res) {
-        if (res.body && res.body.data && res.body.data.auto_submitted) { goToResult(); return; }
-        if (res.body && res.body.ok && res.body.data) {
-          isPaused = false;
-          TAB_TOKEN = res.body.data.tab_token || TAB_TOKEN;
-          remainingSec = Number(res.body.data.remaining_sec || remainingSec);
-          qOpenedAtMs = Date.now();
-          if (window.CMPUI) window.CMPUI.closeModal('cbtPausedSummaryModal');
-          renderTimer();
-        }
-      });
+    apiPost('/mocktest/api/attempts/' + ATTEMPT_UID + '/resume', {}).then(function (res) {
+      if (res.body && res.body.expired) {
+        if (window.CMPUI) window.CMPUI.toast(res.body.error || 'Paused guest test expired after 7 days.', 'warning');
+        setTimeout(function () { window.location.href = DASHBOARD_URL; }, 1200);
+        return;
+      }
+      if (res.body && res.body.data && res.body.data.auto_submitted) { goToResult(); return; }
+      if (res.body && res.body.ok && res.body.data) {
+        isPaused = false;
+        TAB_TOKEN = res.body.data.tab_token || TAB_TOKEN;
+        remainingSec = Number(res.body.data.remaining_sec || remainingSec);
+        qOpenedAtMs = Date.now();
+        if (window.CMPUI) window.CMPUI.closeModal('cbtPausedSummaryModal');
+        renderTimer();
+      }
+    });
   }
 
-  /* ---- Wire Controls ---- */
   function bind(id, ev, fn) { var el = document.getElementById(id); if (el) el.addEventListener(ev, fn); }
 
   bind('cbtSaveNextBtn', 'click', function () { saveCurrent({ advance: true }); });
@@ -573,86 +817,120 @@
     if (window.CMPUI) window.CMPUI.closeModal('cbtLastQuestionModal');
     navigateTo(0);
   });
-  bind('cbtMarkNextBtn', 'click', function () { saveCurrent({ markReview: true, advance: true }); });
+  bind('cbtMarkNextBtn', 'click', function () {
+    var q = QUESTIONS[curIdx];
+    if (!q) return;
+    var entry = getAnswerEntry(q.question_id);
+    saveCurrent({ markReview: !entry.is_marked_for_review, advance: false });
+  });
+  bind('cbtStarBtn', 'click', function () {
+    var q = QUESTIONS[curIdx];
+    if (!q) return;
+    var entry = getAnswerEntry(q.question_id);
+    saveCurrent({ markReview: !entry.is_marked_for_review, advance: false });
+  });
+  bind('cbtBookmarkBtn', 'click', function () {
+    var q = QUESTIONS[curIdx];
+    if (!q) return;
+    var qid = Number(q.question_id);
+    var nextVal = !BOOKMARKED.has(qid);
+    apiPost('/mocktest/api/attempts/' + ATTEMPT_UID + '/bookmark', { question_id: qid, bookmarked: nextVal })
+      .then(function (res) {
+        if (res.body && res.body.ok) {
+          if (nextVal) BOOKMARKED.add(qid); else BOOKMARKED.delete(qid);
+          var bmBtn = document.getElementById('cbtBookmarkBtn');
+          if (bmBtn) {
+            bmBtn.classList.toggle('is-active', nextVal);
+            bmBtn.setAttribute('aria-pressed', nextVal ? 'true' : 'false');
+          }
+          if (window.CMPUI) window.CMPUI.toast(nextVal ? 'Question bookmarked.' : 'Bookmark removed.', 'info');
+        }
+      });
+  });
   bind('cbtClearBtn', 'click', function () { saveCurrent({ clear: true, advance: false }); });
   bind('cbtPrevBtn', 'click', function () { if (curIdx > 0) navigateTo(curIdx - 1); });
 
-  function openSubmitModal() {
-    if (workspaceEl) workspaceEl.classList.remove('is-mobile-palette-open');
-    var tbody = document.getElementById('cbtSubmitSummaryBody');
-    if (tbody) tbody.innerHTML = buildSummaryRowsHtml();
-    if (window.CMPUI) window.CMPUI.openModal('cbtSubmitModal');
-  }
-  bind('cbtSubmitOpenBtn', 'click', openSubmitModal);
-  bind('cbtMobileSubmitBtn', 'click', openSubmitModal);
-  bind('cbtSubmitConfirmBtn', 'click', function () { finalSubmit(false); });
+  bind('cbtSubmitOpenBtn', 'click', function () {
+    openConfirmModal({ type: 'test', title: 'Are you sure you want to submit the test?' });
+  });
+  bind('cbtSubmitSubSecBtn', 'click', function () {
+    var sec = activeSectionObj();
+    if (!sec) return;
+    openConfirmModal({
+      type: 'section',
+      sectionId: sec.id,
+      title: HAS_SUBSECTIONS ? 'Are you sure you want to submit the sub-section?' : 'Are you sure you want to submit the section?'
+    });
+  });
+  bind('cbtSubmitConfirmBtn', 'click', function () {
+    if (pendingConfirmAction && pendingConfirmAction.type === 'section') submitSection(pendingConfirmAction.sectionId);
+    else finalSubmit(false);
+  });
 
   bind('cbtPauseBtn', 'click', function () { if (window.CMPUI) window.CMPUI.openModal('cbtPauseConfirmModal'); });
   bind('cbtPauseConfirmYesBtn', 'click', doPause);
   bind('cbtResumeNowBtn', 'click', doResume);
   bind('cbtPausedGoTestsBtn', 'click', function () { window.location.href = DASHBOARD_URL; });
+  bind('cbtOpenSymbolsBtn', 'click', function () { if (window.CMPUI) window.CMPUI.openModal('cbtSymbolsModal'); });
+
+  bind('cbtLangToggleBtn', 'click', function () {
+    activeLang = (activeLang === 'hi') ? 'en' : 'hi';
+    renderQuestion();
+  });
+  bind('cbtQLangSelect', 'change', function (e) {
+    activeLang = e.target.value === 'hi' ? 'hi' : 'en';
+    renderQuestion();
+  });
 
   bind('cbtFullScreenBtn', 'click', function () {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen && document.documentElement.requestFullscreen().catch(function () {});
-    } else {
-      document.exitFullscreen && document.exitFullscreen().catch(function () {});
-    }
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen && document.documentElement.requestFullscreen().catch(function () {});
+    else document.exitFullscreen && document.exitFullscreen().catch(function () {});
   });
 
   bind('cbtPalToggleHandle', 'click', function () {
     if (!workspaceEl) return;
-    if (window.innerWidth <= 900) {
-      workspaceEl.classList.toggle('is-mobile-palette-open');
-    } else {
+    if (window.innerWidth <= 900) workspaceEl.classList.toggle('is-mobile-palette-open');
+    else {
       workspaceEl.classList.toggle('is-palette-collapsed');
       var h = document.getElementById('cbtPalToggleHandle');
       if (h) h.textContent = workspaceEl.classList.contains('is-palette-collapsed') ? '‹' : '›';
     }
   });
-  bind('cbtMobilePalBtn', 'click', function () {
-    if (workspaceEl) workspaceEl.classList.toggle('is-mobile-palette-open');
-  });
-  bind('cbtPalCloseBtn', 'click', function () {
-    if (workspaceEl) workspaceEl.classList.remove('is-mobile-palette-open');
-  });
-  bind('cbtPalBackdrop', 'click', function () {
-    if (workspaceEl) workspaceEl.classList.remove('is-mobile-palette-open');
+  bind('cbtMobilePalBtn', 'click', function () { if (workspaceEl) workspaceEl.classList.toggle('is-mobile-palette-open'); });
+  bind('cbtPalCloseBtn', 'click', function () { if (workspaceEl) workspaceEl.classList.remove('is-mobile-palette-open'); });
+  bind('cbtPalBackdrop', 'click', function () { if (workspaceEl) workspaceEl.classList.remove('is-mobile-palette-open'); });
+
+  document.querySelectorAll('#cbtDrawerViewTabs [data-dview]').forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      drawerViewMode = tab.getAttribute('data-dview') || 'grid';
+      document.querySelectorAll('#cbtDrawerViewTabs [data-dview]').forEach(function (b) { b.classList.toggle('is-active', b === tab); });
+      renderCountsAndPalette();
+    });
   });
 
-  bind('cbtQLangSelect', 'change', function () {
-    activeLang = qLangSel.value === 'hi' ? 'hi' : 'en';
-    renderQuestion();
+  if (qScrollEl) qScrollEl.addEventListener('scroll', updateJumpPill);
+  bind('cbtJumpPill', 'click', function () {
+    if (!qScrollEl) return;
+    var dir = jumpPillEl.getAttribute('data-dir');
+    if (dir === 'up') qScrollEl.scrollTo({ top: 0, behavior: 'smooth' });
+    else if (questionPaneEl) qScrollEl.scrollTo({ top: Math.max(0, questionPaneEl.offsetTop - 12), behavior: 'smooth' });
   });
 
   bind('cbtFontDec', 'click', function () { qFontScale = Math.max(0.85, qFontScale - 0.1); renderQuestion(); });
   bind('cbtFontReset', 'click', function () { qFontScale = 1.0; renderQuestion(); });
   bind('cbtFontInc', 'click', function () { qFontScale = Math.min(1.4, qFontScale + 0.1); renderQuestion(); });
 
-  // Section tabs
-  document.querySelectorAll('.cbt-sec-tab').forEach(function (tab) {
-    tab.addEventListener('click', function () {
-      var sid = tab.getAttribute('data-sec-id');
-      curSectionFilter = (!sid || sid === 'all') ? null : sid;
-      var first = QUESTIONS.findIndex(function (q) { return curSectionFilter === null || String(q.section_id) === String(curSectionFilter); });
-      if (first >= 0) navigateTo(first);
-      else renderCountsAndPalette();
-    });
-  });
-
-  // Question Paper Modal
   bind('cbtOpenPaperBtn', 'click', function () {
     var body = document.getElementById('cbtPaperList');
     if (body) {
       body.innerHTML = QUESTIONS.map(function (q) {
         var t = (activeLang === 'hi' && q.question_text_hi) ? q.question_text_hi : (q.question_text_en || '');
-        return '<div style="padding:10px 0;border-bottom:1px solid var(--border-subtle);"><strong>Q' + q.number + '.</strong> ' + renderRich(t, q.math_enabled) + '</div>';
+        return '<div style="padding:10px 0;border-bottom:1px solid var(--border-subtle);"><strong>Q' + q.number + '.</strong> ' + C.renderRich(t, q.math_enabled) + '</div>';
       }).join('');
     }
     if (window.CMPUI) window.CMPUI.openModal('cbtPaperModal');
   });
 
-  // Report Question Modal
   bind('cbtReportBtn', 'click', function () {
     var inp = document.getElementById('cbtReportReason');
     if (inp) inp.value = '';
@@ -661,34 +939,39 @@
   bind('cbtReportSubmitBtn', 'click', function () {
     var q = QUESTIONS[curIdx];
     var inp = document.getElementById('cbtReportReason');
+    var catSel = document.getElementById('cbtReportCategory');
     var reason = inp ? inp.value.trim() : '';
+    var errorCategory = catSel ? catSel.value : 'question_error';
     if (!q || !reason) {
       if (window.CMPUI) window.CMPUI.toast('Please describe the issue briefly.', 'warning');
       return;
     }
-    apiPost('/mocktest/api/attempts/' + ATTEMPT_UID + '/report', { question_id: q.question_id, reason: reason })
-      .then(function (res) {
-        if (window.CMPUI) {
-          window.CMPUI.closeModal('cbtReportModal');
-          window.CMPUI.toast((res.body && (res.body.message || res.body.error)) || 'Reported.', res.body && res.body.ok ? 'success' : 'danger');
-        }
-      });
+    apiPost('/mocktest/api/attempts/' + ATTEMPT_UID + '/report', {
+      question_id: q.question_id,
+      reason: reason,
+      error_category: errorCategory
+    }).then(function (res) {
+      if (window.CMPUI) {
+        window.CMPUI.closeModal('cbtReportModal');
+        window.CMPUI.toast((res.body && (res.body.message || res.body.error)) || 'Reported to Admin & Teacher.', res.body && res.body.ok ? 'success' : 'danger');
+      }
+    });
   });
 
-  // Claim Tab button
   bind('cbtClaimTabBtn', 'click', function () {
     fetch('/mocktest/api/attempts/' + ATTEMPT_UID + '/state?claim_tab=1')
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (d && d.ok && d.data) {
           TAB_TOKEN = d.data.tab_token || TAB_TOKEN;
-          if (window.CMPUI) window.CMPUI.closeModal('cbtTabConflictModal');
-          if (window.CMPUI) window.CMPUI.toast('Active control moved to this tab.', 'success');
+          if (window.CMPUI) {
+            window.CMPUI.closeModal('cbtTabConflictModal');
+            window.CMPUI.toast('Active control moved to this tab.', 'success');
+          }
         }
       });
   });
 
-  // Keyboard shortcuts
   document.addEventListener('keydown', function (ev) {
     if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA' || ev.target.tagName === 'SELECT')) return;
     if (ev.key === 'ArrowRight') navigateTo(curIdx + 1);
@@ -702,7 +985,6 @@
     if (tbody) tbody.innerHTML = buildSummaryRowsHtml();
     if (window.CMPUI) window.CMPUI.openModal('cbtPausedSummaryModal');
   }
-
   timerId = setInterval(function () {
     if (isPaused || isSubmitting) return;
     remainingSec = Math.max(0, remainingSec - 1);

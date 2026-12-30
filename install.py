@@ -223,7 +223,7 @@ def print_pythonanywhere_guide(target_root: Path, values: Dict[str, Any], venv_p
     print(f"    Source code       : {proj_posix}")
     print(f"    Working directory : {proj_posix}")
     print(f"    Virtualenv        : {venv_path or '(Leave blank — no virtualenv needed!)'}")
-    print(f"    Static files URL  : /static/")
+    print("    Static files URL  : /static/")
     print(f"    Static files path : {static_posix}")
     print("    Force HTTPS       : Enabled")
 
@@ -238,12 +238,12 @@ def print_pythonanywhere_guide(target_root: Path, values: Dict[str, Any], venv_p
     print("    -----------------------------------------------------------------")
 
     print("\n[4] FULL GUIDE & TROUBLESHOOTING:")
-    print("    See PYTHONANYWHERE_SETUP.md in the repository root.")
+    print("    See SETUP_GUIDE.md in the repository root.")
 
     print("\n[5] OPTIONAL — REAL LLM KEY FOR LIVE GK AI:")
     print("    Built-in Live GK Search (Hindi Wikipedia + English Wikipedia + DuckDuckGo)")
     print("    works immediately with ZERO API key required.")
-    print(f"    To add optional GitHub Models / Groq / Gemini LLM, edit:")
+    print("    To add optional GitHub Models / Groq / Gemini LLM, edit:")
     print(f"      {(target_root / 'config' / 'secrets.cfg').as_posix()}")
     print("    and uncomment AI_API_KEY, AI_API_BASE_URL, and AI_MODEL.")
 

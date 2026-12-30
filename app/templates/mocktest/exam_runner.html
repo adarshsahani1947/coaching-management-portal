@@ -1,5 +1,6 @@
+{% set _theme_mode = as_appearance.theme_mode if as_appearance is defined and as_appearance.theme_mode in ('dark', 'light') else 'dark' %}
 <!DOCTYPE html>
-<html lang="{{ lang or 'en' }}" data-theme="light">
+<html lang="{{ lang or 'en' }}" data-theme="{{ _theme_mode }}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -10,33 +11,42 @@
   <link rel="stylesheet" href="{{ static_v('css/core/layout.css') }}" />
   <link rel="stylesheet" href="{{ static_v('css/components/ui.css') }}" />
   <link rel="stylesheet" href="{{ static_v('css/pages/cbt.css') }}" />
+  {% if as_appearance is defined and as_appearance.tokens %}
+  {% set _tk = as_appearance.tokens %}
+  <style id="cmpDynamicThemeStyle" nonce="{{ csp_nonce }}">
+    :root { --primary: {{ _tk.primary }}; --primary-hover: {{ _tk.primary_hover }}; --primary-soft: {{ _tk.primary_soft }}; }
+  </style>
+  {% endif %}
 </head>
-<body>
+<body class="cbt-dark-shell">
   <div class="cbt-runner" id="cbtRunnerRoot"
        data-result-url-base="{{ result_url_base }}"
-       data-dashboard-url="{{ dashboard_url }}">
+       data-dashboard-url="{{ dashboard_url }}"
+       data-ui-mode="{{ attempt_state.ui_mode or attempt_state.test.ui_mode or 'standard' }}">
 
-    <!-- Top CBT Header -->
-    <header class="cbt-topbar">
-      <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-        <span class="cmp-brand-badge" style="width:32px;height:32px;font-size:0.82rem;">{{ (cfg.INSTITUTE_NAME or 'C')[:1]|upper }}</span>
-        <div style="min-width:0;">
-          <div style="font-weight:800;font-size:0.94rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ attempt_state.test.title }}</div>
-          <div style="font-size:0.72rem;color:var(--text-muted);">{{ cfg.INSTITUTE_NAME }}</div>
+    <!-- Compact Top CBT Header (Pause + HH:MM:SS / Title | E|अ + Theme + Palette Toggle) -->
+    <header class="cbt-topbar cbt-topbar-compact">
+      <div class="cbt-topbar-left">
+        {% if attempt_state.test.allow_pause %}
+          <button type="button" class="cbt-pause-circle-btn" id="cbtPauseBtn" title="Pause Test" aria-label="Pause Test">⏸</button>
+        {% else %}
+          <span class="cmp-brand-badge" style="width:34px;height:34px;font-size:0.84rem;flex-shrink:0;">{{ (cfg.INSTITUTE_NAME or 'C')[:1]|upper }}</span>
+        {% endif %}
+        <div class="cbt-title-stack">
+          <div class="cbt-timer-inline" id="cbtTimerBox" aria-live="polite" title="Server-controlled countdown">
+            <span class="cbt-timer-seg tabular-nums" id="cbtHH">00</span>:<span class="cbt-timer-seg tabular-nums" id="cbtMM">00</span>:<span class="cbt-timer-seg tabular-nums" id="cbtSS">00</span>
+          </div>
+          <div class="cbt-topbar-title">{{ attempt_state.test.title }}</div>
         </div>
       </div>
 
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:nowrap;">
-        <div class="cbt-timer-box" id="cbtTimerBox" aria-live="polite" title="Server-controlled countdown">
-          <span class="cbt-timer-seg tabular-nums" id="cbtHH">00</span>:<span class="cbt-timer-seg tabular-nums" id="cbtMM">00</span>:<span class="cbt-timer-seg tabular-nums" id="cbtSS">00</span>
-        </div>
-        <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" id="cbtFullScreenBtn">Full Screen</button>
-        {% if attempt_state.test.allow_pause %}
-          <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" id="cbtPauseBtn">Pause</button>
-        {% endif %}
-        <button type="button" class="cmp-icon-btn" id="cmpThemeToggleBtn" title="Toggle Dark Mode">🌙</button>
-        <button type="button" class="cmp-btn cmp-btn-primary cmp-btn-sm cbt-mobile-only" id="cbtMobilePalBtn">📋 Palette</button>
-        <button type="button" class="cmp-btn cmp-btn-mint cmp-btn-sm cbt-mobile-only" id="cbtMobileSubmitBtn">Submit</button>
+      <div class="cbt-topbar-right">
+        <button type="button" class="cbt-bilingual-btn" id="cbtLangToggleBtn" title="Switch Language (English / Hindi)" aria-label="Toggle English or Hindi">
+          <span class="cbt-bi-en">E</span><span class="cbt-bi-sep">|</span><span class="cbt-bi-hi">अ</span>
+        </button>
+        <button type="button" class="cbt-icon-circle-btn cbt-desktop-only" id="cbtFullScreenBtn" title="Full Screen" aria-label="Full Screen">⛶</button>
+        <button type="button" class="cbt-icon-circle-btn" id="cmpThemeToggleBtn" title="Toggle Dark/Light Theme" aria-label="Toggle Theme">☀️</button>
+        <button type="button" class="cbt-hamburger-btn" id="cbtMobilePalBtn" title="Open Question Palette" aria-label="Open Question Palette">≡</button>
       </div>
     </header>
 
@@ -48,145 +58,156 @@
     <!-- Split Workspace -->
     <div class="cbt-workspace" id="cbtWorkspace">
       <div class="cbt-left">
-        <!-- Section Tabs -->
-        <div class="cbt-sections-bar" role="tablist" aria-label="Exam Sections">
-          <span style="font-size:0.72rem;font-weight:800;color:var(--text-muted);margin-right:4px;">SECTIONS</span>
-          {% if attempt_state.test.sections %}
-            <button type="button" class="cbt-sec-tab is-active" data-sec-id="all">All</button>
-            {% for s in attempt_state.test.sections %}
-              <button type="button" class="cbt-sec-tab" data-sec-id="{{ s.id }}">{{ s.name }}</button>
-            {% endfor %}
-          {% else %}
-            <button type="button" class="cbt-sec-tab is-active" data-sec-id="all">{{ attempt_state.test.subject or 'Test' }}</button>
-          {% endif %}
+        <!-- Tier-1 Section Tabs (Multi-section or single-section) -->
+        <div class="cbt-sections-bar" id="cbtTier1Bar" role="tablist" aria-label="Exam Sections"></div>
+
+        <!-- Tier-2 Sub-Section Pills (Shown only when multi-section has nested sub-sections) -->
+        <div class="cbt-subsections-bar" id="cbtTier2Bar" style="display:none;" role="tablist" aria-label="Sub-Sections"></div>
+
+        <!-- Multi-section Status Row (Total Questions Answered + Last X Mins urgency badge) -->
+        <div class="cbt-status-strip" id="cbtMultiStatusStrip" style="display:none;">
+          <span class="cbt-answered-total-wrap">Total Questions Answered: <span class="cbt-amber-pill tabular-nums" id="cbtTotalAnsweredPill">0</span></span>
+          <span class="cbt-urgency-pill tabular-nums" id="cbtUrgencyPill" style="display:none;">Last 30 Mins</span>
         </div>
 
-        <!-- Question Metadata Header -->
-        <div class="cbt-qhead">
-          <strong id="cbtQTitle" style="font-size:0.94rem;">Question No. 1</strong>
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <span>Marks: <span class="cbt-mark-pos" id="cbtQPos">+4</span> <span class="cbt-mark-neg" id="cbtQNeg">-1</span></span>
-            <span>Time: <strong class="tabular-nums" id="cbtQTime">00:00</strong></span>
-            <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.78rem;color:var(--text-secondary);">
-              View in
-              <select id="cbtQLangSelect" class="cmp-select" style="padding:3px 8px;width:auto;font-size:0.78rem;">
-                <option value="en">English</option>
-                <option value="hi">Hindi</option>
-              </select>
-            </label>
-            <div style="display:inline-flex;gap:3px;">
-              <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" style="padding:3px 7px;" id="cbtFontDec" title="Smaller text">A-</button>
-              <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" style="padding:3px 7px;" id="cbtFontReset" title="Default text">A</button>
-              <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" style="padding:3px 7px;" id="cbtFontInc" title="Larger text">A+</button>
+        <!-- Question Metadata Sub-Header Strip (Q#, per-Q timer, +pos/-neg, Report, Bookmark, Star) -->
+        <div class="cbt-qhead cbt-qhead-modern">
+          <div class="cbt-qhead-left">
+            <span class="cbt-qnum-pill tabular-nums" id="cbtQTitle">1</span>
+            <span class="cbt-qhead-div">|</span>
+            <span class="cbt-qtime-chip tabular-nums" title="Time spent on this question">⏱ <span id="cbtQTime">00:00</span></span>
+            <span class="cbt-mark-pill-pos tabular-nums" id="cbtQPos">+4.0</span>
+            <span class="cbt-mark-pill-neg tabular-nums" id="cbtQNeg">-1.0</span>
+          </div>
+          <div class="cbt-qhead-right">
+            <select id="cbtQLangSelect" class="cmp-select cbt-lang-select-compact" aria-label="Question language">
+              <option value="en">EN</option>
+              <option value="hi">हिं</option>
+            </select>
+            <div class="cbt-font-controls cbt-desktop-only">
+              <button type="button" class="cbt-mini-btn" id="cbtFontDec" title="Smaller text">A-</button>
+              <button type="button" class="cbt-mini-btn" id="cbtFontReset" title="Default text">A</button>
+              <button type="button" class="cbt-mini-btn" id="cbtFontInc" title="Larger text">A+</button>
             </div>
-            <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" id="cbtReportBtn">⚠ Report</button>
+            <button type="button" class="cbt-sub-icon-btn" id="cbtReportBtn" title="Report Question Error" aria-label="Report Question Error">⚠</button>
+            <button type="button" class="cbt-sub-icon-btn" id="cbtBookmarkBtn" title="Bookmark Question" aria-label="Bookmark Question" aria-pressed="false">🔖</button>
+            <button type="button" class="cbt-sub-icon-btn" id="cbtStarBtn" title="Mark for Review" aria-label="Mark for Review" aria-pressed="false">☆</button>
           </div>
         </div>
 
-        <!-- Scrollable Question & Options (auto-splits into 2-pane for Passages / Seating Puzzles) -->
+        <!-- Scrollable Question & Options -->
         <div class="cbt-qscroll" id="cbtQScroll">
           <div class="cbt-passage-pane" id="cbtPassagePane" style="display:none;">
             <div class="cbt-passage-head">
-              <span id="cbtPassageTitle">Directions / Passage</span>
-              <span class="cmp-badge cmp-badge-primary" id="cbtPassageRange" style="font-size:0.68rem;"></span>
+              <span id="cbtPassageTitle">Comprehension:</span>
+              <span class="cbt-passage-range" id="cbtPassageRange"></span>
             </div>
-            <div id="cbtPassageBody"></div>
+            <div class="cbt-passage-sub">Read the comprehension and answer below:</div>
+            <div id="cbtPassageBody" class="cbt-passage-body"></div>
             <div id="cbtPassageMedia"></div>
           </div>
-          <div class="cbt-question-pane">
+
+          <div class="cbt-question-pane" id="cbtQuestionPane">
+            <div id="cbtQDirection" class="cbt-qdirection" style="display:none;"></div>
+            <div id="cbtQMediaTop"></div>
             <div class="cbt-qtext" id="cbtQText"></div>
             <div id="cbtQMedia"></div>
             <div class="cbt-options" id="cbtQOptions"></div>
           </div>
+
+          <!-- Floating Bidirectional Comprehension Jump Pill -->
+          <button type="button" class="cbt-jump-pill" id="cbtJumpPill" style="display:none;">Jump to Question ⌄</button>
         </div>
 
-        <!-- Mid-height Collapse Palette Handle -->
+        <!-- Mid-height Collapse Palette Handle (Desktop) -->
         <button type="button" class="cbt-pal-handle" id="cbtPalToggleHandle" title="Toggle question palette">›</button>
 
-        <!-- Action Footer (Always pinned inside 100dvh viewport) -->
-        <div class="cbt-bottombar">
-          <div class="cbt-bottombar-left">
-            <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" id="cbtPrevBtn"><span class="cbt-lbl-full">← Previous</span><span class="cbt-lbl-short">← Prev</span></button>
-            <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" id="cbtMarkNextBtn"><span class="cbt-lbl-full">Mark for Review &amp; Next</span><span class="cbt-lbl-short">Review</span></button>
-            <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" id="cbtClearBtn"><span class="cbt-lbl-full">Clear Response</span><span class="cbt-lbl-short">Clear</span></button>
-          </div>
-          <button type="button" class="cmp-btn cmp-btn-primary cbt-save-btn" id="cbtSaveNextBtn">Save &amp; Next →</button>
+        <!-- Action Footer -->
+        <div class="cbt-bottombar cbt-bottombar-modern">
+          <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" id="cbtPrevBtn">Previous</button>
+          <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" id="cbtMarkNextBtn">Mark For Review</button>
+          <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" id="cbtClearBtn">Clear</button>
+          <button type="button" class="cmp-btn cmp-btn-primary cbt-save-btn" id="cbtSaveNextBtn">Save &amp; Next</button>
         </div>
       </div>
 
       <!-- Mobile Palette Backdrop -->
       <div class="cbt-pal-backdrop" id="cbtPalBackdrop" aria-hidden="true"></div>
 
-      <!-- Right Collapsible Question Palette -->
-      <aside class="cbt-right" id="cbtPalDrawer" aria-label="Question Palette">
-        <div class="cbt-pal-head">
-          <span class="cmp-avatar-btn" style="width:32px;height:32px;font-size:0.78rem;flex-shrink:0;">{{ (attempt_state.candidate_name or 'C')[:1]|upper }}</span>
-          <div style="min-width:0;flex:1;">
-            <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ attempt_state.candidate_name }}</div>
-            {% if attempt_state.candidate_admission_no %}
-              <div style="font-size:0.7rem;color:var(--text-muted);" class="tabular-nums">Adm: {{ attempt_state.candidate_admission_no }}</div>
-            {% endif %}
-          </div>
-          <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm cbt-mobile-only" id="cbtPalCloseBtn" aria-label="Close Question Palette">✕</button>
+      <!-- Right Collapsible Question Palette Drawer -->
+      <aside class="cbt-right cbt-drawer" id="cbtPalDrawer" aria-label="Question Palette">
+        <!-- Standard Mode Drawer Header: Grid View | List View -->
+        <div class="cbt-drawer-tabs" id="cbtDrawerViewTabs">
+          <button type="button" class="cbt-dtab is-active" data-dview="grid">Grid View</button>
+          <button type="button" class="cbt-dtab" data-dview="list">List View</button>
+          <button type="button" class="cbt-pal-close-x cbt-mobile-only" id="cbtPalCloseBtn" aria-label="Close Palette">✕</button>
         </div>
 
-        <div class="cbt-pal-counts">
-          <div class="cbt-pal-count-item"><span class="cbt-sym cbt-sym-answered" id="cntAnswered">0</span> Answered</div>
-          <div class="cbt-pal-count-item"><span class="cbt-sym cbt-sym-marked" id="cntMarked">0</span> Marked</div>
-          <div class="cbt-pal-count-item"><span class="cbt-sym" id="cntNotVisited">0</span> Not Visited</div>
-          <div class="cbt-pal-count-item"><span class="cbt-sym cbt-sym-answered-marked" id="cntAnsMarked">0</span> Ans &amp; Marked</div>
-          <div class="cbt-pal-count-item"><span class="cbt-sym cbt-sym-not-answered" id="cntNotAnswered">0</span> Not Answered</div>
+        <!-- Multi-Section Drawer Header: ? Symbols | (i) Instructions -->
+        <div class="cbt-drawer-help-bar">
+          <button type="button" class="cbt-drawer-help-btn" id="cbtOpenSymbolsBtn">? Symbols</button>
+          <span class="cbt-help-sep">|</span>
+          <button type="button" class="cbt-drawer-help-btn" data-open-modal="cbtInstrModal">ⓘ Instructions</button>
+          <button type="button" class="cbt-drawer-help-btn" id="cbtOpenPaperBtn">📄 Paper</button>
         </div>
 
-        <div class="cbt-pal-sec-banner" id="cbtPalSecBanner">SECTION</div>
-        <div class="cbt-pal-grid" id="cbtPalGrid"></div>
+        <!-- Part Pills (Multi-section only) -->
+        <div class="cbt-part-pills" id="cbtPartPills" style="display:none;"></div>
 
-        <div class="cbt-pal-footer">
-          <div class="cbt-pal-footer-row">
-            <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" id="cbtOpenPaperBtn">Question Paper</button>
-            <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" data-open-modal="cbtInstrModal">Instructions</button>
-          </div>
-          <button type="button" class="cmp-btn cmp-btn-mint" style="width:100%;" id="cbtSubmitOpenBtn">Submit Test</button>
+        <!-- Legend & Live Status Counts -->
+        <div class="cbt-pal-legend-bar" id="cbtStdLegend">
+          <div class="cbt-leg-item"><span class="cbt-dot is-marked">★</span> Marked (<strong id="cntMarked">0</strong>)</div>
+          <div class="cbt-leg-item"><span class="cbt-dot is-answered">●</span> Attempted (<strong id="cntAnswered">0</strong>)</div>
+          <div class="cbt-leg-item"><span class="cbt-dot is-unattempted">●</span> Unattempted (<strong id="cntNotAnswered">0</strong>)</div>
+          <div class="cbt-leg-item"><span class="cbt-dot is-unseen">○</span> Unseen (<strong id="cntNotVisited">0</strong>)</div>
+          <span id="cntAnsMarked" class="sr-only">0</span>
+        </div>
+
+        <div class="cbt-ms-summary-card" id="cbtMultiSummaryCard" style="display:none;">
+          <div class="cbt-ms-sum-row"><span><span class="cbt-dot is-answered">●</span> Answered Qs</span><strong id="msAnsCount">0</strong></div>
+          <div class="cbt-ms-sum-row"><span><span class="cbt-dot is-unanswered-blue">●</span> Unanswered Qs</span><strong id="msUnansCount">0</strong></div>
+        </div>
+
+        <!-- Scrollable Drawer Body (Grid View / List View / Multi-Section Accordion) -->
+        <div class="cbt-drawer-scroll" id="cbtDrawerScroll">
+          <div class="cbt-pal-sec-banner" id="cbtPalSecBanner">Test</div>
+          <div class="cbt-pal-grid" id="cbtPalGrid"></div>
+          <div class="cbt-pal-list" id="cbtPalList" style="display:none;"></div>
+          <div id="cbtMultiPalAccordions" style="display:none;"></div>
+        </div>
+
+        <div class="cbt-pal-footer cbt-drawer-footer">
+          <button type="button" class="cmp-btn cmp-btn-primary" id="cbtSubmitSubSecBtn" style="display:none;flex:1;">SUBMIT SUB-SEC</button>
+          <button type="button" class="cmp-btn cmp-btn-mint" id="cbtSubmitOpenBtn" style="flex:1;">SUBMIT TEST</button>
         </div>
       </aside>
     </div>
   </div>
 
-  <!-- Submit Confirmation Modal (6-column table matching Screenshot #7) -->
+  <!-- Compact 4-Row Submit Confirmation Modal (Test / Section / Sub-Section) -->
   <div id="cbtSubmitModal" class="cmp-modal-backdrop" aria-hidden="true">
-    <div class="cmp-modal-box" style="max-width:680px;" role="dialog" aria-modal="true">
-      <button type="button" class="cmp-modal-close" data-close-modal="cbtSubmitModal">✕ Close</button>
-      <h3 style="margin:0 0 14px;text-align:center;">Submit your test</h3>
-      <div class="cmp-table-wrap">
-        <table class="cbt-summary-table">
-          <thead>
-            <tr>
-              <th>Section</th>
-              <th>No. of questions</th>
-              <th>Answered</th>
-              <th>Not Answered</th>
-              <th>Marked for Review</th>
-              <th>Not Visited</th>
-            </tr>
-          </thead>
-          <tbody id="cbtSubmitSummaryBody"></tbody>
-        </table>
+    <div class="cmp-modal-box cbt-confirm-box" role="dialog" aria-modal="true">
+      <div class="cbt-4row-stats">
+        <div class="cbt-4row-item"><span>⏱ Time Left</span><strong class="cbt-4row-time tabular-nums" id="cbtConfTimeLeft">00:00:00</strong></div>
+        <div class="cbt-4row-item"><span>✔ Attempted</span><strong class="tabular-nums" id="cbtConfAttempted">0</strong></div>
+        <div class="cbt-4row-item"><span>⊖ Unattempted</span><strong class="tabular-nums" id="cbtConfUnattempted">0</strong></div>
+        <div class="cbt-4row-item"><span>☆ Marked</span><strong class="tabular-nums" id="cbtConfMarked">0</strong></div>
       </div>
-      <p style="font-size:0.84rem;color:var(--text-secondary);text-align:center;margin:0 0 14px;">
-        Are you sure you want to submit? You will not be able to modify answers after submission.
-      </p>
-      <div style="display:flex;justify-content:flex-end;gap:10px;">
-        <button type="button" class="cmp-btn cmp-btn-secondary" data-close-modal="cbtSubmitModal">Close</button>
-        <button type="button" class="cmp-btn cmp-btn-mint" id="cbtSubmitConfirmBtn">Submit</button>
+      <h3 id="cbtConfPromptText" style="margin:14px 0 14px;text-align:center;font-size:1.05rem;">Are you sure you want to submit the test?</h3>
+      <div class="cbt-confirm-actions">
+        <button type="button" class="cmp-btn cmp-btn-primary" id="cbtSubmitConfirmBtn" style="flex:1;">Yes</button>
+        <button type="button" class="cmp-btn cmp-btn-secondary" data-close-modal="cbtSubmitModal" style="flex:1;">No</button>
       </div>
     </div>
   </div>
 
-  <!-- Pause Step 1 Modal (Screenshot #8) -->
+  <!-- Pause Step 1 Modal -->
   <div id="cbtPauseConfirmModal" class="cmp-modal-backdrop" aria-hidden="true">
-    <div class="cmp-modal-box" style="max-width:420px;text-align:center;" role="alertdialog" aria-modal="true">
+    <div class="cmp-modal-box" style="max-width:400px;text-align:center;" role="alertdialog" aria-modal="true">
       <h3 style="margin:0 0 10px;">Pause Test?</h3>
-      <p style="color:var(--text-secondary);font-size:0.92rem;margin:0 0 20px;">Are you sure you want to pause the test?</p>
+      <p style="color:var(--text-secondary);font-size:0.9rem;margin:0 0 18px;">
+        Are you sure you want to pause the test? Your answers and remaining time are saved on the server.
+      </p>
       <div style="display:flex;justify-content:center;gap:12px;">
         <button type="button" class="cmp-btn cmp-btn-secondary" data-close-modal="cbtPauseConfirmModal">No</button>
         <button type="button" class="cmp-btn cmp-btn-primary" id="cbtPauseConfirmYesBtn">Yes</button>
@@ -194,35 +215,46 @@
     </div>
   </div>
 
-  <!-- Pause Step 2 Summary Modal (Screenshot #9) -->
+  <!-- Pause Step 2 Summary Modal -->
   <div id="cbtPausedSummaryModal" class="cmp-modal-backdrop" aria-hidden="true">
-    <div class="cmp-modal-box" style="max-width:660px;" role="dialog" aria-modal="true">
+    <div class="cmp-modal-box" style="max-width:620px;" role="dialog" aria-modal="true">
       <h3 style="margin:0 0 14px;text-align:center;">⏸ Test Paused — Progress Saved</h3>
       <div class="cmp-table-wrap">
         <table class="cbt-summary-table">
           <thead>
-            <tr>
-              <th>Section</th>
-              <th>No. of questions</th>
-              <th>Answered</th>
-              <th>Not Answered</th>
-              <th>Marked for Review</th>
-              <th>Not Visited</th>
-            </tr>
+            <tr><th>Section</th><th>Total</th><th>Answered</th><th>Not Answered</th><th>Marked</th><th>Not Visited</th></tr>
           </thead>
           <tbody id="cbtPausedSummaryBody"></tbody>
         </table>
       </div>
-      <div style="display:flex;justify-content:space-between;gap:10px;">
+      <div style="display:flex;justify-content:space-between;gap:10px;margin-top:14px;">
         <button type="button" class="cmp-btn cmp-btn-secondary" id="cbtPausedGoTestsBtn">Tests</button>
         <button type="button" class="cmp-btn cmp-btn-mint" id="cbtResumeNowBtn">Resume Test</button>
       </div>
     </div>
   </div>
 
+  <!-- Dedicated ? Symbols & Controls Guide Modal (Matches Img 15) -->
+  <div id="cbtSymbolsModal" class="cmp-modal-backdrop" aria-hidden="true">
+    <div class="cmp-modal-box" style="max-width:540px;" role="dialog" aria-modal="true" aria-label="Symbols Guide">
+      <h3 style="margin:0 0 10px;text-align:center;">Below are the symbols you'll see throughout your test.</h3>
+      <div class="cbt-symbols-table">
+        <div class="cbt-sym-row"><span class="cbt-sym-sq is-unanswered">12</span><span>You have not yet attempted this question</span></div>
+        <div class="cbt-sym-row"><span class="cbt-sym-sq is-answered">13</span><span>You have answered this question</span></div>
+        <div class="cbt-sym-row"><span class="cbt-sym-sq is-marked">14<i class="cbt-tri">▲</i></span><span>You have not answered this Q, but marked it for review later</span></div>
+        <div class="cbt-sym-row"><span class="cbt-sym-sq is-ans-marked">15<i class="cbt-tri">▲</i></span><span>You have answered the Q, and marked it for review later (evaluated!)</span></div>
+        <div class="cbt-sym-row"><span class="cbt-sym-btn-chip is-primary">Save &amp; Next</span><span>Tapping will save and take you to the next question</span></div>
+        <div class="cbt-sym-row"><span class="cbt-sym-btn-chip">Previous</span><span>Tapping will take you to the previous question</span></div>
+        <div class="cbt-sym-row"><span class="cbt-sym-btn-chip is-outline">Mark For Review</span><span>Marks the Q for review. Answered + marked Qs are evaluated even if not revisited</span></div>
+        <div class="cbt-sym-row"><span class="cbt-sym-btn-chip is-dark">Unmark Review</span><span>Removes the review mark from the current question</span></div>
+      </div>
+      <button type="button" class="cmp-btn cmp-btn-primary" style="width:100%;margin-top:14px;" data-close-modal="cbtSymbolsModal">Back to Test</button>
+    </div>
+  </div>
+
   <!-- Tab Conflict Modal -->
   <div id="cbtTabConflictModal" class="cmp-modal-backdrop" aria-hidden="true">
-    <div class="cmp-modal-box" style="max-width:440px;text-align:center;" role="alertdialog" aria-modal="true">
+    <div class="cmp-modal-box" style="max-width:420px;text-align:center;" role="alertdialog" aria-modal="true">
       <h3 style="margin:0 0 8px;">⚠ Another Tab Is Active</h3>
       <p style="font-size:0.88rem;color:var(--text-secondary);margin:0 0 16px;">This attempt is open in another browser tab. Click below to continue here.</p>
       <button type="button" class="cmp-btn cmp-btn-primary" id="cbtClaimTabBtn">Continue In This Tab</button>
@@ -244,24 +276,28 @@
       <button type="button" class="cmp-modal-close" data-close-modal="cbtInstrModal">✕ Close</button>
       <h3 style="margin:0 0 10px;">Exam Instructions</h3>
       <p style="font-size:0.88rem;color:var(--text-secondary);">{{ attempt_state.test.instructions or 'Answer all questions carefully. The countdown timer is controlled by the server.' }}</p>
-      <ul class="cbt-pal-legend">
-        <li><span class="cbt-sym">1</span> Not Visited</li>
-        <li><span class="cbt-sym cbt-sym-not-answered">2</span> Not Answered</li>
-        <li><span class="cbt-sym cbt-sym-answered">3</span> Answered</li>
-        <li><span class="cbt-sym cbt-sym-marked">4</span> Marked for Review</li>
-        <li><span class="cbt-sym cbt-sym-answered-marked">5</span> Answered &amp; Marked (Evaluated)</li>
-      </ul>
+      <p style="font-size:0.82rem;color:var(--text-muted);">Click <strong>? Symbols</strong> inside the palette drawer for the full symbol and button guide.</p>
     </div>
   </div>
 
-  <!-- Report Question Modal -->
+  <!-- Structured Report Question Error Modal -->
   <div id="cbtReportModal" class="cmp-modal-backdrop" aria-hidden="true">
     <div class="cmp-modal-box" style="max-width:460px;" role="dialog" aria-modal="true">
       <button type="button" class="cmp-modal-close" data-close-modal="cbtReportModal">✕ Close</button>
-      <h3 style="margin:0 0 8px;">Report Question Issue</h3>
+      <h3 style="margin:0 0 10px;">⚠ Report Question / Technical Issue</h3>
       <div class="cmp-field">
-        <label for="cbtReportReason">Describe the issue (typo, wrong option, image error)</label>
-        <textarea id="cbtReportReason" class="cmp-textarea" rows="3" maxlength="500" placeholder="Enter details..."></textarea>
+        <label for="cbtReportCategory">Issue Category</label>
+        <select id="cbtReportCategory" class="cmp-select">
+          <option value="wrong_answer">Wrong Answer / Key</option>
+          <option value="question_error">Question / Typo Error</option>
+          <option value="image_error">Missing or Broken Diagram / Image</option>
+          <option value="translation_error">Hindi / English Translation Error</option>
+          <option value="route_error">Technical / Page Error</option>
+        </select>
+      </div>
+      <div class="cmp-field">
+        <label for="cbtReportReason">Describe the issue</label>
+        <textarea id="cbtReportReason" class="cmp-textarea" rows="3" maxlength="500" placeholder="Enter details so Teacher & Admin can fix it…"></textarea>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="cmp-btn cmp-btn-secondary" data-close-modal="cbtReportModal">Cancel</button>
@@ -272,9 +308,9 @@
 
   <!-- Last Question Wrap-Around Modal -->
   <div id="cbtLastQuestionModal" class="cmp-modal-backdrop" aria-hidden="true">
-    <div class="cmp-modal-box" style="max-width:440px;text-align:center;" role="alertdialog" aria-modal="true" aria-labelledby="cbtLastQTitle">
-      <h3 id="cbtLastQTitle" style="margin:0 0 10px;">Last Question Reached</h3>
-      <p style="font-size:0.94rem;color:var(--text-secondary);margin:0 0 20px;">
+    <div class="cmp-modal-box" style="max-width:420px;text-align:center;" role="alertdialog" aria-modal="true">
+      <h3 style="margin:0 0 10px;">Last Question Reached</h3>
+      <p style="font-size:0.92rem;color:var(--text-secondary);margin:0 0 18px;">
         You have reached the last question of the exam. Do you want to go to the first question?
       </p>
       <div style="display:flex;justify-content:center;gap:12px;">
@@ -287,6 +323,7 @@
   <script id="cbtStateJson" type="application/json">{{ attempt_state_json|safe }}</script>
   <script src="{{ static_v('js/core/app.js') }}"></script>
   <script src="{{ static_v('js/components/math_render.js') }}"></script>
+  <script src="{{ static_v('js/components/cbt_common.js') }}"></script>
   <script src="{{ static_v('js/pages/cbt_runner.js') }}"></script>
 </body>
 </html>

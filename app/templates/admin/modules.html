@@ -40,10 +40,13 @@
       {% endif %}
     </div>
   </div>
-  {% if not config_status.institute_cfg_exists or not config_status.secrets_cfg_exists %}
-  <p style="margin:8px 0 0;font-size:0.8rem;color:var(--as-muted);">
-    First-time deployment tip: copy <code>config/institute.example.cfg</code> &rarr; <code>config/institute.cfg</code> and <code>config/secrets.example.cfg</code> &rarr; <code>config/secrets.cfg</code> on your server and fill in your real institute details and secrets (both files are gitignored so <code>git pull</code> never overwrites them).
-  </p>
+  {% if not config_status.institute_cfg_exists or not config_status.secrets_cfg_exists or (setup_status is defined and not setup_status.web_setup_completed) %}
+  <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+    <p style="margin:0;font-size:0.82rem;color:var(--text-secondary);">
+      First-time setup is easiest from the browser! Rotate your Admin username/password and configure institute details in 4 simple steps.
+    </p>
+    <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('setup.admin_setup_wizard') }}">🧙 Launch Web Setup Wizard</a>
+  </div>
   {% endif %}
 </div>
 

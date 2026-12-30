@@ -1,72 +1,106 @@
+{% set _theme_mode = as_appearance.theme_mode if as_appearance is defined and as_appearance.theme_mode in ('dark', 'light') else 'dark' %}
 <!DOCTYPE html>
-<html lang="{{ lang or 'en' }}" data-theme="light">
+<html lang="{{ lang or 'en' }}" data-theme="{{ _theme_mode }}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>General Instructions — {{ test.title }}</title>
+  <meta name="csrf-token" content="{{ csrf_token() }}" />
+  <title>Instructions — {{ test.title }}</title>
   <link rel="stylesheet" href="{{ static_v('css/core/tokens.css') }}" />
   <link rel="stylesheet" href="{{ static_v('css/core/base.css') }}" />
   <link rel="stylesheet" href="{{ static_v('css/core/layout.css') }}" />
   <link rel="stylesheet" href="{{ static_v('css/components/ui.css') }}" />
   <link rel="stylesheet" href="{{ static_v('css/pages/cbt.css') }}" />
+  {% if as_appearance is defined and as_appearance.tokens %}
+  {% set _tk = as_appearance.tokens %}
+  <style id="cmpDynamicThemeStyle" nonce="{{ csp_nonce }}">
+    :root { --primary: {{ _tk.primary }}; --primary-hover: {{ _tk.primary_hover }}; --primary-soft: {{ _tk.primary_soft }}; }
+  </style>
+  {% endif %}
 </head>
-<body>
-  <div class="cbt-gate-shell">
+<body class="cbt-dark-shell">
+  <form method="POST" action="{{ url_for('mocktest.pre_exam_ready', test_id=test.id) }}" class="cbt-gate-shell">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
     <header class="cbt-gate-header">
-      <span class="cmp-brand-badge" style="width:36px;height:36px;font-size:0.9rem;">{{ (cfg.INSTITUTE_NAME or 'C')[:1]|upper }}</span>
+      <a href="{{ back_url }}" class="cbt-icon-circle-btn" aria-label="Back to Tests">←</a>
       <div style="min-width:0;flex:1;">
-        <div style="font-weight:800;font-size:0.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ cfg.INSTITUTE_NAME }} &bull; {{ test.title }}</div>
-        <div style="font-size:0.74rem;color:var(--text-muted);">Step 1 of 2 — General Instructions</div>
+        <div style="font-weight:800;font-size:0.96rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Your Tests</div>
+        <div style="font-size:0.72rem;color:var(--text-muted);">{{ cfg.INSTITUTE_NAME }}</div>
       </div>
-      <button type="button" class="cmp-icon-btn" id="cmpThemeToggleBtn" title="Toggle Dark Mode">🌙</button>
+      <button type="button" class="cmp-icon-btn" id="cmpThemeToggleBtn" title="Toggle Dark Mode">☀️</button>
     </header>
 
     <div class="cbt-gate-body">
-      <main class="cbt-gate-main">
-        <h2 style="margin:0 0 12px;font-size:1.28rem;">General Instructions:</h2>
-        <ol style="line-height:1.78;color:var(--text-primary);font-size:0.93rem;padding-left:20px;">
-          <li>The clock will be set at the <strong>server</strong>. The countdown timer at the top right corner displays the remaining time available for you to complete the examination. When the timer reaches zero, the examination will end by itself.</li>
-          <li>
-            The <strong>Question Palette</strong> displayed on the right side of the screen shows the status of each question using one of the following symbols:
-            <ul class="cbt-pal-legend">
-              <li><span class="cbt-sym">1</span><span>You have <strong>not visited</strong> the question yet.</span></li>
-              <li><span class="cbt-sym cbt-sym-not-answered">2</span><span>You have <strong>not answered</strong> the question.</span></li>
-              <li><span class="cbt-sym cbt-sym-answered">3</span><span>You have <strong>answered</strong> the question.</span></li>
-              <li><span class="cbt-sym cbt-sym-marked">4</span><span>You have <strong>NOT answered</strong> the question, but have marked it for review.</span></li>
-              <li><span class="cbt-sym cbt-sym-answered-marked">5</span><span>You have <strong>answered</strong> the question, and marked it for review. <em>(Considered for evaluation!)</em></span></li>
-            </ul>
-          </li>
-          <li>The <strong>Mark for Review</strong> status simply indicates you would like to look at that question again. If a question is answered and marked for review, that answer <strong>will be evaluated</strong> unless modified.</li>
-          <li>
-            <strong>Navigating to a Question:</strong>
-            <ul style="margin-top:6px;">
-              <li>Click any question number in the Question Palette to jump directly to it.</li>
-              <li>Click <strong>Save &amp; Next</strong> to save your answer for the current question and move to the next question.</li>
-              <li>Click <strong>Mark for Review &amp; Next</strong> to save your answer, mark it for review, and move forward.</li>
-              <li>Click <strong>Clear Response</strong> to remove your currently selected option.</li>
-            </ul>
-          </li>
-          <li>Your answers are automatically saved to the server as you respond. Do not open multiple conflicting tabs during an active attempt.</li>
-        </ol>
-      </main>
-
-      <aside class="cbt-gate-profile">
-        <div class="cbt-avatar-lg">{{ (actor.name or 'C')[:1]|upper }}</div>
-        <div style="font-size:1.1rem;font-weight:800;color:var(--text-primary);">{{ actor.name }}</div>
-        {% if actor.get('admission_number') %}
-          <div style="font-size:0.82rem;color:var(--text-secondary);margin-top:4px;">Admission No: <strong class="tabular-nums">{{ actor.admission_number }}</strong></div>
-        {% endif %}
-        <div style="margin-top:12px;">
-          <span class="cmp-badge cmp-badge-primary">{{ 'Guest Candidate' if actor.get('is_guest') else actor.role|title }}</span>
+      <main class="cbt-gate-main cbt-gate-single">
+        {% include "layout/_flash_messages.html" %}
+        <div style="text-align:center;margin-bottom:14px;">
+          <h1 style="margin:0 0 10px;font-size:1.3rem;">{{ test.title }}</h1>
+          <div class="cbt-gate-stats-bar">
+            <span>Duration: <strong>{{ (test.duration_sec // 60) }} Mins.</strong></span>
+            <span>Maximum Marks: <strong>{{ "%.1f"|format(test.total_marks or 0) }}</strong></span>
+          </div>
         </div>
-      </aside>
-    </div>
 
-    <footer class="cbt-gate-footer">
-      <a href="{{ back_url }}" class="cmp-btn cmp-btn-secondary">← Go to Tests</a>
-      <a href="{{ url_for('mocktest.pre_exam_ready', test_id=test.id) }}" class="cmp-btn cmp-btn-primary">Next →</a>
-    </footer>
-  </div>
+        <ul class="cbt-gate-bullets">
+          <li>The test contains <strong>{{ test.total_questions }}</strong> total questions.</li>
+          <li>Each question has 4 options out of which only one is correct (unless marked multi-correct).</li>
+          <li>You have to finish the test in <strong>{{ (test.duration_sec // 60) }} minutes</strong> (server-authoritative timer).</li>
+          <li>You will be awarded <strong>+{{ test.default_pos_marks }}</strong> mark(s) for each correct answer
+            {% if test.negative_marking_enabled and test.default_neg_marks %}
+              and <strong style="color:var(--danger);">{{ test.default_neg_marks }}</strong> will be deducted for each wrong answer.
+            {% else %}
+              with <strong>no negative marking</strong>.
+            {% endif %}
+          </li>
+          <li>There is no negative marking for the questions that you have not attempted.</li>
+          <li>{% if test.allow_pause %}Pausing and resuming is permitted per exam rules.{% else %}You must complete the test before closing the browser (pause is disabled).{% endif %}</li>
+          {% if test.instructions %}<li>{{ test.instructions }}</li>{% endif %}
+          <li>I have read all the instructions carefully and have understood them. I agree not to cheat or use unfair means in this examination. The decision of <strong>{{ cfg.INSTITUTE_NAME }}</strong> will be final in these matters.</li>
+        </ul>
+
+        <details class="cbt-symbols-inline-details">
+          <summary>View Question Palette Symbols &amp; Legend</summary>
+          <ul class="cbt-pal-legend" style="margin-top:10px;">
+            <li><span class="cbt-sym-sq is-unanswered">12</span><span>You have not yet attempted this question</span></li>
+            <li><span class="cbt-sym-sq is-answered">13</span><span>You have answered this question</span></li>
+            <li><span class="cbt-sym-sq is-marked">14</span><span>Not answered, marked for review later</span></li>
+            <li><span class="cbt-sym-sq is-ans-marked">15</span><span>Answered &amp; marked for review (evaluated!)</span></li>
+          </ul>
+        </details>
+
+        <div class="cbt-gate-ready-dock">
+          <select id="piDefaultLang" name="default_lang" class="cmp-select cbt-gate-lang-select" required aria-label="Choose your Default Language">
+            <option value="">Choose your Default Language</option>
+            <option value="en">English</option>
+            <option value="hi">Hindi (हिन्दी)</option>
+          </select>
+
+          <label class="cbt-gate-decl-box">
+            <input type="checkbox" id="piDeclChk" name="declaration" value="1" required />
+            <span>I have read and agreed to all instructions and examination rules.</span>
+          </label>
+
+          <div class="cbt-gate-cta-row">
+            <a href="{{ url_for('mocktest.pre_exam_ready', test_id=test.id) }}" class="cmp-btn cmp-btn-secondary cmp-btn-sm">Detailed View</a>
+            <button type="submit" id="piAgreeBtn" class="cmp-btn cmp-btn-primary cbt-agree-btn" disabled>Agree and Continue</button>
+          </div>
+        </div>
+      </main>
+    </div>
+  </form>
   <script src="{{ static_v('js/core/app.js') }}"></script>
+  <script nonce="{{ csp_nonce }}">
+    (function () {
+      var sel = document.getElementById('piDefaultLang');
+      var cb = document.getElementById('piDeclChk');
+      var btn = document.getElementById('piAgreeBtn');
+      function sync() {
+        if (btn) btn.disabled = !(sel && sel.value && cb && cb.checked);
+      }
+      if (sel) sel.addEventListener('change', sync);
+      if (cb) cb.addEventListener('change', sync);
+      sync();
+    })();
+  </script>
 </body>
 </html>

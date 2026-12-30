@@ -73,7 +73,7 @@
   >{{ '🔒 Verify OTP to Continue →' if otp_required else 'Next: Postal Address & Aadhaar →' }}</button>
 </form>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 (function(){
   const requireOtp = {{ 'true' if settings.get('require_reg_otp') else 'false' }};
   let otpVerified = false;

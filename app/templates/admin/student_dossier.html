@@ -8,8 +8,9 @@
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;" class="as-no-print">
     <a class="as-btn as-btn-secondary" href="{{ url_for('admin.admin_student_id_card', student_id=student.id) }}" target="_blank">🪪 Print ID Card</a>
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_student_selective_print', student_id=student.id) }}" target="_blank">🖨️ Selective Print</a>
     <a class="as-btn as-btn-primary" href="{{ url_for('admin.admin_student_form', student_id=student.id) }}">✏️ Edit</a>
-    <button type="button" class="as-btn as-btn-outline" onclick="window.print()">🖨️ Print</button>
+    <button type="button" class="as-btn as-btn-outline" onclick="window.print()">🖨️ Quick Print</button>
     <form method="POST" action="{{ url_for('admin.admin_student_delete', student_id=student.id) }}" style="display:inline;">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
       <button type="submit" class="as-btn as-btn-danger" data-confirm="Delete this student permanently?">🗑️ Delete</button>

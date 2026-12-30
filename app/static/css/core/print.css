@@ -1,0 +1,294 @@
+/* ============================================================================
+   Global Compact Print Stylesheet (`app/static/css/core/print.css`)
+   - Maximizes useful data per A4 sheet with crisp compact typography & 6mm margins
+   - Strips ALL navigation, sidebars, scrollbars, floating buttons, pagination,
+     filter forms, modals, and interactive controls from every printed page
+   ============================================================================ */
+@media print {
+  @page {
+    size: A4;
+    margin: 6mm;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  html,
+  body,
+  .cmp-app,
+  .cmp-main-wrap,
+  .cmp-content,
+  .cmp-public-wrap,
+  .cmp-public-content,
+  .as-container,
+  .as-table-wrap,
+  .cmp-table-wrap,
+  .as-card,
+  .cmp-card,
+  .cbt-qtable-scroll {
+    overflow: visible !important;
+    max-height: none !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: none !important;
+  }
+
+  /* Hide EVERY non-valuable chrome/control/floating/scroll element */
+  .cmp-sidebar,
+  .cmp-topbar,
+  .cmp-public-topbar,
+  .cmp-footer,
+  .cmp-sidebar-backdrop,
+  .as-no-print,
+  [data-no-print],
+  .as-ai-fab,
+  .as-ai-drawer,
+  .cmp-toast-stack,
+  .cmp-modal-backdrop,
+  .as-pagination-wrap,
+  .as-tabs,
+  .maint-banner,
+  .as-maint-bar,
+  .cmp-scroll-top,
+  .cbt-jump-pill,
+  .cbt-fig-zoom-btn,
+  .cbt-pal-handle,
+  .cbt-bottombar,
+  .cbt-topbar-right,
+  button:not(.print-keep),
+  a.as-btn:not(.print-keep),
+  a.cmp-btn:not(.print-keep),
+  input[type="search"],
+  input[type="checkbox"]:not(.print-keep),
+  input[type="radio"]:not(.print-keep),
+  form.as-no-print,
+  .no-print,
+  .print-section-hidden {
+    display: none !important;
+  }
+
+  /* Compact, high-density readable typography */
+  body {
+    font-size: 8.5pt !important;
+    line-height: 1.28 !important;
+  }
+
+  h1 {
+    font-size: 12.5pt !important;
+    margin: 0 0 3pt !important;
+    line-height: 1.2 !important;
+  }
+
+  h2 {
+    font-size: 10pt !important;
+    margin: 5pt 0 2.5pt !important;
+    line-height: 1.2 !important;
+  }
+
+  h3 {
+    font-size: 9pt !important;
+    margin: 4pt 0 2pt !important;
+  }
+
+  p {
+    margin: 0 0 3pt !important;
+  }
+
+  table,
+  .as-table,
+  .cmp-table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 7.8pt !important;
+    margin: 0 0 6pt !important;
+  }
+
+  th,
+  td,
+  .as-table th,
+  .as-table td,
+  .cmp-table th,
+  .cmp-table td {
+    padding: 2.5px 4.5px !important;
+    border: 1px solid #cbd5e1 !important;
+    text-align: left;
+    vertical-align: top !important;
+    word-break: break-word;
+  }
+
+  th,
+  .as-table th,
+  .cmp-table th {
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
+    font-weight: 700 !important;
+    font-size: 7.4pt !important;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tfoot {
+    display: table-row-group;
+  }
+
+  tr,
+  .print-avoid-break,
+  .sel-print-section {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* Strip link URL clutter & keep text crisp */
+  a {
+    color: #0f172a !important;
+    text-decoration: none !important;
+  }
+
+  code {
+    background: transparent !important;
+    color: #0f172a !important;
+    padding: 0 !important;
+    font-size: 7.6pt !important;
+  }
+
+  .as-badge,
+  .cmp-badge {
+    padding: 1px 4px !important;
+    font-size: 7pt !important;
+    border: 1px solid #94a3b8 !important;
+  }
+
+  /* Hide scrollbars globally during print */
+  ::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+  }
+}
+
+/* Selective Print Sheet On-Screen Styles */
+.sel-print-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+.sel-print-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.sel-print-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sel-print-sheet {
+  background: #ffffff;
+  color: #0f172a;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 14px 16px;
+  max-width: 900px;
+  margin: 0 auto;
+}
+.sel-print-sheet.is-compact {
+  padding: 10px 12px;
+  font-size: 0.78rem;
+}
+.sel-print-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 2px solid #0284c7;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+}
+.sel-print-hdr-left { display: flex; align-items: center; gap: 10px; }
+.sel-print-logo { width: 42px; height: 42px; border-radius: 6px; object-fit: cover; }
+.sel-print-inst { font-size: 1.08rem; font-weight: 900; color: #0c4a6e; line-height: 1.15; }
+.sel-print-sub { font-size: 0.72rem; color: #475569; }
+.sel-print-section { margin-bottom: 8px; }
+.sel-print-sec-title {
+  background: #e0f2fe;
+  color: #0c4a6e;
+  font-size: 0.76rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 3px 7px;
+  border-left: 3px solid #0284c7;
+  margin-bottom: 4px;
+}
+.sel-print-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 10px;
+  font-size: 0.78rem;
+  padding: 2px 4px;
+}
+.sel-print-kv-grid div { padding: 2px 0; border-bottom: 1px dashed #e2e8f0; }
+.sel-print-photo {
+  width: 64px;
+  height: 76px;
+  border: 1.5px solid #94a3b8;
+  border-radius: 5px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.sel-print-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.74rem;
+}
+.sel-print-tbl th, .sel-print-tbl td {
+  border: 1px solid #cbd5e1;
+  padding: 3px 5px;
+  text-align: left;
+}
+.sel-print-tbl th { background: #f1f5f9; color: #0f172a; font-weight: 700; }
+.sel-print-sig-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  margin-top: 16px;
+  padding-top: 8px;
+  border-top: 1px dashed #cbd5e1;
+  font-size: 0.72rem;
+  color: #334155;
+}
+.sel-print-section.is-unchecked { display: none; }
+.sel-print-section.is-unchecked .print-only-hide { display: none; }
+
+@media (max-width: 640px) {
+  .sel-print-kv-grid { grid-template-columns: 1fr; }
+  .sel-print-hdr { flex-direction: column; align-items: flex-start; }
+}
+@media print {
+  .sel-print-sheet { border: none !important; padding: 0 !important; max-width: 100% !important; }
+  .sel-print-section.is-unchecked { display: none !important; }
+  .sel-print-sheet.is-compact .sel-print-kv-grid { font-size: 7.4pt !important; gap: 1px 8px !important; }
+  .sel-print-sheet.is-compact .sel-print-tbl { font-size: 7pt !important; }
+  .sel-print-sheet.is-compact .sel-print-tbl th,
+  .sel-print-sheet.is-compact .sel-print-tbl td { padding: 1.5px 3.5px !important; }
+  .sel-print-sheet.is-compact .sel-print-sig-row { margin-top: 10px !important; }
+}

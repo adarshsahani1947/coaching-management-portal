@@ -96,12 +96,19 @@
   }
 
   function renderRelationalMediaHtml(q) {
+    if (window.CBTCommon) {
+      return window.CBTCommon.renderQuestionFigures(q, activeLang, ['question', 'passage', 'stem', 'diagram']) +
+        window.CBTCommon.renderTablesHtml(q, activeLang);
+    }
     var html = '';
     var figs = Array.isArray(q.figures) ? q.figures : [];
-    var stemFigs = figs.filter(function (f) { return !f.placement || f.placement === 'question' || f.placement === 'passage'; });
+    var stemFigs = figs.filter(function (f) {
+      var role = String((f && (f.figure_role || f.placement)) || 'question').toLowerCase();
+      return role === 'question' || role === 'passage' || role === 'stem' || role === 'diagram';
+    });
     if (stemFigs.length) {
       stemFigs.forEach(function (f) {
-        var src = safeUrl(f.src || f.figure_src);
+        var src = safeUrl(f.image_url || f.src || f.figure_src);
         if (!src) return;
         var cap = (activeLang === 'hi' && f.caption_hi) ? f.caption_hi : (f.caption_en || f.alt_text || '');
         html += '<figure class="cbt-qfig"><img class="cbt-qimg" src="' + esc(src) + '" alt="' + esc(f.alt_text || 'Question diagram') + '" />';
@@ -489,6 +496,42 @@
     if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA' || ev.target.tagName === 'SELECT')) return;
     if (ev.key === 'ArrowRight' && curIdx < QUESTIONS.length - 1) { curIdx++; renderAll(); }
     else if (ev.key === 'ArrowLeft' && curIdx > 0) { curIdx--; renderAll(); }
+  });
+
+  bind('solReportBtn', 'click', function () {
+    var inp = document.getElementById('solReportReason');
+    if (inp) inp.value = '';
+    if (window.CMPUI) window.CMPUI.openModal('solReportModal');
+  });
+  bind('solReportSubmitBtn', 'click', function () {
+    var q = QUESTIONS[curIdx];
+    var inp = document.getElementById('solReportReason');
+    var cat = document.getElementById('solReportCategory');
+    var reason = inp ? inp.value.trim() : '';
+    if (!q || !reason) {
+      if (window.CMPUI) window.CMPUI.toast('Please describe the issue briefly.', 'warning');
+      return;
+    }
+    var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+    fetch('/mocktest/api/reports', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
+      body: JSON.stringify({
+        source: 'question',
+        test_id: DATA.test_id,
+        question_id: q.question_id,
+        error_category: cat ? cat.value : 'wrong_answer',
+        reason: reason,
+        route_path: window.location.pathname
+      })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (window.CMPUI) {
+        window.CMPUI.closeModal('solReportModal');
+        window.CMPUI.toast((d && (d.message || d.error)) || 'Report submitted to Teacher & Admin.', d && d.ok ? 'success' : 'danger');
+      }
+    }).catch(function () {
+      if (window.CMPUI) window.CMPUI.toast('Network error submitting report.', 'danger');
+    });
   });
 
   renderAll();

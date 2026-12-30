@@ -1,0 +1,160 @@
+{% extends "layout/base.html" %}
+{% block title %}CBT &amp; Route Error Reports — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="cmp-page-head">
+  <div>
+    <h1>🚨 CBT Question &amp; Route Error Reports</h1>
+    <p class="cmp-page-sub">Review student-reported question issues and automatic portal/route errors. Shown live on both Admin &amp; Teacher dashboards.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <a class="cmp-btn cmp-btn-outline" href="{{ url_for('mocktest.manage_console') }}">🎯 Mock Tests</a>
+    {% if actor.role == 'admin' %}
+      <a class="cmp-btn cmp-btn-secondary" href="{{ url_for('admin.admin_dashboard') }}">← Admin Dashboard</a>
+    {% else %}
+      <a class="cmp-btn cmp-btn-secondary" href="{{ url_for('teacher.teacher_dashboard') }}">← Teacher Dashboard</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="cmp-kpi-grid">
+  <div class="cmp-kpi-card is-pink"><div class="cmp-kpi-value">{{ open_count }}</div><div class="cmp-kpi-label">Total Open Errors</div></div>
+  <div class="cmp-kpi-card is-yellow"><div class="cmp-kpi-value">{{ question_open_count }}</div><div class="cmp-kpi-label">Question Errors</div></div>
+  <div class="cmp-kpi-card is-lavender"><div class="cmp-kpi-value">{{ route_open_count }}</div><div class="cmp-kpi-label">Route / System Errors</div></div>
+  <div class="cmp-kpi-card is-mint"><div class="cmp-kpi-value">{{ total }}</div><div class="cmp-kpi-label">Matching Filter</div></div>
+</div>
+
+<div class="cmp-card">
+  <form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
+    {% set cur_st = request.args.get('status', 'all') %}
+    {% set cur_src = request.args.get('source', 'all') %}
+    <select name="status" class="cmp-select" style="width:auto;min-width:150px;">
+      {% for val, lbl in [('all','All Statuses'),('open','Open'),('in_review','In Review'),('resolved','Resolved'),('dismissed','Dismissed')] %}
+        <option value="{{ val }}" {{ 'selected' if cur_st == val else '' }}>{{ lbl }}</option>
+      {% endfor %}
+    </select>
+    <select name="source" class="cmp-select" style="width:auto;min-width:150px;">
+      {% for val, lbl in [('all','All Sources'),('question','CBT Questions'),('route','Route / System Errors')] %}
+        <option value="{{ val }}" {{ 'selected' if cur_src == val else '' }}>{{ lbl }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-sm">Apply Filter</button>
+    <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.error_reports_console') }}">Reset</a>
+  </form>
+
+  {% if reports %}
+  <div class="cmp-table-wrap">
+    <table class="cmp-table">
+      <thead>
+        <tr>
+          <th>ID / Source</th>
+          <th>Status</th>
+          <th>Issue / Route Details</th>
+          <th>Reported By</th>
+          <th>Date</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in reports %}
+        <tr>
+          <td>
+            <strong>#{{ r.id }}</strong><br/>
+            <span class="cmp-badge {{ 'cmp-badge-warning' if r.source == 'question' else 'cmp-badge-danger' }}">{{ r.source|upper }}</span>
+          </td>
+          <td>
+            <span class="cmp-badge {{ 'cmp-badge-danger' if r.status == 'open' else ('cmp-badge-warning' if r.status == 'in_review' else 'cmp-badge-success') }}">{{ r.status|replace('_',' ')|upper }}</span>
+          </td>
+          <td style="max-width:380px;">
+            {% if r.test_title %}<div><strong>Test:</strong> {{ r.test_title }}</div>{% endif %}
+            {% if r.route_path %}<div><strong>Route:</strong> <code>{{ r.http_method or 'GET' }} {{ r.route_path }}</code> {% if r.status_code %}<span class="cmp-badge">{{ r.status_code }}</span>{% endif %}</div>{% endif %}
+            {% if r.error_category %}<div><span class="cmp-badge">{{ r.error_category|replace('_',' ')|title }}</span></div>{% endif %}
+            <div style="margin-top:4px;font-size:0.86rem;">{{ r.message or r.reason or r.question_text_en or 'No description' }}</div>
+            {% if r.resolution_note %}
+              <div style="margin-top:4px;font-size:0.78rem;color:var(--mint-dark);"><strong>Note:</strong> {{ r.resolution_note }}</div>
+            {% endif %}
+          </td>
+          <td>
+            {{ r.reporter_name or r.reporter_role|title }}
+            <div style="font-size:0.75rem;color:var(--text-muted);">{{ r.reporter_role|title }}</div>
+          </td>
+          <td style="font-size:0.8rem;white-space:nowrap;">{{ (r.created_at_utc or '')[:16]|replace('T',' ') }}</td>
+          <td>
+            <button type="button" class="cmp-btn cmp-btn-primary cmp-btn-sm"
+                    data-resolve-id="{{ r.id }}"
+                    data-resolve-source="{{ r.source }}"
+                    data-resolve-status="{{ r.status }}"
+                    data-resolve-note="{{ r.resolution_note or '' }}">Manage</button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <div style="text-align:center;padding:28px;color:var(--text-muted);">
+      🎉 Zero error reports match this filter. Everything looks healthy!
+    </div>
+  {% endif %}
+</div>
+
+<!-- Resolve Report Modal -->
+<div id="errResolveModal" class="cmp-modal-backdrop" aria-hidden="true">
+  <div class="cmp-modal-box" style="max-width:460px;" role="dialog" aria-modal="true">
+    <button type="button" class="cmp-modal-close" data-close-modal="errResolveModal">✕ Close</button>
+    <h3 style="margin:0 0 10px;">Update Error Report Status</h3>
+    <input type="hidden" id="errResId" />
+    <input type="hidden" id="errResSource" />
+    <div class="cmp-field">
+      <label for="errResStatus">Status</label>
+      <select id="errResStatus" class="cmp-select">
+        <option value="open">Open</option>
+        <option value="in_review">In Review</option>
+        <option value="resolved">Resolved</option>
+        <option value="dismissed">Dismissed</option>
+      </select>
+    </div>
+    <div class="cmp-field">
+      <label for="errResNote">Resolution Note</label>
+      <textarea id="errResNote" class="cmp-textarea" rows="3" maxlength="800" placeholder="Add fix details or notes…"></textarea>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button type="button" class="cmp-btn cmp-btn-secondary" data-close-modal="errResolveModal">Cancel</button>
+      <button type="button" class="cmp-btn cmp-btn-primary" id="errResSaveBtn">Save Update</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script nonce="{{ csp_nonce }}">
+  (function () {
+    var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+    document.querySelectorAll('[data-resolve-id]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        document.getElementById('errResId').value = btn.getAttribute('data-resolve-id');
+        document.getElementById('errResSource').value = btn.getAttribute('data-resolve-source');
+        document.getElementById('errResStatus').value = btn.getAttribute('data-resolve-status') === 'open' ? 'resolved' : btn.getAttribute('data-resolve-status');
+        document.getElementById('errResNote').value = btn.getAttribute('data-resolve-note') || '';
+        if (window.CMPUI) window.CMPUI.openModal('errResolveModal');
+      });
+    });
+    var saveBtn = document.getElementById('errResSaveBtn');
+    if (saveBtn) {
+      saveBtn.addEventListener('click', function () {
+        var rid = document.getElementById('errResId').value;
+        fetch('/mocktest/api/reports/' + encodeURIComponent(rid) + '/resolve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
+          body: JSON.stringify({
+            source: document.getElementById('errResSource').value,
+            status: document.getElementById('errResStatus').value,
+            resolution_note: document.getElementById('errResNote').value
+          })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          if (d && d.ok) window.location.reload();
+          else if (window.CMPUI) window.CMPUI.toast((d && d.error) || 'Could not update report.', 'danger');
+        });
+      });
+    }
+  })();
+</script>
+{% endblock %}

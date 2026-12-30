@@ -12,7 +12,7 @@ import logging
 import os
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.config.settings import STORAGE_DIR
@@ -94,6 +94,9 @@ EXAM_SCHEMA_DDL: List[str] = [
         created_by_role TEXT NOT NULL DEFAULT 'admin',
         created_by_id INTEGER,
         created_by_name TEXT DEFAULT 'Admin',
+        strict_section_order INTEGER NOT NULL DEFAULT 0,
+        ui_mode TEXT NOT NULL DEFAULT 'standard',
+        syllabus_json TEXT NOT NULL DEFAULT '',
         created_at_utc TEXT NOT NULL,
         updated_at_utc TEXT NOT NULL,
         FOREIGN KEY (category_id) REFERENCES exam_categories(id) ON DELETE SET NULL
@@ -110,6 +113,9 @@ EXAM_SCHEMA_DDL: List[str] = [
         pos_marks REAL,
         neg_marks REAL,
         question_count INTEGER NOT NULL DEFAULT 0,
+        parent_section_id INTEGER DEFAULT NULL,
+        part_label TEXT NOT NULL DEFAULT '',
+        is_bilingual INTEGER NOT NULL DEFAULT 1,
         FOREIGN KEY (test_id) REFERENCES mock_tests(id) ON DELETE CASCADE
     )
     """,
@@ -120,6 +126,8 @@ EXAM_SCHEMA_DDL: List[str] = [
         question_type TEXT NOT NULL DEFAULT 'single_mcq',
         question_text_en TEXT DEFAULT '',
         question_text_hi TEXT DEFAULT '',
+        direction_text_en TEXT NOT NULL DEFAULT '',
+        direction_text_hi TEXT NOT NULL DEFAULT '',
         explanation_en TEXT DEFAULT '',
         explanation_hi TEXT DEFAULT '',
         solution_en TEXT DEFAULT '',
@@ -135,6 +143,7 @@ EXAM_SCHEMA_DDL: List[str] = [
         table_en_json TEXT DEFAULT '',
         table_hi_json TEXT DEFAULT '',
         passage_text TEXT DEFAULT '',
+        passage_text_hi TEXT NOT NULL DEFAULT '',
         match_pairs_json TEXT DEFAULT '[]',
         assertion_text TEXT DEFAULT '',
         reason_text TEXT DEFAULT '',
@@ -267,9 +276,12 @@ EXAM_SCHEMA_DDL: List[str] = [
         current_question_index INTEGER NOT NULL DEFAULT 0,
         current_section_index INTEGER NOT NULL DEFAULT 0,
         section_remaining_json TEXT NOT NULL DEFAULT '{}',
+        submitted_sections_json TEXT NOT NULL DEFAULT '[]',
+        active_section_id INTEGER DEFAULT NULL,
+        section_started_at_utc TEXT DEFAULT NULL,
         started_at_utc TEXT NOT NULL,
         last_resumed_at_utc TEXT NOT NULL,
-        paused_at_utc TEXT DEFAULT '',
+        paused_at_utc TEXT DEFAULT NULL,
         submitted_at_utc TEXT DEFAULT '',
         server_deadline_utc TEXT NOT NULL,
         total_paused_sec INTEGER NOT NULL DEFAULT 0,
@@ -364,9 +376,17 @@ EXAM_SCHEMA_DDL: List[str] = [
         question_id INTEGER NOT NULL,
         reporter_role TEXT NOT NULL,
         reporter_id INTEGER,
+        reporter_name TEXT NOT NULL DEFAULT '',
+        error_category TEXT NOT NULL DEFAULT 'question_error',
+        route_path TEXT NOT NULL DEFAULT '',
         reason TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'open',
-        created_at_utc TEXT NOT NULL
+        resolution_note TEXT NOT NULL DEFAULT '',
+        resolved_by_role TEXT NOT NULL DEFAULT '',
+        resolved_by_id INTEGER DEFAULT NULL,
+        resolved_by_name TEXT NOT NULL DEFAULT '',
+        created_at_utc TEXT NOT NULL,
+        updated_at_utc TEXT NOT NULL DEFAULT ''
     )
     """,
     """
@@ -382,12 +402,54 @@ EXAM_SCHEMA_DDL: List[str] = [
         created_at_utc TEXT NOT NULL
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS mock_test_bookmarks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_role TEXT NOT NULL,
+        user_id INTEGER NOT NULL DEFAULT 0,
+        guest_session_id INTEGER DEFAULT NULL,
+        guest_session_uid TEXT NOT NULL DEFAULT '',
+        test_id INTEGER NOT NULL,
+        question_id INTEGER NOT NULL,
+        attempt_id INTEGER DEFAULT NULL,
+        created_at_utc TEXT NOT NULL,
+        UNIQUE(user_role, user_id, test_id, question_id),
+        FOREIGN KEY (test_id) REFERENCES mock_tests(id) ON DELETE CASCADE,
+        FOREIGN KEY (question_id) REFERENCES mock_questions(id) ON DELETE CASCADE,
+        FOREIGN KEY (attempt_id) REFERENCES mock_test_attempts(id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS portal_error_reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT NOT NULL DEFAULT 'route',
+        route_path TEXT NOT NULL DEFAULT '',
+        http_method TEXT NOT NULL DEFAULT 'GET',
+        status_code INTEGER NOT NULL DEFAULT 500,
+        error_type TEXT NOT NULL DEFAULT '',
+        message TEXT NOT NULL DEFAULT '',
+        details TEXT NOT NULL DEFAULT '',
+        reporter_role TEXT NOT NULL DEFAULT '',
+        reporter_id INTEGER NOT NULL DEFAULT 0,
+        reporter_name TEXT NOT NULL DEFAULT '',
+        test_id INTEGER DEFAULT NULL,
+        question_id INTEGER DEFAULT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        resolution_note TEXT NOT NULL DEFAULT '',
+        resolved_by_role TEXT NOT NULL DEFAULT '',
+        resolved_by_id INTEGER DEFAULT NULL,
+        resolved_by_name TEXT NOT NULL DEFAULT '',
+        created_at_utc TEXT NOT NULL,
+        updated_at_utc TEXT NOT NULL DEFAULT ''
+    )
+    """,
 ]
 
 EXAM_INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_mt_status_sched ON mock_tests(status, starts_at_utc, ends_at_utc)",
     "CREATE INDEX IF NOT EXISTS idx_mt_tenant_cat ON mock_tests(tenant_id, category_id, status)",
     "CREATE INDEX IF NOT EXISTS idx_mt_sections_test ON mock_test_sections(test_id, section_order)",
+    "CREATE INDEX IF NOT EXISTS idx_mt_sections_parent ON mock_test_sections(test_id, parent_section_id, section_order)",
     "CREATE INDEX IF NOT EXISTS idx_mq_subject_topic_diff ON mock_questions(subject, topic, difficulty, status)",
     "CREATE INDEX IF NOT EXISTS idx_mq_options_qid ON mock_question_options(question_id, display_order)",
     "CREATE INDEX IF NOT EXISTS idx_mq_tags_name ON mock_question_tags(tag_name)",
@@ -397,11 +459,19 @@ EXAM_INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_mtq_test_order ON mock_test_questions(test_id, question_order)",
     "CREATE INDEX IF NOT EXISTS idx_mta_user_test_status ON mock_test_attempts(user_role, user_id, test_id, status)",
     "CREATE INDEX IF NOT EXISTS idx_mta_test_status ON mock_test_attempts(test_id, status)",
+    "CREATE INDEX IF NOT EXISTS idx_mta_guest_status ON mock_test_attempts(is_guest_access, status, paused_at_utc)",
     "CREATE INDEX IF NOT EXISTS idx_mtev_attempt_time ON mock_test_events(attempt_id, created_at_utc)",
     "CREATE INDEX IF NOT EXISTS idx_mtres_user_time ON mock_test_results(user_role, user_id, computed_at_utc)",
     "CREATE INDEX IF NOT EXISTS idx_mtres_test_score ON mock_test_results(test_id, total_score)",
     "CREATE INDEX IF NOT EXISTS idx_guest_exam_exp ON guest_exam_sessions(expires_at_ts, revoked)",
     "CREATE INDEX IF NOT EXISTS idx_qreports_status ON question_reports(status, created_at_utc)",
+    "CREATE INDEX IF NOT EXISTS idx_qreports_test_status ON question_reports(test_id, status, created_at_utc)",
+    "CREATE INDEX IF NOT EXISTS idx_mtb_user_test ON mock_test_bookmarks(user_role, user_id, test_id)",
+    "CREATE INDEX IF NOT EXISTS idx_mtb_attempt ON mock_test_bookmarks(attempt_id)",
+    "CREATE INDEX IF NOT EXISTS idx_mtb_guest_uid ON mock_test_bookmarks(guest_session_uid)",
+    "CREATE INDEX IF NOT EXISTS idx_per_status_time ON portal_error_reports(status, created_at_utc)",
+    "CREATE INDEX IF NOT EXISTS idx_per_test_status ON portal_error_reports(test_id, status)",
+    "CREATE INDEX IF NOT EXISTS idx_per_source_status ON portal_error_reports(source, status)",
 ]
 
 DEFAULT_CATEGORIES = [
@@ -784,6 +854,162 @@ def _seed_papers_into_exam_db(conn: Any) -> int:
     return seeded_count
 
 
+_ADDITIVE_COLUMN_MIGRATIONS: Dict[str, List[Tuple[str, str]]] = {
+    "mock_test_question_visits": [
+        ("updated_at_utc", "TEXT NOT NULL DEFAULT ''"),
+    ],
+    "mock_tests": [
+        ("strict_section_order", "INTEGER NOT NULL DEFAULT 0"),
+        ("ui_mode", "TEXT NOT NULL DEFAULT 'standard'"),
+        ("syllabus_json", "TEXT NOT NULL DEFAULT ''"),
+    ],
+    "mock_test_sections": [
+        ("parent_section_id", "INTEGER DEFAULT NULL"),
+        ("part_label", "TEXT NOT NULL DEFAULT ''"),
+        ("is_bilingual", "INTEGER NOT NULL DEFAULT 1"),
+    ],
+    "mock_questions": [
+        ("direction_text_en", "TEXT NOT NULL DEFAULT ''"),
+        ("direction_text_hi", "TEXT NOT NULL DEFAULT ''"),
+        ("passage_text_hi", "TEXT NOT NULL DEFAULT ''"),
+    ],
+    "mock_test_attempts": [
+        ("submitted_sections_json", "TEXT NOT NULL DEFAULT '[]'"),
+        ("active_section_id", "INTEGER DEFAULT NULL"),
+        ("section_started_at_utc", "TEXT DEFAULT NULL"),
+        ("paused_at_utc", "TEXT DEFAULT NULL"),
+    ],
+    "question_reports": [
+        ("reporter_name", "TEXT NOT NULL DEFAULT ''"),
+        ("error_category", "TEXT NOT NULL DEFAULT 'question_error'"),
+        ("route_path", "TEXT NOT NULL DEFAULT ''"),
+        ("resolution_note", "TEXT NOT NULL DEFAULT ''"),
+        ("resolved_by_role", "TEXT NOT NULL DEFAULT ''"),
+        ("resolved_by_id", "INTEGER DEFAULT NULL"),
+        ("resolved_by_name", "TEXT NOT NULL DEFAULT ''"),
+        ("updated_at_utc", "TEXT NOT NULL DEFAULT ''"),
+    ],
+}
+
+
+def _ensure_table_columns(conn: Any, table_name: str, columns: List[Tuple[str, str]]) -> None:
+    """Idempotently add missing columns to an existing Exam DB table."""
+    existing = {
+        str(r[1])
+        for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()  # nosec B608
+    }
+    if not existing:
+        return
+    for col_name, col_def in columns:
+        if col_name not in existing:
+            conn.execute(
+                f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}"  # nosec B608
+            )
+
+
+def _parse_iso_utc(raw: Optional[str]) -> Optional[datetime]:
+    """Parse an ISO-8601 UTC timestamp string into a timezone-aware UTC datetime."""
+    s = str(raw or "").strip()
+    if not s:
+        return None
+    for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M"):
+        try:
+            return datetime.strptime(s, fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
+def _table_exists(conn: Any, table_name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
+        (table_name,),
+    ).fetchone()
+    return row is not None
+
+
+def purge_expired_guest_paused_attempts_conn(
+    conn: Any,
+    max_age_days: int = 7,
+    now_utc: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Hard-delete unfinished guest attempts (and ALL child rows) paused/inactive >= max_age_days.
+
+    Strictly preserves submitted/auto_submitted guest attempts and all authenticated non-guest student attempts.
+    """
+    if not _table_exists(conn, "mock_test_attempts"):
+        return {"purged_attempts": 0, "attempt_ids": [], "attempt_uids": []}
+
+    now = now_utc or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    else:
+        now = now.astimezone(timezone.utc)
+    cutoff = now - timedelta(days=max(0, int(max_age_days)))
+
+    rows = conn.execute(
+        """
+        SELECT id, attempt_uid, status, paused_at_utc, updated_at_utc,
+               last_resumed_at_utc, started_at_utc, created_at_utc
+        FROM mock_test_attempts
+        WHERE status IN ('paused', 'in_progress')
+          AND (
+              COALESCE(is_guest_access, 0) = 1
+              OR TRIM(COALESCE(guest_session_uid, '')) <> ''
+              OR LOWER(COALESCE(user_role, '')) = 'guest'
+          )
+        """
+    ).fetchall()
+
+    expired_ids: List[int] = []
+    expired_uids: List[str] = []
+    for row in rows:
+        status = str(row["status"] or "").strip().lower()
+        if status == "paused":
+            ts_fields = ("paused_at_utc", "updated_at_utc", "last_resumed_at_utc", "started_at_utc", "created_at_utc")
+        else:
+            # For active in_progress rows, ignore any legacy stale paused_at_utc value
+            ts_fields = ("updated_at_utc", "last_resumed_at_utc", "started_at_utc", "created_at_utc")
+        ref_dt: Optional[datetime] = None
+        for field in ts_fields:
+            ref_dt = _parse_iso_utc(row[field])
+            if ref_dt is not None:
+                break
+        if ref_dt is not None and ref_dt <= cutoff:
+            expired_ids.append(int(row["id"]))
+            expired_uids.append(str(row["attempt_uid"] or ""))
+
+    if expired_ids:
+        has_bookmarks = _table_exists(conn, "mock_test_bookmarks")
+        has_qreports = _table_exists(conn, "question_reports")
+        chunk_size = 400
+        for idx in range(0, len(expired_ids), chunk_size):
+            chunk = expired_ids[idx : idx + chunk_size]
+            ph = ",".join("?" for _ in chunk)
+            conn.execute(f"DELETE FROM mock_test_answers WHERE attempt_id IN ({ph})", chunk)  # nosec B608
+            conn.execute(f"DELETE FROM mock_test_question_visits WHERE attempt_id IN ({ph})", chunk)  # nosec B608
+            conn.execute(f"DELETE FROM mock_test_events WHERE attempt_id IN ({ph})", chunk)  # nosec B608
+            conn.execute(f"DELETE FROM mock_test_results WHERE attempt_id IN ({ph})", chunk)  # nosec B608
+            if has_bookmarks:
+                conn.execute(f"DELETE FROM mock_test_bookmarks WHERE attempt_id IN ({ph})", chunk)  # nosec B608
+            if has_qreports:
+                conn.execute(f"UPDATE question_reports SET attempt_id = NULL WHERE attempt_id IN ({ph})", chunk)  # nosec B608
+            conn.execute(f"UPDATE mock_test_attempts SET source_attempt_id = NULL WHERE source_attempt_id IN ({ph})", chunk)  # nosec B608
+            conn.execute(f"DELETE FROM mock_test_attempts WHERE id IN ({ph})", chunk)  # nosec B608
+
+    return {
+        "purged_attempts": len(expired_ids),
+        "attempt_ids": expired_ids,
+        "attempt_uids": expired_uids,
+    }
+
+
 def init_exam_db(db_path: Optional[str] = None, *, force: bool = False, seed_defaults: bool = True) -> dict[str, Any]:
     """Idempotently initialize the unified dedicated Examination Database."""
     target = os.path.abspath(db_path or get_exam_db_path())
@@ -795,12 +1021,9 @@ def init_exam_db(db_path: Optional[str] = None, *, force: bool = False, seed_def
     try:
         for ddl in EXAM_SCHEMA_DDL:
             conn.execute(ddl)
-        # Idempotent column upgrade guard for existing exam DB files
-        _visit_cols = {
-            r[1] for r in conn.execute("PRAGMA table_info(mock_test_question_visits)").fetchall()
-        }
-        if "updated_at_utc" not in _visit_cols:
-            conn.execute("ALTER TABLE mock_test_question_visits ADD COLUMN updated_at_utc TEXT NOT NULL DEFAULT ''")
+        # Idempotent additive column upgrades MUST run BEFORE creating indexes on new columns
+        for table_name, cols in _ADDITIVE_COLUMN_MIGRATIONS.items():
+            _ensure_table_columns(conn, table_name, cols)
         for idx in EXAM_INDEXES:
             try:
                 conn.execute(idx)
@@ -827,11 +1050,54 @@ def init_exam_db(db_path: Optional[str] = None, *, force: bool = False, seed_def
             "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at_utc, checksum) VALUES (?, ?, ?, ?)",
             ("2.1.0", "relational_question_tables_figures_and_categories", now_utc, "builtin"),
         )
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at_utc, checksum) VALUES (?, ?, ?, ?)",
+            ("2.2.0", "cbt_sections_bookmarks_error_reports_and_guest_purge", now_utc, "builtin"),
+        )
+        purge_info = purge_expired_guest_paused_attempts_conn(conn, max_age_days=7)
         conn.commit()
         _INITIALIZED_PATHS.add(target)
-        return {"skipped": False, "path": target, "tables": len(EXAM_SCHEMA_DDL), "seeded_papers": seeded}
+        return {
+            "skipped": False,
+            "path": target,
+            "tables": len(EXAM_SCHEMA_DDL),
+            "seeded_papers": seeded,
+            "purged_guest_attempts": purge_info["purged_attempts"],
+        }
     finally:
         if hasattr(conn, "real_close"):
             conn.real_close()
         else:
             conn.close()
+
+
+def ensure_exam_db_ready(
+    db_path: Optional[str] = None,
+    *,
+    force: bool = False,
+    seed_defaults: bool = True,
+) -> dict[str, Any]:
+    """Ensure the Exam DB is initialized and purge any expired (>=7d) unfinished guest attempts."""
+    res = init_exam_db(db_path, force=force, seed_defaults=seed_defaults)
+    if res.get("skipped"):
+        target = os.path.abspath(db_path or get_exam_db_path())
+        conn = open_sqlite_connection(target, reuse_request=False)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            purge_info = purge_expired_guest_paused_attempts_conn(conn, max_age_days=7)
+            conn.commit()
+            res["purged_guest_attempts"] = purge_info["purged_attempts"]
+        except Exception as exc:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            logger.debug("ensure_exam_db_ready guest purge skipped: %s", exc)
+            res["purged_guest_attempts"] = 0
+        finally:
+            if hasattr(conn, "real_close"):
+                conn.real_close()
+            else:
+                conn.close()
+    return res
+

@@ -20,9 +20,19 @@
 </div>
 
 <div class="cmp-card">
+  <div class="cbt-type-underline-tabs" id="pubTypeChips" role="tablist" aria-label="Test Type Filter">
+    <button type="button" class="cbt-utab is-active" data-ttype="ALL">All Tests</button>
+    <button type="button" class="cbt-utab" data-ttype="chapter_wise">Chapter Test</button>
+    <button type="button" class="cbt-utab" data-ttype="full_length">Full Test</button>
+    <button type="button" class="cbt-utab" data-ttype="subject_wise">Subject Test</button>
+    <button type="button" class="cbt-utab" data-ttype="practice">Practice</button>
+  </div>
   <div class="cmp-card-title" style="flex-wrap:wrap;gap:10px;">
     <h2>🗂️ Published Tests by Category</h2>
-    <span class="cmp-badge cmp-badge-primary tabular-nums" id="pubVisibleBadge">{{ tests|length }} Tests</span>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <input id="pubSearchInput" type="search" class="cmp-input" style="max-width:210px;" placeholder="Search tests…" aria-label="Search tests" />
+      <span class="cmp-badge cmp-badge-primary tabular-nums" id="pubVisibleBadge">{{ tests|length }} Tests</span>
+    </div>
   </div>
   {% if categories %}
   <div class="cbt-cat-explorer" id="pubCatExplorer" data-init-cat="{{ active_category or 'ALL' }}">
@@ -41,7 +51,11 @@
   {% if tests %}
   <div class="cbt-series-grid" id="pubCatalogGrid">
     {% for t in tests %}
-    <div class="cbt-series-card pub-card-item" data-cat="{{ t.category_code or 'CUSTOM' }}">
+    <div class="cbt-series-card pub-card-item"
+         data-title="{{ t.title|lower }}"
+         data-subj="{{ (t.subject or '')|lower }}"
+         data-cat="{{ t.category_code or 'CUSTOM' }}"
+         data-ttype="{{ t.test_type or 'full_length' }}">
       <div class="cbt-series-head">
         <span class="cmp-badge cmp-badge-primary" style="font-size:0.7rem;">{{ t.category_name or 'General' }}</span>
         <span class="cmp-badge">{{ t.duration_sec // 60 }} Mins</span>
@@ -49,7 +63,10 @@
       <div class="cbt-series-body">
         <div style="font-size:0.74rem;font-weight:700;color:var(--primary);text-transform:uppercase;">{{ t.subject or 'General' }}</div>
         <h3 style="margin:0;font-size:1rem;">{{ t.title }}</h3>
-        <div style="font-size:0.82rem;color:var(--text-secondary);">{{ t.total_questions }} Qs &bull; {{ t.total_marks|int }} Marks</div>
+        <div style="font-size:0.82rem;color:var(--text-secondary);">
+          {{ t.total_questions }} Qs &bull; {{ t.total_marks|int }} Marks
+          {% if actor %}&bull; <button type="button" class="cbt-link-btn" data-syllabus-test="{{ t.id }}">Syllabus</button>{% endif %}
+        </div>
         <div style="margin-top:auto;">
           {% if actor %}
             <a class="cmp-btn cmp-btn-primary" style="width:100%;" href="{{ url_for('mocktest.pre_exam_instructions', test_id=t.id) }}">Start Test →</a>
@@ -61,35 +78,26 @@
     </div>
     {% endfor %}
   </div>
+  <div id="pubEmptyFilterMsg" style="display:none;text-align:center;padding:24px 16px;color:var(--text-muted);font-size:0.88rem;">
+    No mock tests match this filter.
+  </div>
   {% else %}
     {{ empty_state('No Published Mock Tests', 'Check back soon for new competitive practice tests.', '📝') }}
   {% endif %}
 </div>
 {% endblock %}
 {% block extra_js %}
+<script src="{{ static_v('js/components/cbt_common.js') }}"></script>
 <script nonce="{{ csp_nonce }}">
-  (function () {
-    var exp = document.getElementById('pubCatExplorer');
-    if (!exp) return;
-    var active = exp.getAttribute('data-init-cat') || 'ALL';
-    function sync() {
-      var n = 0;
-      document.querySelectorAll('#pubCatalogGrid .pub-card-item').forEach(function (c) {
-        var ok = (active === 'ALL' || c.dataset.cat === active);
-        c.style.display = ok ? '' : 'none';
-        if (ok) n++;
-      });
-      var b = document.getElementById('pubVisibleBadge');
-      if (b) b.textContent = n + ' Test' + (n === 1 ? '' : 's');
-    }
-    exp.querySelectorAll('[data-cat-code]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        active = btn.getAttribute('data-cat-code') || 'ALL';
-        exp.querySelectorAll('[data-cat-code]').forEach(function (b) { b.classList.toggle('is-active', b === btn); });
-        sync();
-      });
+  if (window.CBTCommon) {
+    window.CBTCommon.initCatalogFilter({
+      catExplorerId: 'pubCatExplorer',
+      typeTabsId: 'pubTypeChips',
+      searchId: 'pubSearchInput',
+      countBadgeId: 'pubVisibleBadge',
+      emptyMsgId: 'pubEmptyFilterMsg',
+      cardSelector: '.pub-card-item'
     });
-    sync();
-  })();
+  }
 </script>
 {% endblock %}

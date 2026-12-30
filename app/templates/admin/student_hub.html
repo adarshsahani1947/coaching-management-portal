@@ -182,7 +182,7 @@
   </div>
 </div>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 function asToggleRosterScope() {
   var v = document.getElementById("asRosterScope").value;
   document.getElementById("asRosterClassWrap").style.display = (v === "class") ? "flex" : "none";

@@ -15,18 +15,15 @@ from __future__ import annotations
 
 import io
 from contextlib import contextmanager
-import json
 import os
 import re
 import sqlite3
 import tempfile
 import zipfile
-from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 from werkzeug.security import generate_password_hash
 
 from app.config.settings import (
-    MODULE_DEFINITIONS,
     STORAGE_DIR,
     get_bootstrap_credentials,
     get_default_academic_session,
@@ -1234,31 +1231,6 @@ def set_system_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
         "INSERT OR REPLACE INTO system_meta (meta_key, meta_value, updated_at) VALUES (?, ?, ?)",
         (key, str(value), now_str),
     )
-
-
-_SEED_MOCK_PAYLOADS_CACHE: Optional[List[Dict[str, Any]]] = None
-
-
-def _load_seed_mock_payloads() -> List[Dict[str, Any]]:
-    global _SEED_MOCK_PAYLOADS_CACHE
-    if _SEED_MOCK_PAYLOADS_CACHE is not None:
-        return _SEED_MOCK_PAYLOADS_CACHE
-    out: List[Dict[str, Any]] = []
-    seed_dir = os.path.join(STORAGE_DIR, "seed_mock_tests")
-    if os.path.isdir(seed_dir):
-        for fname in sorted(os.listdir(seed_dir)):
-            if not fname.endswith(".json"):
-                continue
-            fpath = os.path.join(seed_dir, fname)
-            try:
-                with open(fpath, "r", encoding="utf-8") as sf:
-                    payload = json.load(sf)
-                if payload.get("share_token") and payload.get("title") and payload.get("questions"):
-                    out.append(payload)
-            except Exception:
-                pass
-    _SEED_MOCK_PAYLOADS_CACHE = out
-    return out
 
 
 def init_db(db_path: Optional[str] = None) -> None:

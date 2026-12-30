@@ -19,7 +19,7 @@ import json
 import random
 import secrets
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from exam_system.database.connection import (
@@ -28,6 +28,7 @@ from exam_system.database.connection import (
 )
 from app.modules.examinations.engine import (
     QUESTION_STATUS_NOT_VISITED,
+    VALID_ERROR_CATEGORIES,
     compute_question_status,
     parse_utc_iso,
     safe_json_loads,
@@ -35,6 +36,241 @@ from app.modules.examinations.engine import (
     utc_now_iso,
 )
 from app.modules.examinations.engine.test_manager import get_test
+
+
+def purge_expired_guest_paused_attempts(
+    max_age_days: int = 7,
+    now_utc: Optional[datetime] = None,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Hard-delete unfinished/paused guest attempts older than `max_age_days` (default 7) and all child rows."""
+    from exam_system.database.migrations import purge_expired_guest_paused_attempts_conn
+
+    with db_transaction(db_path=db_path, immediate=True) as conn:
+        return purge_expired_guest_paused_attempts_conn(conn, max_age_days=max_age_days, now_utc=now_utc)
+
+
+def _purge_and_check_target_expired(conn: Any, attempt_uid: str, max_age_days: int = 7) -> bool:
+    """Run guest paused-attempt purge on `conn` and report whether `attempt_uid` was just purged."""
+    from exam_system.database.migrations import purge_expired_guest_paused_attempts_conn
+
+    row = conn.execute(
+        "SELECT id FROM mock_test_attempts WHERE attempt_uid = ?",
+        (attempt_uid,),
+    ).fetchone()
+    purge_res = purge_expired_guest_paused_attempts_conn(conn, max_age_days=max_age_days)
+    return bool(row and int(row["id"]) in set(purge_res.get("attempt_ids") or []))
+
+
+def _parse_optional_bool(val: Any) -> Optional[bool]:
+    if val is None:
+        return None
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    s = str(val).strip().lower()
+    if s in ("1", "true", "yes", "on"):
+        return True
+    if s in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
+def _get_ordered_executable_sections(sections: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Return leaf executable sections ordered by `(parent.section_order, section_order, id)`."""
+    if not sections:
+        return []
+    by_parent: Dict[Optional[int], List[Dict[str, Any]]] = {}
+    all_ids = {int(s["id"]) for s in sections if s.get("id") is not None}
+    for s in sections:
+        pid_raw = s.get("parent_section_id")
+        pid = int(pid_raw) if pid_raw is not None and int(pid_raw) in all_ids else None
+        by_parent.setdefault(pid, []).append(s)
+
+    def _sort_key(sec: Dict[str, Any]) -> Tuple[int, int]:
+        return (int(sec.get("section_order") or 1), int(sec.get("id") or 0))
+
+    ordered: List[Dict[str, Any]] = []
+    seen: set[int] = set()
+    for top in sorted(by_parent.get(None, []), key=_sort_key):
+        tid = int(top["id"])
+        children = sorted(by_parent.get(tid, []), key=_sort_key)
+        if children:
+            for ch in children:
+                cid = int(ch["id"])
+                if cid not in seen:
+                    seen.add(cid)
+                    ordered.append(ch)
+        elif tid not in seen:
+            seen.add(tid)
+            ordered.append(top)
+
+    for s in sorted(sections, key=_sort_key):
+        sid = int(s["id"])
+        if sid not in seen and sid not in by_parent:
+            seen.add(sid)
+            ordered.append(s)
+    return ordered
+
+
+def _get_submitted_section_set(att: Dict[str, Any], sections: List[Dict[str, Any]]) -> set[int]:
+    """Return set of submitted section IDs, expanding parent locks onto child sub-sections."""
+    raw = safe_json_loads(att.get("submitted_sections_json"), [])
+    submitted = {int(x) for x in raw if str(x).isdigit()} if isinstance(raw, list) else set()
+    if not submitted or not sections:
+        return submitted
+    changed = True
+    while changed:
+        changed = False
+        for s in sections:
+            sid = int(s["id"])
+            pid = s.get("parent_section_id")
+            if pid is not None and int(pid) in submitted and sid not in submitted:
+                submitted.add(sid)
+                changed = True
+    return submitted
+
+
+def _is_section_locked(
+    section_id: Optional[int],
+    att: Dict[str, Any],
+    snapshot: Dict[str, Any],
+) -> Tuple[bool, str]:
+    if section_id is None:
+        return False, ""
+    sid = int(section_id)
+    sections = snapshot.get("sections") or []
+    submitted_set = _get_submitted_section_set(att, sections)
+    if sid in submitted_set:
+        return True, "This section has already been submitted and is locked."
+    if int(snapshot.get("strict_section_order") or 0) == 1:
+        active_sid = att.get("active_section_id")
+        if active_sid is not None and sid != int(active_sid):
+            return True, "Complete and submit the current section before moving to another section."
+    return False, ""
+
+
+def _compute_section_remaining_map(att: Dict[str, Any], snapshot: Dict[str, Any]) -> Dict[int, Optional[int]]:
+    sections = snapshot.get("sections") or []
+    sec_rem_raw = safe_json_loads(att.get("section_remaining_json"), {})
+    if not isinstance(sec_rem_raw, dict):
+        sec_rem_raw = {}
+    submitted_set = _get_submitted_section_set(att, sections)
+    status = str(att.get("status") or "")
+    active_sid = int(att["active_section_id"]) if att.get("active_section_id") is not None else None
+    now = utc_now()
+
+    result: Dict[int, Optional[int]] = {}
+    for s in sections:
+        sid = int(s["id"])
+        dur = int(s.get("duration_sec") or 0)
+        if dur <= 0 and str(sid) not in sec_rem_raw:
+            result[sid] = None
+            continue
+        if sid in submitted_set or status in ("submitted", "auto_submitted", "expired"):
+            result[sid] = 0
+            continue
+        base = max(0, int(sec_rem_raw.get(str(sid), dur)))
+        if status == "in_progress" and active_sid == sid:
+            dt_sec = parse_utc_iso(att.get("section_started_at_utc"))
+            dt_res = parse_utc_iso(att.get("last_resumed_at_utc"))
+            dt_start = parse_utc_iso(att.get("started_at_utc"))
+            candidates = [d for d in (dt_sec, dt_res) if d is not None]
+            ref_dt = max(candidates) if candidates else dt_start
+            elapsed = max(0, int((now - ref_dt).total_seconds())) if ref_dt else 0
+            result[sid] = max(0, base - elapsed)
+        else:
+            result[sid] = base
+    return result
+
+
+def _build_enriched_sections(att: Dict[str, Any], snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
+    sections = snapshot.get("sections") or []
+    submitted_set = _get_submitted_section_set(att, sections)
+    rem_map = _compute_section_remaining_map(att, snapshot)
+    out: List[Dict[str, Any]] = []
+    for s in sections:
+        sid = int(s["id"])
+        out.append({
+            "id": sid,
+            "name": str(s.get("name") or ""),
+            "title": str(s.get("name") or s.get("title") or ""),
+            "subject": str(s.get("subject") or ""),
+            "section_order": int(s.get("section_order") or 1),
+            "parent_section_id": int(s["parent_section_id"]) if s.get("parent_section_id") is not None else None,
+            "part_label": str(s.get("part_label") or ""),
+            "duration_sec": int(s.get("duration_sec") or 0),
+            "is_bilingual": bool(1 if s.get("is_bilingual") is None else int(s["is_bilingual"])),
+            "is_submitted": sid in submitted_set,
+            "remaining_sec": rem_map.get(sid),
+            "question_count": int(s.get("question_count") or 0),
+        })
+    return out
+
+
+def _enforce_active_section_timeout_locked(
+    conn: Any,
+    att: Dict[str, Any],
+    snapshot: Dict[str, Any],
+) -> Dict[str, Any]:
+    """If the active timed section has reached 0s, lock it and advance to the next unlocked section."""
+    if str(att.get("status") or "") != "in_progress" or att.get("active_section_id") is None:
+        return att
+    sections = snapshot.get("sections") or []
+    if not sections:
+        return att
+    active_sid = int(att["active_section_id"])
+    rem_map = _compute_section_remaining_map(att, snapshot)
+    rem = rem_map.get(active_sid)
+    if rem is None or rem > 0:
+        return att
+
+    now_iso = utc_now_iso()
+    submitted_set = _get_submitted_section_set(att, sections)
+    submitted_set.add(active_sid)
+    # Lock children if parent timed out; lock parent if all children are now submitted
+    for s in sections:
+        if s.get("parent_section_id") is not None and int(s["parent_section_id"]) == active_sid:
+            submitted_set.add(int(s["id"]))
+    for s in sections:
+        if s.get("parent_section_id") is None:
+            pid = int(s["id"])
+            kids = [int(c["id"]) for c in sections if c.get("parent_section_id") is not None and int(c["parent_section_id"]) == pid]
+            if kids and all(k in submitted_set for k in kids):
+                submitted_set.add(pid)
+
+    sec_rem = safe_json_loads(att.get("section_remaining_json"), {})
+    if not isinstance(sec_rem, dict):
+        sec_rem = {}
+    for sid in submitted_set:
+        sec_rem[str(sid)] = 0
+
+    exec_sections = _get_ordered_executable_sections(sections)
+    next_sec = next((s for s in exec_sections if int(s["id"]) not in submitted_set), None)
+    next_sid = int(next_sec["id"]) if next_sec else None
+    if next_sec and int(next_sec.get("duration_sec") or 0) > 0 and str(next_sid) not in sec_rem:
+        sec_rem[str(next_sid)] = int(next_sec["duration_sec"])
+
+    conn.execute(
+        """
+        UPDATE mock_test_attempts
+        SET submitted_sections_json = ?, active_section_id = ?, section_remaining_json = ?,
+            section_started_at_utc = ?, updated_at_utc = ?
+        WHERE id = ?
+        """,
+        (
+            json.dumps(sorted(submitted_set)),
+            next_sid,
+            json.dumps(sec_rem),
+            now_iso,
+            now_iso,
+            int(att["id"]),
+        ),
+    )
+    _log_event(conn, int(att["id"]), "section_timeout", None, {"section_id": active_sid, "next_section_id": next_sid})
+    reloaded = conn.execute("SELECT * FROM mock_test_attempts WHERE id = ?", (int(att["id"]),)).fetchone()
+    return dict(reloaded) if reloaded else att
 
 
 def _log_event(conn: Any, attempt_id: int, event_type: str, question_id: Optional[int] = None, payload: Optional[Dict[str, Any]] = None) -> None:
@@ -86,7 +322,7 @@ def _compute_server_remaining_sec(attempt: Dict[str, Any]) -> Tuple[int, int]:
 def _build_sanitized_questions_for_client(snapshot: Dict[str, Any], q_order: List[int], opt_orders: Dict[str, List[str]]) -> List[Dict[str, Any]]:
     """
     Build student-facing question list WITHOUT correct answers or explanations.
-    Guarantees answers are NEVER leaked to browser/API before submission.
+    Guarantees answers and solution figures are NEVER leaked to browser/API before submission.
     """
     q_map = {int(q["id"]): q for q in (snapshot.get("questions") or [])}
     out: List[Dict[str, Any]] = []
@@ -94,6 +330,31 @@ def _build_sanitized_questions_for_client(snapshot: Dict[str, Any], q_order: Lis
         q = q_map.get(int(qid))
         if not q:
             continue
+        clean_figs: List[Dict[str, Any]] = []
+        opt_figs_map: Dict[str, List[Dict[str, Any]]] = {}
+        for f in (q.get("figures") or []):
+            if not isinstance(f, dict):
+                continue
+            role = str(f.get("figure_role") or "question").strip().lower()
+            if role in ("solution", "explanation"):
+                continue
+            cap_en = str(f.get("caption_en") or "")
+            cap_hi = str(f.get("caption_hi") or "")
+            opt_k = str(f.get("option_key") or "").strip().upper()
+            fig_entry = {
+                "id": f.get("id"),
+                "figure_role": role,
+                "option_key": opt_k,
+                "image_url": str(f.get("image_url") or ""),
+                "caption": str(f.get("caption") or cap_en or cap_hi),
+                "caption_en": cap_en,
+                "caption_hi": cap_hi,
+                "mime_type": str(f.get("mime_type") or ""),
+            }
+            clean_figs.append(fig_entry)
+            if role == "option" and opt_k and fig_entry["image_url"]:
+                opt_figs_map.setdefault(opt_k, []).append(fig_entry)
+
         opt_map = {o["option_key"]: o for o in (q.get("options") or [])}
         order_keys = opt_orders.get(str(qid)) or [o["option_key"] for o in (q.get("options") or [])]
         clean_opts = []
@@ -101,11 +362,15 @@ def _build_sanitized_questions_for_client(snapshot: Dict[str, Any], q_order: Lis
             o = opt_map.get(ok)
             if not o:
                 continue
+            ok_upper = str(o["option_key"]).strip().upper()
+            o_figs = opt_figs_map.get(ok_upper, [])
+            img_u = str(o.get("image_url") or "").strip() or (o_figs[0]["image_url"] if o_figs else "")
             clean_opts.append({
                 "option_key": o["option_key"],
                 "option_text_en": o.get("option_text_en", ""),
                 "option_text_hi": o.get("option_text_hi", ""),
-                "image_url": o.get("image_url", ""),
+                "image_url": img_u,
+                "figures": o_figs,
             })
         out.append({
             "index": idx - 1,
@@ -115,6 +380,8 @@ def _build_sanitized_questions_for_client(snapshot: Dict[str, Any], q_order: Lis
             "question_type": q.get("question_type", "single_mcq"),
             "question_text_en": q.get("question_text_en", ""),
             "question_text_hi": q.get("question_text_hi", ""),
+            "direction_text_en": q.get("direction_text_en", ""),
+            "direction_text_hi": q.get("direction_text_hi", ""),
             "subject": q.get("subject", "General"),
             "topic": q.get("topic", ""),
             "chapter": q.get("chapter", ""),
@@ -124,13 +391,14 @@ def _build_sanitized_questions_for_client(snapshot: Dict[str, Any], q_order: Lis
             "time_limit_sec": int(q.get("effective_time_limit_sec") or 0),
             "image_url": q.get("image_url", ""),
             "passage_text": q.get("passage_text", ""),
+            "passage_text_hi": q.get("passage_text_hi", ""),
             "assertion_text": q.get("assertion_text", ""),
             "reason_text": q.get("reason_text", ""),
             "match_pairs_json": q.get("match_pairs_json", ""),
             "table_en_json": q.get("table_en_json", ""),
             "table_hi_json": q.get("table_hi_json", ""),
             "tables": q.get("tables") or [],
-            "figures": [f for f in (q.get("figures") or []) if f.get("figure_role") != "solution"],
+            "figures": clean_figs,
             "math_enabled": bool(q.get("math_enabled")),
             "options": clean_opts,
         })
@@ -177,6 +445,10 @@ def start_attempt(
     now_iso = utc_now_iso()
 
     with db_transaction(immediate=True) as conn:
+        # Automatically purge expired (>=7d) unfinished guest attempts before checking open/done attempts
+        from exam_system.database.migrations import purge_expired_guest_paused_attempts_conn
+        purge_expired_guest_paused_attempts_conn(conn, max_age_days=7)
+
         # Check for existing active/paused attempt (prevents duplicate active attempts)
         existing_open = conn.execute(
             """
@@ -283,6 +555,7 @@ def start_attempt(
             "title": test["title"],
             "description": test["description"],
             "instructions": test["instructions"],
+            "instructions_hi": str(test.get("instructions_hi") or ""),
             "test_type": test["test_type"],
             "subject": test["subject"],
             "version": int(test.get("version") or 1),
@@ -298,12 +571,22 @@ def start_attempt(
             "explanation_visibility": test.get("explanation_visibility", "immediate"),
             "auto_submit_on_timeout": 1 if test.get("auto_submit_on_timeout") is None else int(test.get("auto_submit_on_timeout")),
             "default_lang": str(test.get("default_lang") or "en"),
+            "ui_mode": str(test.get("ui_mode") or "standard"),
+            "strict_section_order": int(test.get("strict_section_order") or 0),
+            "has_sections": int(test.get("has_sections") or (1 if test.get("sections") else 0)),
+            "syllabus_json": str(test.get("syllabus_json") or ""),
             "ends_at_utc": test.get("ends_at_utc", ""),
             "sections": test.get("sections") or [],
             "questions": questions,
         }
 
         sec_remaining = {str(s["id"]): int(s.get("duration_sec") or 0) for s in (test.get("sections") or []) if int(s.get("duration_sec") or 0) > 0}
+        exec_sections = _get_ordered_executable_sections(test.get("sections") or [])
+        initial_active_section_id: Optional[int] = (
+            int(exec_sections[0]["id"])
+            if exec_sections
+            else (int(questions[0]["section_id"]) if questions and questions[0].get("section_id") is not None else None)
+        )
         chosen_lang = str(selected_lang or test.get("default_lang") or "en").strip().lower()
         if chosen_lang not in ("en", "hi"):
             chosen_lang = "en"
@@ -317,10 +600,11 @@ def start_attempt(
                 status, active_tab_token, is_practice_incorrect, source_attempt_id,
                 test_snapshot_json, question_order_json, option_orders_json,
                 current_question_index, current_section_index, section_remaining_json,
+                submitted_sections_json, active_section_id, section_started_at_utc,
                 started_at_utc, last_resumed_at_utc, paused_at_utc, submitted_at_utc,
                 server_deadline_utc, total_paused_sec, remaining_sec_at_pause, elapsed_sec,
                 created_at_utc, updated_at_utc
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 attempt_uid, int(test_id), attempt_number, user_role, int(user_id), user_name[:120],
@@ -331,7 +615,8 @@ def start_attempt(
                 json.dumps(q_order),
                 json.dumps(opt_orders),
                 0, 0, json.dumps(sec_remaining),
-                now_iso, now_iso, "", "",
+                "[]", initial_active_section_id, now_iso,
+                now_iso, now_iso, None, "",
                 deadline_iso, 0, duration_sec, 0,
                 now_iso, now_iso,
             ),
@@ -397,6 +682,7 @@ def _build_attempt_state_locked(conn: Any, attempt_id: int, tab_token: Optional[
             status_counts[st] += 1
         answers_map[str(r["question_id"])] = {
             "selected_options": safe_json_loads(r["selected_options_json"], []),
+            "text_answer": str(r["text_answer"] or ""),
             "status": st,
             "is_marked_for_review": bool(r["is_marked_for_review"]),
             "is_visited": bool(r["is_visited"]),
@@ -412,6 +698,26 @@ def _build_attempt_state_locked(conn: Any, attempt_id: int, tab_token: Optional[
             "time_before_first_answer_sec": r["time_before_first_answer_sec"],
             "is_time_expired": bool(r["is_time_expired"]),
         }
+
+    bookmarked_question_ids: List[int] = []
+    try:
+        bm_rows = conn.execute(
+            """
+            SELECT question_id FROM mock_test_bookmarks
+            WHERE user_role = ? AND user_id = ? AND test_id = ?
+            ORDER BY id ASC
+            """,
+            (str(att["user_role"]), int(att["user_id"]), int(att["test_id"])),
+        ).fetchall()
+        bookmarked_question_ids = [int(r["question_id"]) for r in bm_rows]
+    except Exception:
+        bookmarked_question_ids = []
+
+    enriched_sections = _build_enriched_sections(att, snapshot)
+    submitted_sections = sorted(_get_submitted_section_set(att, snapshot.get("sections") or []))
+    active_section_id = int(att["active_section_id"]) if att.get("active_section_id") is not None else None
+    ui_mode = str(snapshot.get("ui_mode") or "standard")
+    strict_section_order = bool(snapshot.get("strict_section_order", 0))
 
     return {
         "attempt_id": int(att["id"]),
@@ -430,20 +736,29 @@ def _build_attempt_state_locked(conn: Any, attempt_id: int, tab_token: Optional[
         "elapsed_sec": elapsed_sec,
         "duration_sec": int(snapshot.get("duration_sec") or 3600),
         "server_time_utc": utc_now_iso(),
+        "ui_mode": ui_mode,
+        "strict_section_order": strict_section_order,
+        "sections": enriched_sections,
+        "submitted_sections": submitted_sections,
+        "active_section_id": active_section_id,
+        "bookmarked_question_ids": bookmarked_question_ids,
         "test": {
             "id": int(snapshot.get("test_id") or att["test_id"]),
             "title": snapshot.get("title", ""),
             "description": snapshot.get("description", ""),
             "instructions": snapshot.get("instructions", ""),
+            "instructions_hi": snapshot.get("instructions_hi", ""),
             "subject": snapshot.get("subject", ""),
             "test_type": snapshot.get("test_type", "full_length"),
+            "ui_mode": ui_mode,
+            "strict_section_order": strict_section_order,
             "allow_pause": bool(snapshot.get("allow_pause", 1)),
             "allow_resume": bool(snapshot.get("allow_resume", 1)),
             "per_question_time_limit_sec": int(snapshot.get("per_question_time_limit_sec") or 0),
             "negative_marking_enabled": bool(snapshot.get("negative_marking_enabled", 1)),
             "default_pos_marks": float(snapshot.get("default_pos_marks") or 4.0),
             "default_neg_marks": float(snapshot.get("default_neg_marks") or 1.0),
-            "sections": snapshot.get("sections") or [],
+            "sections": enriched_sections,
         },
         "questions": _build_sanitized_questions_for_client(snapshot, q_order, opt_orders),
         "answers": answers_map,
@@ -464,6 +779,8 @@ def _verify_attempt_owner(conn: Any, attempt_uid: str, user_role: str, user_id: 
 
 def get_attempt_state(attempt_uid: str, user_role: str, user_id: int, claim_tab: bool = False) -> Tuple[Optional[Dict[str, Any]], Optional[str], int]:
     with db_transaction(immediate=True) as conn:
+        if _purge_and_check_target_expired(conn, attempt_uid, max_age_days=7):
+            return {"expired": True}, "Paused guest test expired after 7 days and was removed.", 410
         att, err, code = _verify_attempt_owner(conn, attempt_uid, user_role, user_id)
         if err or not att:
             return None, err, code
@@ -471,6 +788,8 @@ def get_attempt_state(attempt_uid: str, user_role: str, user_id: int, claim_tab:
         rem_sec, _ = _compute_server_remaining_sec(att)
         if att["status"] == "in_progress" and rem_sec <= 0 and int(snapshot.get("auto_submit_on_timeout", 1)) == 1:
             _finalize_attempt_locked(conn, att, auto_submitted=True)
+        elif att["status"] == "in_progress":
+            att = _enforce_active_section_timeout_locked(conn, att, snapshot)
         tab_tok = att["active_tab_token"]
         if claim_tab and att["status"] in ("in_progress", "paused"):
             tab_tok = secrets.token_hex(16)
@@ -552,12 +871,37 @@ def visit_question(
         if int(question_id) not in q_map:
             return None, "Question does not belong to this attempt.", 400
 
+        att = _enforce_active_section_timeout_locked(conn, att, snapshot)
+        target_q = q_map[int(question_id)]
+        locked, lock_msg = _is_section_locked(target_q.get("section_id"), att, snapshot)
+        if locked:
+            return None, lock_msg, 409
+
+        # In non-strict mode, switching unlocked sections snapshots the old section's live remaining time
+        now_iso = utc_now_iso()
+        new_sec_id = int(target_q["section_id"]) if target_q.get("section_id") is not None else None
+        old_sec_id = int(att["active_section_id"]) if att.get("active_section_id") is not None else None
+        if new_sec_id is not None and new_sec_id != old_sec_id:
+            sec_rem = safe_json_loads(att.get("section_remaining_json"), {})
+            if not isinstance(sec_rem, dict):
+                sec_rem = {}
+            rem_map = _compute_section_remaining_map(att, snapshot)
+            if old_sec_id is not None and rem_map.get(old_sec_id) is not None:
+                sec_rem[str(old_sec_id)] = int(rem_map[old_sec_id] or 0)
+            conn.execute(
+                """
+                UPDATE mock_test_attempts
+                SET active_section_id = ?, section_remaining_json = ?, section_started_at_utc = ?, updated_at_utc = ?
+                WHERE id = ?
+                """,
+                (new_sec_id, json.dumps(sec_rem), now_iso, now_iso, int(att["id"])),
+            )
+
         # Close out timing on previous question if provided
         if previous_question_id and int(previous_question_id) in q_map and int(previous_question_id) != int(question_id):
             prev_lim = int(q_map[int(previous_question_id)].get("effective_time_limit_sec") or 0)
             _accumulate_visit_time_locked(conn, int(att["id"]), int(previous_question_id), previous_delta_sec, prev_lim)
 
-        now_iso = utc_now_iso()
         vrow = conn.execute(
             "SELECT * FROM mock_test_question_visits WHERE attempt_id = ? AND question_id = ?",
             (int(att["id"]), int(question_id)),
@@ -595,7 +939,9 @@ def visit_question(
         ).fetchone()
         if ans:
             sel = safe_json_loads(ans["selected_options_json"], [])
-            new_st = compute_question_status(True, sel, bool(ans["is_marked_for_review"]))
+            txt = str(ans["text_answer"] or "").strip()
+            eff_sel = sel if sel else ([txt] if txt else [])
+            new_st = compute_question_status(True, eff_sel, bool(ans["is_marked_for_review"]))
             conn.execute(
                 "UPDATE mock_test_answers SET is_visited = 1, status = ?, updated_at_utc = ? WHERE id = ?",
                 (new_st, now_iso, int(ans["id"])),
@@ -623,12 +969,22 @@ def save_answer(
     question_id: int,
     *,
     selected_options: Optional[List[str]] = None,
-    is_marked_for_review: Optional[bool] = None,
+    selected_option: Optional[str] = None,
+    numeric_answer: Optional[Any] = None,
+    text_answer: Optional[str] = None,
+    is_marked_for_review: Optional[Any] = None,
     clear_response: bool = False,
     time_spent_delta_sec: Optional[int] = None,
     current_question_index: Optional[int] = None,
     tab_token: str = "",
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str], int]:
+    if selected_options is None and selected_option is not None:
+        raw_so = str(selected_option).strip()
+        selected_options = [raw_so] if raw_so else []
+    if text_answer is None and numeric_answer is not None:
+        text_answer = str(numeric_answer).strip()
+    parsed_mark = _parse_optional_bool(is_marked_for_review)
+
     with db_transaction(immediate=True) as conn:
         att, err, code = _verify_attempt_owner(conn, attempt_uid, user_role, user_id)
         if err or not att:
@@ -650,9 +1006,14 @@ def save_answer(
         if not q:
             return None, "Question does not belong to this attempt.", 400
 
+        att = _enforce_active_section_timeout_locked(conn, att, snapshot)
+        locked, lock_msg = _is_section_locked(q.get("section_id"), att, snapshot)
+        if locked:
+            return None, lock_msg, 409
+
         q_limit = int(q.get("effective_time_limit_sec") or 0)
         visit_info = _accumulate_visit_time_locked(conn, int(att["id"]), int(question_id), time_spent_delta_sec, q_limit)
-        if visit_info["is_time_expired"] and (selected_options is not None or clear_response):
+        if visit_info["is_time_expired"] and (selected_options is not None or text_answer is not None or clear_response):
             _log_event(conn, int(att["id"]), "question_timeout", question_id, {"limit": q_limit})
             return None, f"Per-question time limit ({q_limit}s) has expired for this question.", 409
 
@@ -664,25 +1025,34 @@ def save_answer(
             return None, "Answer slot not found.", 404
 
         cur_sel = safe_json_loads(ans_row["selected_options_json"], [])
+        cur_txt = str(ans_row["text_answer"] or "").strip()
         cur_marked = bool(ans_row["is_marked_for_review"])
 
         valid_opt_keys = {o["option_key"] for o in (q.get("options") or [])}
         if clear_response:
             new_sel: List[str] = []
-        elif selected_options is not None:
-            cleaned = sorted({str(k).strip().upper() for k in selected_options if str(k).strip().upper() in valid_opt_keys})
-            if q.get("question_type") == "single_mcq" and len(cleaned) > 1:
-                cleaned = [cleaned[-1]]
-            new_sel = cleaned
+            new_txt = ""
         else:
-            new_sel = cur_sel
+            if selected_options is not None:
+                cleaned = sorted({str(k).strip().upper() for k in selected_options if str(k).strip().upper() in valid_opt_keys})
+                if q.get("question_type") == "single_mcq" and len(cleaned) > 1:
+                    cleaned = [cleaned[-1]]
+                new_sel = cleaned
+            else:
+                new_sel = cur_sel
+            if text_answer is not None:
+                new_txt = str(text_answer).strip()[:200]
+            else:
+                new_txt = cur_txt
 
-        new_marked = bool(is_marked_for_review) if is_marked_for_review is not None else cur_marked
-        new_status = compute_question_status(True, new_sel, new_marked)
+        new_marked = parsed_mark if parsed_mark is not None else cur_marked
+        eff_answer_tokens = new_sel if new_sel else ([new_txt] if new_txt else [])
+        had_prev_answer = bool(cur_sel or cur_txt)
+        new_status = compute_question_status(True, eff_answer_tokens, new_marked)
         now_iso = utc_now_iso()
 
         # Record time_before_first_answer_sec on first non-empty answer
-        if new_sel and not cur_sel:
+        if eff_answer_tokens and not had_prev_answer:
             conn.execute(
                 """
                 UPDATE mock_test_question_visits
@@ -696,16 +1066,17 @@ def save_answer(
         conn.execute(
             """
             UPDATE mock_test_answers
-            SET selected_options_json = ?, status = ?, is_marked_for_review = ?,
+            SET selected_options_json = ?, text_answer = ?, status = ?, is_marked_for_review = ?,
                 is_visited = 1, answered_at_utc = CASE WHEN ? != '' THEN ? ELSE answered_at_utc END,
                 updated_at_utc = ?
             WHERE id = ?
             """,
             (
                 json.dumps(new_sel),
+                new_txt,
                 new_status,
                 1 if new_marked else 0,
-                now_iso if new_sel else "",
+                now_iso if eff_answer_tokens else "",
                 now_iso,
                 now_iso,
                 int(ans_row["id"]),
@@ -717,12 +1088,17 @@ def save_answer(
                 (max(0, int(current_question_index)), now_iso, int(att["id"])),
             )
 
-        ev_type = "clear" if clear_response else ("mark_review" if is_marked_for_review is not None and selected_options is None else "answer")
-        _log_event(conn, int(att["id"]), ev_type, question_id, {"status": new_status, "selected": new_sel})
+        ev_type = (
+            "clear"
+            if clear_response
+            else ("mark_review" if parsed_mark is not None and selected_options is None and text_answer is None else "answer")
+        )
+        _log_event(conn, int(att["id"]), ev_type, question_id, {"status": new_status, "selected": new_sel, "text_answer": new_txt})
 
         return {
             "question_id": int(question_id),
             "selected_options": new_sel,
+            "text_answer": new_txt,
             "is_marked_for_review": new_marked,
             "status": new_status,
             "remaining_sec": rem_sec,
@@ -749,7 +1125,12 @@ def pause_attempt(
         if not int(snapshot.get("allow_pause", 1)):
             return None, "Pausing is not allowed for this test.", 403
         if att["status"] == "paused":
-            return {"status": "paused", "remaining_sec": int(att["remaining_sec_at_pause"] or 0)}, None, 200
+            return {
+                "attempt_uid": attempt_uid,
+                "status": "paused",
+                "remaining_sec": int(att["remaining_sec_at_pause"] or 0),
+                "paused_at_utc": att.get("paused_at_utc"),
+            }, None, 200
         if att["status"] != "in_progress":
             return None, f"Cannot pause attempt in status '{att['status']}'.", 409
         if tab_token and att["active_tab_token"] and tab_token != att["active_tab_token"]:
@@ -765,16 +1146,25 @@ def pause_attempt(
             q_lim = int((q_map.get(int(current_question_id)) or {}).get("effective_time_limit_sec") or 0)
             _accumulate_visit_time_locked(conn, int(att["id"]), int(current_question_id), time_spent_delta_sec, q_lim)
 
+        # Snapshot active section's live remaining time into section_remaining_json
+        sec_rem = safe_json_loads(att.get("section_remaining_json"), {})
+        if not isinstance(sec_rem, dict):
+            sec_rem = {}
+        rem_map = _compute_section_remaining_map(att, snapshot)
+        active_sid = int(att["active_section_id"]) if att.get("active_section_id") is not None else None
+        if active_sid is not None and rem_map.get(active_sid) is not None:
+            sec_rem[str(active_sid)] = int(rem_map[active_sid] or 0)
+
         now_iso = utc_now_iso()
         cur_idx = int(current_question_index) if current_question_index is not None else int(att["current_question_index"] or 0)
         conn.execute(
             """
             UPDATE mock_test_attempts
             SET status = 'paused', paused_at_utc = ?, remaining_sec_at_pause = ?,
-                elapsed_sec = ?, current_question_index = ?, updated_at_utc = ?
+                section_remaining_json = ?, elapsed_sec = ?, current_question_index = ?, updated_at_utc = ?
             WHERE id = ?
             """,
-            (now_iso, rem_sec, elapsed_sec, cur_idx, now_iso, int(att["id"])),
+            (now_iso, rem_sec, json.dumps(sec_rem), elapsed_sec, cur_idx, now_iso, int(att["id"])),
         )
         _log_event(conn, int(att["id"]), "pause", current_question_id, {"remaining_sec": rem_sec})
         return {
@@ -789,6 +1179,8 @@ def pause_attempt(
 
 def resume_attempt(attempt_uid: str, user_role: str, user_id: int) -> Tuple[Optional[Dict[str, Any]], Optional[str], int]:
     with db_transaction(immediate=True) as conn:
+        if _purge_and_check_target_expired(conn, attempt_uid, max_age_days=7):
+            return {"expired": True}, "Paused guest test expired after 7 days and was removed.", 410
         att, err, code = _verify_attempt_owner(conn, attempt_uid, user_role, user_id)
         if err or not att:
             return None, err, code
@@ -818,11 +1210,12 @@ def resume_attempt(attempt_uid: str, user_role: str, user_id: int) -> Tuple[Opti
             conn.execute(
                 """
                 UPDATE mock_test_attempts
-                SET status = 'in_progress', last_resumed_at_utc = ?, server_deadline_utc = ?,
+                SET status = 'in_progress', paused_at_utc = NULL,
+                    last_resumed_at_utc = ?, section_started_at_utc = ?, server_deadline_utc = ?,
                     total_paused_sec = total_paused_sec + ?, active_tab_token = ?, updated_at_utc = ?
                 WHERE id = ?
                 """,
-                (now_iso, new_deadline, paused_delta, new_tab_token, now_iso, int(att["id"])),
+                (now_iso, now_iso, new_deadline, paused_delta, new_tab_token, now_iso, int(att["id"])),
             )
             # Refresh last_opened_at_utc of current question so paused time isn't billed to the question
             q_order = safe_json_loads(att["question_order_json"], [])
@@ -840,7 +1233,7 @@ def resume_attempt(attempt_uid: str, user_role: str, user_id: int) -> Tuple[Opti
                 res = _finalize_attempt_locked(conn, att, auto_submitted=True)
                 return {"auto_submitted": True, "result": res}, None, 200
             conn.execute(
-                "UPDATE mock_test_attempts SET active_tab_token = ?, updated_at_utc = ? WHERE id = ?",
+                "UPDATE mock_test_attempts SET paused_at_utc = NULL, active_tab_token = ?, updated_at_utc = ? WHERE id = ?",
                 (new_tab_token, now_iso, int(att["id"])),
             )
             _log_event(conn, int(att["id"]), "resume", None, {"recovery": True, "remaining_sec": rem_sec})
@@ -909,11 +1302,45 @@ def _finalize_attempt_locked(conn: Any, att: Dict[str, Any], auto_submitted: boo
         )
         ans = ans_rows.get(qid)
         selected = sorted(safe_json_loads(ans["selected_options_json"], [])) if ans else []
+        txt_ans = str((ans or {}).get("text_answer") or "").strip()
+        q_type = str(q.get("question_type") or "single_mcq").strip().lower()
         t_sec = int((vis_rows.get(qid) or {}).get("total_time_sec") or 0)
 
-        if not selected:
+        if q_type in ("numerical", "integer", "fill_blank") and not correct_keys:
+            expected_num = str(q.get("numeric_answer") or "").strip()
+            tol = abs(float(q.get("numeric_tolerance") or 0.0))
+            if not txt_ans:
+                unattempted_cnt += 1
+                is_corr_val: Optional[bool] = None
+                marks = 0.0
+                db_corr = None
+            else:
+                matched = False
+                if expected_num:
+                    if q_type in ("numerical", "integer"):
+                        try:
+                            matched = abs(float(txt_ans) - float(expected_num)) <= tol + 1e-9
+                        except Exception:
+                            matched = txt_ans.lower() == expected_num.lower()
+                    else:
+                        matched = txt_ans.lower() == expected_num.lower()
+                if matched:
+                    correct_cnt += 1
+                    pos_total += q_pos
+                    total_score += q_pos
+                    is_corr_val = True
+                    marks = q_pos
+                    db_corr = 1
+                else:
+                    incorrect_cnt += 1
+                    neg_total += q_neg
+                    total_score -= q_neg
+                    is_corr_val = False
+                    marks = -q_neg
+                    db_corr = 0
+        elif not selected:
             unattempted_cnt += 1
-            is_corr_val: Optional[bool] = None
+            is_corr_val = None
             marks = 0.0
             db_corr = None
         elif selected == correct_keys:
@@ -953,7 +1380,8 @@ def _finalize_attempt_locked(conn: Any, att: Dict[str, Any], auto_submitted: boo
     conn.execute(
         """
         UPDATE mock_test_attempts
-        SET status = ?, submitted_at_utc = ?, elapsed_sec = ?, remaining_sec_at_pause = 0, updated_at_utc = ?
+        SET status = ?, paused_at_utc = NULL, submitted_at_utc = ?, elapsed_sec = ?,
+            remaining_sec_at_pause = 0, updated_at_utc = ?
         WHERE id = ?
         """,
         (final_status, now_iso, elapsed_sec, now_iso, attempt_id),
@@ -1026,27 +1454,324 @@ def submit_attempt(
         return res, None, 200
 
 
+def submit_section(
+    attempt_uid: str,
+    section_id: int,
+    actor_role: str,
+    actor_id: int,
+    *,
+    tab_token: str = "",
+    guest_session_uid: str = "",
+) -> Tuple[Optional[Dict[str, Any]], Optional[str], int]:
+    """Lock a section (and its child sub-sections) and advance `active_section_id` to the next unlocked section."""
+    with db_transaction(immediate=True) as conn:
+        if _purge_and_check_target_expired(conn, attempt_uid, max_age_days=7):
+            return {"expired": True}, "Paused guest test expired after 7 days and was removed.", 410
+        att, err, code = _verify_attempt_owner(conn, attempt_uid, actor_role, actor_id)
+        if err or not att:
+            return None, err, code
+        if guest_session_uid and att.get("guest_session_uid") and str(att["guest_session_uid"]) != str(guest_session_uid):
+            return None, "Unauthorized guest session for this attempt.", 403
+        if att["status"] != "in_progress":
+            return None, f"Cannot submit section while attempt is '{att['status']}'.", 409
+        if tab_token and att["active_tab_token"] and tab_token != att["active_tab_token"]:
+            return None, "Another browser tab is active for this attempt.", 409
+
+        snapshot = safe_json_loads(att["test_snapshot_json"], {})
+        sections = snapshot.get("sections") or []
+        sec_by_id = {int(s["id"]): s for s in sections if s.get("id") is not None}
+        sid = int(section_id)
+        if sid not in sec_by_id:
+            return None, "Section does not belong to this attempt.", 400
+
+        submitted_set = _get_submitted_section_set(att, sections)
+        if sid in submitted_set:
+            return None, "Section has already been submitted.", 409
+
+        # Lock this section + any child sub-sections
+        newly_locked = {sid}
+        for s in sections:
+            if s.get("parent_section_id") is not None and int(s["parent_section_id"]) == sid:
+                newly_locked.add(int(s["id"]))
+        submitted_set |= newly_locked
+
+        # If all children of a parent section are now submitted, mark the parent submitted too
+        for s in sections:
+            if s.get("parent_section_id") is None:
+                pid = int(s["id"])
+                kids = [
+                    int(c["id"])
+                    for c in sections
+                    if c.get("parent_section_id") is not None and int(c["parent_section_id"]) == pid
+                ]
+                if kids and all(k in submitted_set for k in kids):
+                    submitted_set.add(pid)
+
+        sec_rem = safe_json_loads(att.get("section_remaining_json"), {})
+        if not isinstance(sec_rem, dict):
+            sec_rem = {}
+        rem_map = _compute_section_remaining_map(att, snapshot)
+        # Preserve live remaining seconds of any OTHER unlocked timed section
+        old_active = int(att["active_section_id"]) if att.get("active_section_id") is not None else None
+        if old_active is not None and old_active not in submitted_set and rem_map.get(old_active) is not None:
+            sec_rem[str(old_active)] = int(rem_map[old_active] or 0)
+        for locked_id in submitted_set:
+            sec_rem[str(locked_id)] = 0
+
+        exec_sections = _get_ordered_executable_sections(sections)
+        next_sec = next((s for s in exec_sections if int(s["id"]) not in submitted_set), None)
+        next_sid = int(next_sec["id"]) if next_sec else None
+        if next_sec and int(next_sec.get("duration_sec") or 0) > 0 and str(next_sid) not in sec_rem:
+            sec_rem[str(next_sid)] = int(next_sec["duration_sec"])
+
+        q_order = safe_json_loads(att["question_order_json"], [])
+        q_map = {int(q["id"]): q for q in (snapshot.get("questions") or [])}
+        now_iso = utc_now_iso()
+        next_q_idx = int(att.get("current_question_index") or 0)
+        next_sec_idx = int(att.get("current_section_index") or 0)
+        if next_sec is not None:
+            for e_idx, es in enumerate(exec_sections):
+                if int(es["id"]) == next_sid:
+                    next_sec_idx = e_idx
+                    break
+            for q_idx, qid in enumerate(q_order):
+                qobj = q_map.get(int(qid))
+                if qobj and qobj.get("section_id") is not None and int(qobj["section_id"]) == next_sid:
+                    next_q_idx = q_idx
+                    # Mark first question of next section visited if still not_visited
+                    ans_r = conn.execute(
+                        "SELECT id, is_visited, selected_options_json, text_answer, is_marked_for_review FROM mock_test_answers WHERE attempt_id = ? AND question_id = ?",
+                        (int(att["id"]), int(qid)),
+                    ).fetchone()
+                    if ans_r and not int(ans_r["is_visited"] or 0):
+                        sel = safe_json_loads(ans_r["selected_options_json"], [])
+                        txt = str(ans_r["text_answer"] or "").strip()
+                        eff = sel if sel else ([txt] if txt else [])
+                        nst = compute_question_status(True, eff, bool(ans_r["is_marked_for_review"]))
+                        conn.execute(
+                            "UPDATE mock_test_answers SET is_visited = 1, status = ?, updated_at_utc = ? WHERE id = ?",
+                            (nst, now_iso, int(ans_r["id"])),
+                        )
+                    break
+
+        conn.execute(
+            """
+            UPDATE mock_test_attempts
+            SET submitted_sections_json = ?, active_section_id = ?, section_remaining_json = ?,
+                section_started_at_utc = ?, current_section_index = ?, current_question_index = ?,
+                updated_at_utc = ?
+            WHERE id = ?
+            """,
+            (
+                json.dumps(sorted(submitted_set)),
+                next_sid,
+                json.dumps(sec_rem),
+                now_iso,
+                next_sec_idx,
+                next_q_idx,
+                now_iso,
+                int(att["id"]),
+            ),
+        )
+
+        # Build section summary from mock_test_answers
+        sec_qids = [
+            int(q["id"])
+            for q in (snapshot.get("questions") or [])
+            if q.get("section_id") is not None and int(q["section_id"]) in newly_locked
+        ]
+        attempted_cnt = 0
+        marked_cnt = 0
+        if sec_qids:
+            ph = ",".join("?" for _ in sec_qids)
+            arows = conn.execute(
+                f"SELECT selected_options_json, text_answer, is_marked_for_review FROM mock_test_answers WHERE attempt_id = ? AND question_id IN ({ph})",  # nosec B608
+                [int(att["id"]), *sec_qids],
+            ).fetchall()
+            for ar in arows:
+                sel = safe_json_loads(ar["selected_options_json"], [])
+                txt = str(ar["text_answer"] or "").strip()
+                if sel or txt:
+                    attempted_cnt += 1
+                if int(ar["is_marked_for_review"] or 0) == 1:
+                    marked_cnt += 1
+        total_sec_q = len(sec_qids)
+        section_summary = {
+            "section_id": sid,
+            "section_name": str(sec_by_id[sid].get("name") or ""),
+            "total": total_sec_q,
+            "attempted": attempted_cnt,
+            "unattempted": max(0, total_sec_q - attempted_cnt),
+            "marked": marked_cnt,
+        }
+
+        _log_event(conn, int(att["id"]), "section_submitted", None, {"section_id": sid, "next_section_id": next_sid})
+        updated_att = dict(conn.execute("SELECT * FROM mock_test_attempts WHERE id = ?", (int(att["id"]),)).fetchone())
+        rem_sec, _ = _compute_server_remaining_sec(updated_att)
+        enriched_sections = _build_enriched_sections(updated_att, snapshot)
+        active_sec_rem = next((s["remaining_sec"] for s in enriched_sections if s["id"] == next_sid), None)
+
+        return {
+            "attempt_uid": attempt_uid,
+            "submitted_section_id": sid,
+            "submitted_sections": sorted(submitted_set),
+            "active_section_id": next_sid,
+            "all_sections_submitted": next_sid is None,
+            "remaining_sec": rem_sec,
+            "active_section_remaining_sec": active_sec_rem,
+            "current_question_index": next_q_idx,
+            "section_summary": section_summary,
+            "sections": enriched_sections,
+        }, None, 200
+
+
+def toggle_bookmark(
+    attempt_uid: str,
+    question_id: int,
+    user_role: str,
+    user_id: int,
+    *,
+    bookmarked: Optional[Any] = None,
+    guest_session_uid: str = "",
+) -> Tuple[Optional[Dict[str, Any]], Optional[str], int]:
+    """Persist or remove a question bookmark for a student or guest (works on active, paused, and submitted attempts)."""
+    want_opt = _parse_optional_bool(bookmarked)
+    with db_transaction(immediate=True) as conn:
+        att, err, code = _verify_attempt_owner(conn, attempt_uid, user_role, user_id)
+        if err or not att:
+            return None, err, code
+        snapshot = safe_json_loads(att["test_snapshot_json"], {})
+        q_ids = {int(q["id"]) for q in (snapshot.get("questions") or [])}
+        qid = int(question_id)
+        if qid not in q_ids:
+            return None, "Question does not belong to this attempt.", 400
+
+        tid = int(att["test_id"])
+        existing = conn.execute(
+            "SELECT id FROM mock_test_bookmarks WHERE user_role = ? AND user_id = ? AND test_id = ? AND question_id = ?",
+            (str(user_role), int(user_id), tid, qid),
+        ).fetchone()
+        want_bm = (existing is None) if want_opt is None else bool(want_opt)
+        eff_guest_uid = str(guest_session_uid or att.get("guest_session_uid") or "")[:120]
+        guest_sid_int = int(user_id) if str(user_role) == "guest" else None
+
+        if want_bm:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO mock_test_bookmarks (
+                    user_role, user_id, guest_session_id, guest_session_uid,
+                    test_id, question_id, attempt_id, created_at_utc
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (str(user_role), int(user_id), guest_sid_int, eff_guest_uid, tid, qid, int(att["id"]), utc_now_iso()),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM mock_test_bookmarks WHERE user_role = ? AND user_id = ? AND test_id = ? AND question_id = ?",
+                (str(user_role), int(user_id), tid, qid),
+            )
+
+        bm_rows = conn.execute(
+            "SELECT question_id FROM mock_test_bookmarks WHERE user_role = ? AND user_id = ? AND test_id = ? ORDER BY id ASC",
+            (str(user_role), int(user_id), tid),
+        ).fetchall()
+        updated_ids = [int(r["question_id"]) for r in bm_rows]
+        return {
+            "question_id": qid,
+            "bookmarked": want_bm,
+            "bookmarked_question_ids": updated_ids,
+        }, None, 200
+
+
+def list_bookmarks(
+    user_role: str,
+    user_id: int,
+    *,
+    test_id: Optional[int] = None,
+    guest_session_uid: str = "",
+) -> List[Dict[str, Any]]:
+    """Return enriched bookmarked questions for a student or guest candidate."""
+    conn = get_db_connection()
+    try:
+        where = ["b.user_role = ?", "b.user_id = ?"]
+        params: List[Any] = [str(user_role), int(user_id)]
+        if test_id is not None:
+            where.append("b.test_id = ?")
+            params.append(int(test_id))
+        if guest_session_uid and str(user_role) == "guest":
+            where.append("(b.guest_session_uid = '' OR b.guest_session_uid = ?)")
+            params.append(str(guest_session_uid))
+        rows = conn.execute(
+            f"""
+            SELECT b.id, b.test_id, b.question_id, b.attempt_id, b.created_at_utc,
+                   mt.title AS test_title,
+                   q.question_text_en, q.question_text_hi, q.subject, q.topic, q.difficulty
+            FROM mock_test_bookmarks b
+            JOIN mock_questions q ON q.id = b.question_id
+            JOIN mock_tests mt ON mt.id = b.test_id
+            WHERE {' AND '.join(where)}
+            ORDER BY b.created_at_utc DESC, b.id DESC
+            """,  # nosec B608
+            params,
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
 def report_question(
     attempt_uid: str,
     question_id: int,
     reason: str,
     user_role: str,
     user_id: int,
+    *,
+    reporter_name: str = "",
+    error_category: str = "question_error",
+    route_path: str = "",
 ) -> Tuple[bool, str, int]:
-    """Record a candidate-submitted issue report for a question."""
+    """Record a candidate-submitted issue report for a question (100% backward compatible with 5-arg call)."""
     clean_reason = " ".join(str(reason or "").strip().split())[:500]
     if not clean_reason:
         return False, "Please describe the issue with this question.", 400
+    clean_cat = str(error_category or "question_error").strip().lower()
+    if clean_cat not in VALID_ERROR_CATEGORIES:
+        clean_cat = "question_error"
+    now_iso = utc_now_iso()
     with db_transaction(immediate=True) as conn:
         att, err, code = _verify_attempt_owner(conn, attempt_uid, user_role, user_id)
         if err or not att:
             return False, err or "Attempt not found.", code
+        eff_name = str(reporter_name or att.get("candidate_name") or att.get("user_name") or user_role).strip()[:120]
+        eff_route = str(route_path or f"/mocktest/take/{int(att['test_id'])}").strip()[:240]
         conn.execute(
             """
-            INSERT INTO question_reports (attempt_id, test_id, question_id, reporter_role, reporter_id, reason, status, created_at_utc)
-            VALUES (?, ?, ?, ?, ?, ?, 'open', ?)
+            INSERT INTO question_reports (
+                attempt_id, test_id, question_id, reporter_role, reporter_id,
+                reporter_name, error_category, route_path, reason, status,
+                created_at_utc, updated_at_utc
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
             """,
-            (int(att["id"]), int(att["test_id"]), int(question_id), user_role, int(user_id), clean_reason, utc_now_iso()),
+            (
+                int(att["id"]),
+                int(att["test_id"]),
+                int(question_id),
+                user_role,
+                int(user_id),
+                eff_name,
+                clean_cat,
+                eff_route,
+                clean_reason,
+                now_iso,
+                now_iso,
+            ),
         )
-        _log_event(conn, int(att["id"]), "question_reported", int(question_id), {"reason": clean_reason[:200]})
+        _log_event(
+            conn,
+            int(att["id"]),
+            "question_reported",
+            int(question_id),
+            {"reason": clean_reason[:200], "error_category": clean_cat},
+        )
     return True, "Question reported for faculty review. Thank you!", 201
+

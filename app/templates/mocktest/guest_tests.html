@@ -7,19 +7,26 @@
     <h1>Eligible Examinations</h1>
     <p class="cmp-page-sub">
       Candidate: <strong>{{ guest.candidate_name }}</strong>
-      &bull; Admission No: <span class="cmp-badge cmp-badge-primary tabular-nums">{{ guest.admission_number }}</span>
+      {% if guest.admission_number %}&bull; Admission No: <span class="cmp-badge cmp-badge-primary tabular-nums">{{ guest.admission_number }}</span>{% endif %}
       {% if guest.school_class %}&bull; {{ guest.school_class }}{% endif %}
     </p>
   </div>
-  <form method="POST" action="{{ url_for('mocktest.guest_exam_exit') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-    <button type="submit" class="cmp-btn cmp-btn-danger cmp-btn-sm">Exit Guest Session</button>
-  </form>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+    <input id="gtSearchInput" type="search" class="cmp-input" style="max-width:220px;" placeholder="Search tests…" aria-label="Search tests" />
+    <form method="POST" action="{{ url_for('mocktest.guest_exam_exit') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <button type="submit" class="cmp-btn cmp-btn-danger cmp-btn-sm">Exit Guest Session</button>
+    </form>
+  </div>
+</div>
+
+<div class="as-alert as-alert-info" style="margin-bottom:14px;">
+  <span>ℹ️ <strong>Note:</strong> Paused unfinished guest tests are kept saved for up to <strong>7 days</strong>, after which their status is automatically cleared from the database.</span>
 </div>
 
 {% if resumable_tests %}
-<div class="cmp-card">
-  <div class="cmp-card-title"><h2>In-Progress / Paused Tests</h2></div>
+<div class="cmp-card" style="border-left:4px solid var(--yellow);">
+  <div class="cmp-card-title"><h2>In-Progress / Paused Tests</h2><span class="cmp-badge cmp-badge-warning">{{ resumable_tests|length }}</span></div>
   <div class="cbt-series-grid">
     {% for t in resumable_tests %}
     {% set oa = t.open_attempt %}
@@ -41,14 +48,79 @@
 </div>
 {% endif %}
 
+{% set prev_attempted = available_tests | selectattr('latest_completed_attempt') | list %}
+{% if prev_attempted %}
+<div class="cmp-card cbt-prev-card-section">
+  <div class="cbt-section-accent-head">
+    <span class="cbt-accent-bar" aria-hidden="true"></span>
+    <h2 style="margin:0;">Previously Attempted</h2>
+    <span class="cmp-badge cmp-badge-success tabular-nums">{{ prev_attempted|length }}</span>
+  </div>
+  <div class="cbt-series-grid">
+    {% for t in prev_attempted %}
+      {% set la = t.latest_completed_attempt %}
+      {% set neg_score = (t.results_visible and la.total_score is not none and la.total_score < 0) %}
+      <div class="cbt-series-card cbt-completed-card">
+        <div class="cbt-cc-head">
+          <div style="min-width:0;">
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:2px;">
+              <span class="cmp-badge cmp-badge-primary" style="font-size:0.68rem;">{{ t.category_name or 'General' }}</span>
+              <span style="font-size:0.72rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;">{{ t.subject or 'General' }}</span>
+            </div>
+            <h3 class="cbt-cc-title">{{ t.title }}</h3>
+          </div>
+          <span class="cmp-badge cmp-badge-success tabular-nums">Attempted {{ t.attempts_used }}×</span>
+        </div>
+        <div class="cbt-cc-meta tabular-nums">
+          {% if t.results_visible and la.total_score is not none %}
+            <span class="{{ 'cbt-score-neg' if neg_score else '' }}"><strong>{{ la.total_score }}/{{ la.max_marks|float }}</strong> Marks</span>
+            <span class="cbt-cc-sep">&bull;</span>
+            <span><strong>{{ t.latest_rank or 1 }}/{{ t.total_candidates or 1 }}</strong> Rank</span>
+          {% else %}
+            <span>Results pending release</span>
+          {% endif %}
+        </div>
+        <div class="cbt-cc-progress-wrap">
+          <div class="cbt-cc-progress-track">
+            <span class="cbt-cc-progress-fill {{ 'is-neg' if neg_score else '' }}" style="width:{{ [0, t.score_pct or 0]|max }}%;"></span>
+            <span class="cbt-cc-cutoff-flag" style="left:{{ t.cutoff_pct or 40 }}%;" title="Cutoff: {{ t.cutoff_marks }} marks"></span>
+          </div>
+        </div>
+        <div class="cbt-cc-actions">
+          <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.result_view', attempt_uid=la.attempt_uid) }}">View Results</a>
+          {% if t.can_reattempt %}
+            <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('mocktest.pre_exam_instructions', test_id=t.id) }}">Reattempt →</a>
+          {% else %}
+            <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('mocktest.result_view', attempt_uid=la.attempt_uid, view='solutions') }}">Solutions</a>
+          {% endif %}
+        </div>
+        <div class="cbt-cc-footer">
+          <button type="button" class="cbt-link-btn" data-syllabus-test="{{ t.id }}">Syllabus</button>
+          <span>Attempted on {{ t.attempted_date_label }}</span>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
 <div class="cmp-card">
-  <div class="cmp-card-title" style="flex-wrap:wrap;gap:10px;">
-    <div>
-      <h2 style="margin:0;">🗂️ Eligible Mock Tests by Exam Category</h2>
-      <p style="margin:2px 0 0;font-size:0.8rem;color:var(--text-secondary);">Choose an exam category (BSSC, BPSC, CSBC / Bihar Police, etc.) to filter tests.</p>
+  <div class="cbt-type-underline-tabs" id="gtTypeChips" role="tablist" aria-label="Test Type Filter">
+    <button type="button" class="cbt-utab is-active" data-ttype="ALL">All Tests</button>
+    <button type="button" class="cbt-utab" data-ttype="chapter_wise">Chapter Test</button>
+    <button type="button" class="cbt-utab" data-ttype="full_length">Full Test</button>
+    <button type="button" class="cbt-utab" data-ttype="subject_wise">Subject Test</button>
+    <button type="button" class="cbt-utab" data-ttype="practice">Practice</button>
+  </div>
+
+  <div class="cbt-hub-tile-row">
+    <div class="cbt-active-count-tile">
+      <strong id="gtActiveTileLabel">All Tests</strong>
+      <span id="gtActiveTileCount">{{ available_tests|length }} Tests</span>
     </div>
     <span class="cmp-badge cmp-badge-primary tabular-nums" id="gtVisibleBadge">{{ available_tests|length }} Tests</span>
   </div>
+
   {% if categories %}
   <div class="cbt-cat-explorer" id="gtCatExplorer" data-init-cat="{{ active_category or 'ALL' }}">
     <button type="button" class="cbt-cat-card {{ 'is-active' if not active_category else '' }}" data-cat-code="ALL">
@@ -68,7 +140,12 @@
     {% for t in available_tests %}
       {% if t.latest_completed_attempt and not t.open_attempt %}
         {% set la = t.latest_completed_attempt %}
-        <div class="cbt-series-card cbt-completed-card gt-card-item" data-cat="{{ t.category_code or 'CUSTOM' }}">
+        {% set neg_score = (t.results_visible and la.total_score is not none and la.total_score < 0) %}
+        <div class="cbt-series-card cbt-completed-card gt-card-item"
+             data-title="{{ t.title|lower }}"
+             data-subj="{{ (t.subject or '')|lower }}"
+             data-cat="{{ t.category_code or 'CUSTOM' }}"
+             data-ttype="{{ t.test_type or 'full_length' }}">
           <div class="cbt-cc-head">
             <div style="min-width:0;">
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:2px;">
@@ -81,36 +158,36 @@
           </div>
           <div class="cbt-cc-meta tabular-nums">
             {% if t.results_visible and la.total_score is not none %}
+              <span class="{{ 'cbt-score-neg' if neg_score else '' }}"><strong>{{ la.total_score }}/{{ la.max_marks|float }}</strong> Marks</span>
+              <span class="cbt-cc-sep">&bull;</span>
               <span><strong>{{ t.latest_rank or 1 }}/{{ t.total_candidates or 1 }}</strong> Rank</span>
-              <span class="cbt-cc-sep">|</span>
-              <span><strong>{{ la.total_score }}/{{ la.max_marks|int }}</strong> Marks</span>
             {% else %}
               <span>Results pending release</span>
             {% endif %}
           </div>
-          <div class="cbt-cc-actions">
-            <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.result_view', attempt_uid=la.attempt_uid, view='solutions') }}">Solutions</a>
-            <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('mocktest.result_view', attempt_uid=la.attempt_uid) }}">Analysis</a>
-          </div>
           <div class="cbt-cc-progress-wrap">
             <div class="cbt-cc-progress-track">
-              <span class="cbt-cc-progress-fill" style="width:{{ t.score_pct or 0 }}%;"></span>
-              <span class="cbt-cc-cutoff-flag" style="left:{{ t.cutoff_pct or 40 }}%;" title="Cutoff: {{ t.cutoff_marks }} marks">⚑</span>
+              <span class="cbt-cc-progress-fill {{ 'is-neg' if neg_score else '' }}" style="width:{{ [0, t.score_pct or 0]|max }}%;"></span>
+              <span class="cbt-cc-cutoff-flag" style="left:{{ t.cutoff_pct or 40 }}%;" title="Cutoff: {{ t.cutoff_marks }} marks"></span>
             </div>
           </div>
+          <div class="cbt-cc-actions">
+            <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.result_view', attempt_uid=la.attempt_uid) }}">View Results</a>
+            {% if t.can_reattempt %}
+              <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('mocktest.pre_exam_instructions', test_id=t.id) }}">Reattempt →</a>
+            {% endif %}
+          </div>
           <div class="cbt-cc-footer">
-            <span>Attempted on {{ t.attempted_date_label }}</span>
-            <div class="cbt-cc-footer-right">
-              {% if t.can_reattempt %}
-                <a class="cbt-cc-reattempt-link" href="{{ url_for('mocktest.pre_exam_instructions', test_id=t.id) }}">Reattempt →</a>
-              {% else %}
-                <span style="color:var(--text-muted);font-size:0.75rem;">Max {{ t.max_attempts }} reached</span>
-              {% endif %}
-            </div>
+            <button type="button" class="cbt-link-btn" data-syllabus-test="{{ t.id }}">Syllabus</button>
+            <span>{{ t.attempted_date_label }}</span>
           </div>
         </div>
       {% else %}
-        <div class="cbt-series-card gt-card-item" data-cat="{{ t.category_code or 'CUSTOM' }}">
+        <div class="cbt-series-card gt-card-item"
+             data-title="{{ t.title|lower }}"
+             data-subj="{{ (t.subject or '')|lower }}"
+             data-cat="{{ t.category_code or 'CUSTOM' }}"
+             data-ttype="{{ t.test_type or 'full_length' }}">
           <div class="cbt-series-head">
             <span class="cmp-badge cmp-badge-primary" style="font-size:0.7rem;">{{ t.category_name or 'General' }}</span>
             <span class="cmp-badge">{{ (t.duration_sec // 60) }} Mins</span>
@@ -122,72 +199,37 @@
               {{ t.total_questions }} Questions &bull; {{ t.total_marks|int }} Marks
               {% if t.negative_marking_enabled and t.default_neg_marks %}&bull; -{{ t.default_neg_marks }} neg{% endif %}
             </p>
-            <div style="font-size:0.76rem;color:var(--text-muted);">🌐 English &amp; Hindi</div>
+            <div style="font-size:0.76rem;color:var(--text-muted);">
+              🌐 EN / हिं &bull; <button type="button" class="cbt-link-btn" data-syllabus-test="{{ t.id }}">Syllabus</button>
+            </div>
             <a href="{{ url_for('mocktest.pre_exam_instructions', test_id=t.id) }}" class="cmp-btn cmp-btn-primary" style="width:100%;margin-top:auto;">Start Test →</a>
           </div>
         </div>
       {% endif %}
     {% endfor %}
   </div>
+  <div id="gtEmptyFilterMsg" style="display:none;text-align:center;padding:24px 16px;color:var(--text-muted);font-size:0.88rem;">
+    No tests match this filter. Click <strong>All Categories</strong> to see all eligible tests.
+  </div>
   {% else %}
     {{ empty_state('No Eligible Tests Right Now', 'There are currently no published guest-eligible tests matching your class/batch.', '📝') }}
   {% endif %}
 </div>
-
-{% if completed_tests %}
-<div class="cmp-card">
-  <div class="cmp-card-title"><h2>Completed Attempts</h2></div>
-  <div class="cmp-table-wrap">
-    <table class="cmp-table">
-      <thead><tr><th>Test</th><th>Attempts</th><th>Action</th></tr></thead>
-      <tbody>
-        {% for t in completed_tests %}
-        <tr>
-          <td><strong>{{ t.title }}</strong><div style="font-size:0.78rem;color:var(--text-muted);">{{ t.total_questions }} Qs &bull; {{ t.total_marks|int }} Marks</div></td>
-          <td><span class="cmp-badge cmp-badge-success tabular-nums">Attempted {{ t.attempts_used }}×</span></td>
-          <td>
-            <div style="display:inline-flex;gap:6px;flex-wrap:wrap;">
-              {% if t.latest_completed_attempt %}
-                <a href="{{ url_for('mocktest.result_view', attempt_uid=t.latest_completed_attempt.attempt_uid) }}" class="cmp-btn cmp-btn-primary cmp-btn-sm">Analysis</a>
-                <a href="{{ url_for('mocktest.result_view', attempt_uid=t.latest_completed_attempt.attempt_uid, view='solutions') }}" class="cmp-btn cmp-btn-outline cmp-btn-sm">Solutions</a>
-              {% endif %}
-              {% if t.can_reattempt %}
-                <a href="{{ url_for('mocktest.pre_exam_instructions', test_id=t.id) }}" class="cmp-btn cmp-btn-secondary cmp-btn-sm">Reattempt →</a>
-              {% endif %}
-            </div>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</div>
-{% endif %}
 {% endblock %}
 {% block extra_js %}
+<script src="{{ static_v('js/components/cbt_common.js') }}"></script>
 <script nonce="{{ csp_nonce }}">
-  (function () {
-    var exp = document.getElementById('gtCatExplorer');
-    if (!exp) return;
-    var active = exp.getAttribute('data-init-cat') || 'ALL';
-    function sync() {
-      var n = 0;
-      document.querySelectorAll('#gtCatalogGrid .gt-card-item').forEach(function (c) {
-        var ok = (active === 'ALL' || c.dataset.cat === active);
-        c.style.display = ok ? '' : 'none';
-        if (ok) n++;
-      });
-      var b = document.getElementById('gtVisibleBadge');
-      if (b) b.textContent = n + ' Test' + (n === 1 ? '' : 's');
-    }
-    exp.querySelectorAll('[data-cat-code]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        active = btn.getAttribute('data-cat-code') || 'ALL';
-        exp.querySelectorAll('[data-cat-code]').forEach(function (b) { b.classList.toggle('is-active', b === btn); });
-        sync();
-      });
+  if (window.CBTCommon) {
+    window.CBTCommon.initCatalogFilter({
+      catExplorerId: 'gtCatExplorer',
+      typeTabsId: 'gtTypeChips',
+      searchId: 'gtSearchInput',
+      countBadgeId: 'gtVisibleBadge',
+      emptyMsgId: 'gtEmptyFilterMsg',
+      activeTileCountId: 'gtActiveTileCount',
+      activeTileLabelId: 'gtActiveTileLabel',
+      cardSelector: '.gt-card-item'
     });
-    sync();
-  })();
+  }
 </script>
 {% endblock %}

@@ -152,7 +152,7 @@
   {% endif %}
 </div>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 function asToggleStudentMonthRow(sid) {
   var row = document.getElementById("asStuMonthRow_" + sid);
   if (!row) return;
@@ -244,7 +244,7 @@ function asToggleStudentMonthRow(sid) {
   {% include "layout/_pagination.html" %}
 </div>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 (function(){
   var ROSTER = {{ students | tojson }};
   var ATT_MAP = {{ att_map | tojson }};

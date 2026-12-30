@@ -1,5 +1,6 @@
+{% set _theme_mode = as_appearance.theme_mode if as_appearance is defined and as_appearance.theme_mode in ('dark', 'light') else 'dark' %}
 <!DOCTYPE html>
-<html lang="{{ lang or 'en' }}" data-theme="light">
+<html lang="{{ lang or 'en' }}" data-theme="{{ _theme_mode }}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -10,8 +11,14 @@
   <link rel="stylesheet" href="{{ static_v('css/core/layout.css') }}" />
   <link rel="stylesheet" href="{{ static_v('css/components/ui.css') }}" />
   <link rel="stylesheet" href="{{ static_v('css/pages/cbt.css') }}" />
+  {% if as_appearance is defined and as_appearance.tokens %}
+  {% set _tk = as_appearance.tokens %}
+  <style id="cmpDynamicThemeStyle" nonce="{{ csp_nonce }}">
+    :root { --primary: {{ _tk.primary }}; --primary-hover: {{ _tk.primary_hover }}; --primary-soft: {{ _tk.primary_soft }}; }
+  </style>
+  {% endif %}
 </head>
-<body>
+<body class="cbt-dark-shell">
   <form method="POST" action="{{ url_for('mocktest.pre_exam_ready', test_id=test.id) }}" id="preExamReadyForm" class="cbt-gate-shell">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
     <header class="cbt-gate-header">

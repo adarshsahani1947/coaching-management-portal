@@ -1,0 +1,143 @@
+# Complete Capabilities & Non-IT Management Guide
+
+Welcome! This manual lists **every capability** of your Coaching Management Portal and explains **how to manage the entire system easily** from the web browser — designed for institute owners, principals, office staff, and teachers without an IT background.
+
+---
+
+## 1. Who Uses the Portal? (Roles & Access)
+
+| Role | Login Tab | What They Can Do |
+|---|---|---|
+| **Administrator (Principal/Owner)** | **Admin** | Full control of students, teachers, fees, attendance, offline exams, online CBT mock tests, selective printing, reports, centres, themes, modules, and setup wizard. |
+| **Faculty / Teacher** | **Faculty** | Work inside permissions granted by Admin: mark attendance, update fees (if allowed), enroll/edit students, enter exam marks, review question/route errors, and create/manage their own mock tests. Cannot permanently delete tests. |
+| **Student** | **Student** | View attendance, fee ledger & download QR-verified receipts, admit cards, report cards, digital ID card, take CBT mock tests, bookmark questions, review solutions, and report question issues. |
+| **Walk-In / Registered Guest** | **Enter Exam Portal →** | Attempt guest-enabled CBT mock tests with zero portal account. Paused unfinished guest attempts are **automatically deleted after 7 days** so the database stays clean. |
+| **Developer** | **Developer** link | Technical health, logs, rate-limit unlock, and audited emergency access. |
+
+---
+
+## 2. Complete Capability List
+
+### A. Setup, Branding & System Controls
+- **First-Time Web Setup Wizard (`/setup` & `/admin/setup`)**: Rotate default Admin username & password, set institute name/logo/tagline/address/session/currency, choose Light/Dark mode and color preset, and toggle modules on/off.
+- **Admin Profile (`/admin/profile`)**: Change Admin username or password (always requires verifying your current password).
+- **Theme & Appearance (`/admin/appearance`)**: Switch Light/Dark mode, choose color presets (Indigo, Sky, Emerald, Teal, Violet, Slate, Amber, Rose), spacing, font scale, and optionally allow personal user theme overrides.
+- **Feature Control Center (`/admin/control-center`)**: Enable/disable individual portal features with one switch and manage optional AI settings securely.
+- **Multi-Centre Support (`/admin/centres`)**: Add coaching branches with separate admission numbering prefixes.
+- **English / Hindi Switching**: Every user can switch instantly between English and Hindi (`109/109` translated keys in sync).
+- **Mobile-Ready Everywhere**: Every page, table, dashboard, picker, and fee form adapts cleanly to single-column phones and tablets with large touch targets.
+
+### B. Student Admissions, Privacy & Records
+- **Online Self-Registration & Teacher Enrollment**: Shareable admission links for students and faculty.
+- **Approval Queue (`/admin/admissions`)**: Review complete applications side-by-side before approving into active roster.
+- **Search-First Directory (`/admin/students`)**: Fast typo-tolerant search (15 per page) that keeps pages snappy even with thousands of students.
+- **Student Dossier (`/admin/students/<id>`)**: Full profile, attendance totals, fee history, ID card, edit, and delete controls.
+- **Female Candidate Privacy Protection**: Mobile numbers, email addresses, and Aadhaar/ID numbers for female students are **automatically masked** on screens and printouts. When an Admin genuinely needs to view/print unmasked contacts, clicking **Reveal Contact (Audited)** logs the action permanently in the **Sensitive Access Audit Log** (who, when, IP, and reason).
+- **Batch Promotion (`/admin/promotion`)**: Move an entire class to the next session in one action.
+- **Digital & Batch ID Cards**: Single printable ID card or dense 2×4 (8 cards per A4 page) sheets.
+
+### C. Fee Collection & Receipts (Redesigned Easy 3-Step Flow)
+Open **Fees** (`/admin/fees` or `/teacher/fees`). It works effortlessly on both phones and desktops in a single clean column:
+
+1. **Snapshot Bar**: Shows *Collected*, *Paid Students*, and *Due Students* at a glance. Expand **Change Snapshot Scope** to switch between specific Month, Academic Session, or Whole Year.
+2. **Step 1 — Find & Select Student**: Type name, 5-digit admission number, roll number, or mobile and click **Search**. Once picked, a clear student banner shows their class, batch, admission number, monthly fee, and quick links to **Dossier** / **Print Data**.
+3. **Step 2 — Select Month(s)**: Tap large touch-friendly month pills (e.g., *Apr 26*, *May 26*) or use one-tap presets: **Current Month**, **Next 3 Months**, **Full Quarter**, **Clear**. Expand **Cross-Year Months** to include next calendar year (e.g., Dec 2026 + Jan 2027 on one receipt!).
+4. **Step 3 — Amount & Payment Mode**: Toggle **Per-Month Amount** vs **Combined Lump Sum**, verify tuition/transport fees (auto-filled from the student's profile), tap **Cash / UPI / Bank / Card**, set date/notes, check the high-contrast **Single Receipt Total**, and click **Collect Fee & Generate Receipt**.
+- **Break & Clear Unpaid Controls**: Mark leave/break months or remove accidental unpaid entries in one click.
+- **Instant Success Popup**: Immediately print **1-up / 2-up / 3-up / Both (Student+Office)** or send the receipt via **WhatsApp** (female numbers are never auto-filled).
+- **12-Month Fee Matrix**: Click **Apply** with optional class/batch/gender/status filters to see paid/due/break status for all 12 months.
+- **Recent Receipts & Batch A4 Print**: Tick checkboxes across multiple receipts and print them together as 1-up, 2-up, or 3-up A4 PDFs.
+- **Bulk Office Archive ZIP (Admin)**: Expand the bottom box to download office receipt PDFs filtered by date or period.
+
+### D. Attendance & Faculty Payroll
+- **Student Attendance**: Daily class marking (Present / Absent / Leave) with instant auto-save and monthly matrix registers.
+- **Faculty Attendance (`/admin/faculty-attendance`)**: Daily Present / Absent / Leave / Half-Day marking and monthly summary.
+- **Faculty Hub & Permissions (`/admin/faculty`)**: Register teachers, assign Class Teachers (by Class or by Teacher name), and toggle exact checkboxes for *Enroll Students*, *Edit Students*, *Approve Admissions*, *Collect Fees*, *Manage Exam Marks*, and *Post Web Notices*.
+- **Faculty Salary & Payouts (`/admin/faculty-payouts`)**: Record monthly salary payments with payment mode, date, and reference number, plus one-click selective print for any teacher.
+
+### E. Offline Exams & QR Attendance
+- **Exam Creation & Subjects**: Define exams, target classes/batches, pass percentages, and subjects.
+- **Admit Cards**: Generate and print 1, 2, or 3 admit cards per A4 page with QR verification codes.
+- **Seating Plan & Bench Slips**: Auto-arrange rooms and benches (with gender seating options), print master room charts, bench roll slips, and offline attendance sign-in rosters.
+- **QR Attendance Scanner**: Scan student admit cards from a phone/webcam to mark exam-hall attendance instantaneously.
+- **Marks Entry & Audit**: Teachers enter marks for assigned subjects; edits after the lock window go through the 3-way approval workflow.
+- **Report Cards**: Print 1, 2, or 3 polished A4 progress report cards per page with optional rank and principal signature.
+
+### F. Online CBT Mock Tests (Complete Modern Experience)
+- **Test Series Hub** (`/mocktest/student` & `/mocktest/public`): Underline tabs for **Chapter Test**, **Full Test**, **Subject Test**, and **Previously Attempted**; category explorer; negative-score display; score progress bars with cutoff marker; and a **Syllabus** popup on every test.
+- **Streamlined Pre-Exam Gate**: Single-screen instructions, language selector (*English / Hindi*), declaration checkbox, and **Agree and Continue** button — automatically matching your institute's Light or Dark mode.
+- **CBT Exam Runner**:
+  - Compact topbar with circular pause button, stacked countdown timer + title, `E | अ` bilingual switcher (auto-hidden on single-language sections), and palette toggle.
+  - Supports both **Standard Mode** and **Multi-Section Timed Mode** (`PART - A/B/C`, answered count pill, `Last X Mins` alert badge, sequential lock, and submit-section confirmation).
+  - Question bar with Q# badge, per-question timer, `+pos / -neg` marks, **⚠ Report Issue**, persistent **Bookmark** ribbon, and **☆/★ Star** toggle.
+  - Clean interleaved diagram layout, numbered option cards (`1.`–`4.`) supporting option images with **⤢ Zoom Lightbox**, and bidirectional **Jump to Question ⌄ ↔ Jump to Comprehension ⌃** pill for passage questions.
+  - Right-hand drawer with **Grid View | List View**, **? Symbols** 8-row guide modal, dynamic **Mark For Review ↔ Unmark Review**, and clear 4-row submit/pause confirmation popups.
+- **Solutions & Analytics**: Full score card, chapter/subject/difficulty breakdown, relational question/option/explanation figures, reattempt history, and **⚠ Report** button right inside solutions.
+- **Automatic 7-Day Guest Cleanup**: Unfinished/paused **Guest** attempts older than **7 days** are automatically and permanently deleted (along with their child answer/visit/event/bookmark rows) whenever new exams run — keeping your database fast and clutter-free with zero manual work.
+
+### G. Mock Test Authoring, Staged JSON Import & Live Error Reports
+Open **Mock Tests → Manage** (`/mocktest/manage`):
+
+- **Staged JSON / File Import (Zero Premature DB Writes!)**:
+  1. Upload a JSON paper file (or paste raw JSON) and click **Load & Preview**. Nothing is written to the database yet!
+  2. Review and **edit** the test title, category, duration, positive/negative marks, passing marks, UI mode, syllabus, language, and status.
+  3. **Edit or delete** individual questions right in the preview table before saving.
+  4. Click **Seed Test to Database** to save the entire test + questions atomically in one transaction (if any error exists, nothing partial is saved).
+- **Edit Existing Tests & Delete Individual Questions**: Click **Edit** on any existing test to update metadata or click **Delete** next to any single question (with option to also clean up unused orphan questions). Historical submitted student attempts stay intact!
+- **Admin-Only Permanent Test Delete**: Only **Admins** can delete an entire mock test (teachers receive an access-denied message). Deleting clears the test and all linked sections, attempts, results, answers, and optionally orphan questions from the Exam DB.
+- **Unified Question & Route Error Reports (`/mocktest/reports`)**:
+  - Students can report bad questions directly inside CBT or Solutions; portal route errors (403/404 on mocktest, 500, unhandled exceptions) are captured automatically.
+  - Both the **Admin Dashboard** and **Teacher Dashboard** show a live **Open CBT & Route Error Reports** alert panel with counts and direct **View / Resolve** links.
+  - Admins and authorized teachers can filter by *Source* (Question / Route) and *Status* (Open / In Review / Resolved / Dismissed) and add a resolution note when closing an item. Restricted teachers cannot resolve global route errors.
+
+### H. Compact Printing & Admin Selective Single-Student / Single-Teacher Print
+Every printed page across the entire portal automatically applies compact A4 styling (`6mm` margins, crisp small fonts, zebra-free borders, and **zero** navbars, sidebars, scrollbars, floating buttons, pagination bars, or action buttons).
+
+- **Selective Single-Student Print** (Admin only):
+  - Available from **Students Directory** (`🖨️ Print`), **Student Dossier** (`🖨️ Selective Print`), **Admin Dashboard Search** (`🖨 Print`), and the **Fee Collection** student banner (`🖨️ Print Data`).
+  - Use the checkboxes at the top before printing to pick **only** what you need: *Profile*, *Guardian & Address*, *Attendance*, *Fee Ledger*, *Offline Exams*, and *Online CBT Tests*, plus a **Compact Density** toggle (ON by default to fit maximum data on fewer A4 pages).
+  - For female students, contact details stay **masked** unless you explicitly click **Reveal Contact (Audited)**, which writes a permanent audit log entry first.
+- **Selective Single-Teacher Print** (Admin only):
+  - Available from **Faculty Hub** (`🖨️ Print Data`) and **Faculty Payouts** (`🖨️`).
+  - Toggle checkboxes for *Profile & Contact*, *Class & Subject Assignments*, *Portal Permissions*, *Attendance Record*, and *Salary & Payouts*, plus **Compact Density**.
+
+---
+
+## 3. Daily & Weekly Routine for Non-IT Managers
+
+| Frequency | Simple Task | Where to Click |
+|---|---|---|
+| **Daily** | Check Pending Admissions & Open Error Reports | **Admin Dashboard** (`/admin/dashboard`) |
+| **Daily** | Mark Student & Faculty Attendance | **Attendance** / **Faculty Attendance** |
+| **As Needed** | Collect Fees & share WhatsApp/A4 receipt | **Fees** (3-step mobile-first form) |
+| **As Needed** | Review & resolve reported CBT questions or errors | **Error Reports** (`/mocktest/reports`) |
+| **Before Exams** | Generate Admit Cards, Seating Plan & Bench Slips | **Offline Exams** |
+| **Weekly** | Back up your databases to Google Drive / USB | Run `python scripts/backup_database.py` |
+| **Start of Term** | Update session, promote classes, review teacher permissions | **Setup Wizard**, **Promotion**, **Faculty Hub** |
+
+---
+
+## 4. Security & Privacy Tips
+
+1. Use a **unique, strong Admin password** (at least 8–12 characters) and never share it with staff — give teachers their own **Faculty** accounts with only the permissions they need.
+2. Keep **Female Candidate Privacy Protection** respected — only use **Reveal Contact (Audited)** when strictly required.
+3. Keep regular backups of `storage/` (via `scripts/backup_database.py`) in a safe offline/cloud location outside the server.
+4. When a teacher leaves the institute, change their status to **Inactive** or **Left** in **Faculty Hub** — their login session is blocked automatically.
+5. Never expose `config/secrets.cfg`, `.secret_key`, or raw database files publicly.
+
+---
+
+## 5. Frequently Asked Questions (Non-IT FAQ)
+
+- **Can I delete a single wrong question from a mock test without re-uploading the whole paper?**  
+  Yes! Open **Mock Tests → Manage**, click **Edit** on the test, and click **Delete** beside that question. You can also delete wrong questions during **Stage 2 Preview** before seeding.
+- **What happens if I upload a JSON paper file by mistake?**  
+  Nothing is added to the database until you review the preview screen and explicitly click **Seed Test to Database**. Just refresh or click Clear if you picked the wrong file.
+- **How do I clean up unfinished Guest test attempts?**  
+  You don't have to! Any paused/unfinished **Guest** attempt older than **7 days** is automatically removed from the database.
+- **I printed a page and only got 10 rows per page with giant whitespace. Why?**  
+  All portal print views now default to compact `6mm` A4 margins with navbars/buttons hidden. In your browser's Print dialog, make sure **Scale** is `100%` (or *Default*) and **Margins** is set to *Default* or *Minimum*.
+- **Can a teacher delete a full mock test?**  
+  No — permanent mock test deletion is strictly **Admin-only**.
+- **My fee update screen used to show two cramped columns on my phone. Is that fixed?**  
+  Yes! All grids and forms across the portal now stack neatly into a single column on phones and tablets, and the Fee Update page uses a clean step-by-step layout with large tap pills.

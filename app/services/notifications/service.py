@@ -18,13 +18,13 @@ import time
 import urllib.parse
 import urllib.request
 from email.mime.text import MIMEText
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
-from app.config.settings import BASE_DIR, get_institute_config, load_secrets, now_in_timezone
+from app.config.settings import get_institute_config, load_secrets, now_in_timezone
 from app.database.schema import get_db_connection, get_setting
 
 
-from app.core.crypto import generate_otp_salt, hash_otp_hmac
+from app.core.encryption_service import generate_otp_salt, hash_otp_hmac
 
 
 def _hash_otp(code: str, salt: str = "", scope: str = "otp", identifier: str = "") -> str:

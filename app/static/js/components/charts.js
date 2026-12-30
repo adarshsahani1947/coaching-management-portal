@@ -1,6 +1,6 @@
 /* ============================================================================
    Lightweight Pure-SVG Charts (`js/components/charts.js`)
-   Visual Language matched to Primary SaaS Reference (Screenshot #15):
+   Theme-consistent visual styling aligned with design tokens:
    - Smooth Rose Pink spline area chart
    - Concentric radial progress rings (Rose / Mint / Indigo)
    - Horizontal comparison bars (Lavender / Golden Yellow)

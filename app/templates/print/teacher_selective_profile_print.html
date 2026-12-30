@@ -1,0 +1,190 @@
+{% extends "layout/base.html" %}
+{% block title %}Selective Faculty Print — {{ teacher.full_name }}{% endblock %}
+{% block extra_head %}
+<style nonce="{{ csp_nonce }}">
+  @media print {
+    @page { size: A4 portrait; margin: 6mm; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="sel-print-toolbar as-no-print">
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+    <div>
+      <h1 style="margin:0;font-size:1.15rem;">🖨️ Selective Faculty Print — {{ teacher.full_name }}</h1>
+      <p style="margin:3px 0 0;font-size:0.82rem;color:var(--text-muted);">Select which faculty sections to print. Compact density fits maximum records per A4 sheet.</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_faculty', q=teacher.full_name) }}">&larr; Back to Faculty Hub</a>
+      <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="window.print()">🖨️ Print Selected Data</button>
+    </div>
+  </div>
+  <div class="sel-print-checks" id="selPrintChecks">
+    <label><input type="checkbox" data-target="sec-t-profile" checked /> Profile &amp; Contact</label>
+    <label><input type="checkbox" data-target="sec-t-assignments" checked /> Class &amp; Subject Assignments</label>
+    <label><input type="checkbox" data-target="sec-t-perms" checked /> Portal Permissions</label>
+    <label><input type="checkbox" data-target="sec-t-attendance" checked /> Attendance Record</label>
+    <label><input type="checkbox" data-target="sec-t-payouts" checked /> Salary &amp; Payouts</label>
+    <label style="margin-left:auto;color:var(--primary);"><input type="checkbox" id="selPrintCompact" checked /> Compact Density (Fewer Pages)</label>
+  </div>
+</div>
+
+<div class="sel-print-sheet is-compact" id="selPrintSheet">
+  <div class="sel-print-hdr">
+    <div class="sel-print-hdr-left">
+      <img class="sel-print-logo" src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.style.display='none'" />
+      <div>
+        <div class="sel-print-inst">{{ cfg.INSTITUTE_FULL_NAME or cfg.INSTITUTE_NAME }}</div>
+        <div class="sel-print-sub">{{ cfg.INSTITUTE_ADDRESS or cfg.INSTITUTE_TAGLINE }}</div>
+        <div class="sel-print-sub" style="font-weight:700;color:#0369a1;">FACULTY RECORD SHEET &bull; ID #{{ teacher.id }}</div>
+      </div>
+    </div>
+    <div style="text-align:right;font-size:0.72rem;color:#334155;">
+      <div><strong>Printed:</strong> {{ generated_at }}</div>
+      <div><strong>By:</strong> {{ generated_by }}</div>
+      <div><strong>Status:</strong> {{ teacher.status }}</div>
+    </div>
+  </div>
+
+  <!-- 1. Profile & Contact -->
+  <section class="sel-print-section" id="sec-t-profile">
+    <div class="sel-print-sec-title">1. Faculty Profile, Contact &amp; Address</div>
+    <div style="display:flex;gap:12px;align-items:flex-start;">
+      {% if teacher.photo %}
+      <img class="sel-print-photo" src="{{ url_for('public.serve_private_media', filename=teacher.photo) }}" alt="{{ teacher.full_name }}" onerror="this.style.display='none'" />
+      {% endif %}
+      <div class="sel-print-kv-grid" style="flex:1;">
+        <div><strong>Full Name:</strong> {{ teacher.full_name }}</div>
+        <div><strong>Subject / Qualification:</strong> {{ teacher.subject or '-' }} / {{ teacher.qualification or '-' }}</div>
+        <div><strong>Gender / DOB:</strong> {{ teacher.gender or '-' }} / {{ teacher.dob or '-' }}</div>
+        <div><strong>Joining Date:</strong> {{ teacher.joining_date or '-' }}</div>
+        <div><strong>Mobile:</strong> {{ teacher.phone|format_mobile10 or '-' }}</div>
+        <div><strong>Email:</strong> {{ teacher.email or '-' }}</div>
+        <div><strong>ID / Aadhaar:</strong> <code>{{ teacher.national_id|format_aadhaar if teacher.national_id else '-' }}</code></div>
+        <div><strong>Monthly Salary:</strong> {{ currency_symbol }}{{ "%.2f"|format(teacher.salary_amount or 0) }}</div>
+        <div><strong>Address:</strong> {{ teacher.address_line or '-' }}{% if teacher.post_office %}, PO: {{ teacher.post_office }}{% endif %}{% if teacher.police_station %}, PS: {{ teacher.police_station }}{% endif %}</div>
+        <div><strong>District / State / {{ postal_code_label }}:</strong> {{ teacher.district or '-' }}, {{ teacher.state or '-' }} — {{ teacher.postal_code or '-' }}</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Class & Subject Assignments -->
+  <section class="sel-print-section" id="sec-t-assignments">
+    <div class="sel-print-sec-title">2. Class Teacher &amp; Exam Subject Assignments</div>
+    <div style="font-size:0.74rem;margin-bottom:4px;">
+      <strong>Class Teacher Duties:</strong>
+      {% if class_assignments %}
+        {% for ca in class_assignments %}
+          <span class="as-badge" style="margin-right:4px;">{{ ca.school_class }}{% if ca.batch %} ({{ ca.batch }}){% endif %}</span>
+        {% endfor %}
+      {% else %}
+        <span style="color:#64748b;">None assigned</span>
+      {% endif %}
+    </div>
+    {% if subject_assignments %}
+    <table class="sel-print-tbl">
+      <thead><tr><th>Exam</th><th>Session</th><th>Subject</th><th>Date</th><th>Max Marks</th></tr></thead>
+      <tbody>
+        {% for sa in subject_assignments %}
+        <tr>
+          <td>{{ sa.exam_name }}</td>
+          <td>{{ sa.academic_session or '-' }}</td>
+          <td>{{ sa.subject_name }}</td>
+          <td>{{ sa.exam_date or '-' }}</td>
+          <td>{{ sa.max_marks }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div style="font-size:0.74rem;color:#64748b;padding:2px 4px;">No exam subject duties assigned yet.</div>
+    {% endif %}
+  </section>
+
+  <!-- 3. Portal Permissions -->
+  <section class="sel-print-section" id="sec-t-perms">
+    <div class="sel-print-sec-title">3. Portal Access Permissions</div>
+    <div class="sel-print-kv-grid">
+      {% for p in perm_summary %}
+      <div><strong>{{ p.label }}:</strong> {{ 'Allowed' if p.allowed else 'Restricted' }}</div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <!-- 4. Attendance Record -->
+  <section class="sel-print-section" id="sec-t-attendance">
+    <div class="sel-print-sec-title">4. Attendance Summary ({{ att_summary.pct }}% — P:{{ att_summary.present }} / H:{{ att_summary.half_day }} / A:{{ att_summary.absent }} / L:{{ att_summary.leave }} / Total:{{ att_summary.total }})</div>
+    {% if att_recent %}
+    <table class="sel-print-tbl">
+      <thead><tr><th>Date</th><th>Status</th><th>Check-In</th><th>Marked By</th><th>Remarks</th></tr></thead>
+      <tbody>
+        {% for a in att_recent %}
+        <tr>
+          <td>{{ a.att_date }}</td>
+          <td><strong>{{ a.status }}</strong></td>
+          <td>{{ a.check_in_time or '-' }}</td>
+          <td>{{ a.marked_by or '-' }}</td>
+          <td>{{ a.remarks or '-' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div style="font-size:0.74rem;color:#64748b;padding:2px 4px;">No attendance entries recorded yet.</div>
+    {% endif %}
+  </section>
+
+  <!-- 5. Salary & Payouts -->
+  <section class="sel-print-section" id="sec-t-payouts">
+    <div class="sel-print-sec-title">5. Salary &amp; Payout Ledger — Total Paid: {{ currency_symbol }}{{ "%.2f"|format(payout_total) }} ({{ payouts|length }} Records)</div>
+    {% if payouts %}
+    <table class="sel-print-tbl">
+      <thead><tr><th>Period</th><th>Amount</th><th>Date</th><th>Mode</th><th>Reference</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for p in payouts %}
+        <tr>
+          <td>{{ p.payment_period }}</td>
+          <td><strong>{{ currency_symbol }}{{ "%.2f"|format(p.amount or 0) }}</strong></td>
+          <td>{{ p.payment_date or '-' }}</td>
+          <td>{{ p.payment_mode or '-' }}</td>
+          <td>{{ p.reference_no or '-' }}</td>
+          <td>{{ p.status or 'Paid' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div style="font-size:0.74rem;color:#64748b;padding:2px 4px;">No salary payouts recorded yet.</div>
+    {% endif %}
+  </section>
+
+  <div class="sel-print-sig-row">
+    <div>Faculty Signature</div>
+    <div>Office Seal &amp; Date</div>
+    <div style="text-align:center;">
+      {% if principal_signature_path %}
+      <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" style="max-height:26px;display:block;margin:0 auto 2px;" />
+      {% endif %}
+      Principal / Authorized Signatory
+    </div>
+  </div>
+</div>
+
+<script nonce="{{ csp_nonce }}">
+(function(){
+  var sheet = document.getElementById("selPrintSheet");
+  var compact = document.getElementById("selPrintCompact");
+  document.querySelectorAll("#selPrintChecks input[data-target]").forEach(function(cb){
+    cb.addEventListener("change", function(){
+      var sec = document.getElementById(cb.getAttribute("data-target"));
+      if (sec) sec.classList.toggle("is-unchecked", !cb.checked);
+    });
+  });
+  if (compact && sheet) {
+    compact.addEventListener("change", function(){
+      sheet.classList.toggle("is-compact", compact.checked);
+    });
+  }
+})();
+</script>
+{% endblock %}

@@ -231,7 +231,7 @@
   </div>
 </div>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 function asOpenApprovalPreview(btn) {
   var data = JSON.parse(btn.getAttribute("data-preview") || "{}");
   var esc = function(v){ return window.ASUI ? ASUI.escapeHtml(v) : String(v || ""); };
