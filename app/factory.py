@@ -125,6 +125,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
     from app.api.v1.portal_api_routes import api_v1_ext_bp
     from exam_system.exam_hub_routes import exams_hub_bp
     from app.modules.setup.setup_wizard_routes import setup_bp
+    from app.modules.productivity.productivity_routes import productivity_bp
     app.register_blueprint(platform_ext_bp)
     app.register_blueprint(privacy_bp)
     app.register_blueprint(control_bp)
@@ -132,6 +133,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
     app.register_blueprint(api_v1_ext_bp)
     app.register_blueprint(exams_hub_bp)
     app.register_blueprint(setup_bp)
+    app.register_blueprint(productivity_bp)
 
     # Register localization & formatting filters
     from app.services.localization_service import format_indian_date, format_inr, normalize_lang, translate

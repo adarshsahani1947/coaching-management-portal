@@ -67,11 +67,35 @@ def backup_database(db_path: Path, out_dir: Path) -> Path:
     return dest
 
 
+def prune_old_backups(out_dir: Path, keep: int) -> int:
+    """Keep only the newest `keep` backups per database prefix (along with their .sha256 files)."""
+    if keep <= 0 or not out_dir.exists():
+        return 0
+    groups: dict[str, List[Path]] = {}
+    for fp in out_dir.glob("*_backup_*.sqlite3"):
+        prefix = fp.name.split("_backup_", 1)[0]
+        groups.setdefault(prefix, []).append(fp)
+    removed = 0
+    for _prefix, files in groups.items():
+        files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in files[keep:]:
+            try:
+                old.unlink()
+                sha_f = old.with_suffix(".sqlite3.sha256")
+                if sha_f.exists():
+                    sha_f.unlink()
+                removed += 1
+            except OSError:
+                pass
+    return removed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Create verified online backups of portal & exam SQLite DBs.")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="Source main SQLite database path")
     parser.add_argument("--exam-db", type=Path, default=DEFAULT_EXAM_DB, help="Source exam SQLite database path")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Backup destination directory")
+    parser.add_argument("--keep", type=int, default=14, help="Number of rolling backups to keep per DB (0 = keep all)")
     parser.add_argument("--skip-exam-db", action="store_true", help="Skip backing up the dedicated exam DB")
     args = parser.parse_args()
     try:
@@ -80,6 +104,9 @@ def main() -> int:
             targets.append(args.exam_db.resolve())
         for t in targets:
             backup_database(t, args.out.resolve())
+        pruned = prune_old_backups(args.out.resolve(), int(args.keep))
+        if pruned:
+            print(f"Pruned {pruned} old backup file(s) (retention keep={args.keep}).")
         return 0
     except Exception as exc:
         print(f"Backup failed: {exc}", file=sys.stderr)

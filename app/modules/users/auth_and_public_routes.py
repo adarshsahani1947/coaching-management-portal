@@ -377,6 +377,20 @@ def portal_home() -> Any:
         public_cbt_count = 0
         featured_tests = []
 
+    # Real DB-driven batch timings / rooms / capacities from academic_batches
+    batch_cards: List[Dict[str, Any]] = []
+    try:
+        mconn = get_db_connection()
+        try:
+            brows = mconn.execute(
+                "SELECT name, name_hi, timing_label, room_label, seat_capacity FROM academic_batches WHERE is_active=1 AND (TRIM(COALESCE(timing_label,''))!='' OR TRIM(COALESCE(room_label,''))!='' OR COALESCE(seat_capacity,0)>0) ORDER BY sort_order ASC, id ASC LIMIT 8"
+            ).fetchall()
+            batch_cards = [dict(r) for r in brows]
+        finally:
+            mconn.close()
+    except Exception:
+        batch_cards = []
+
     return render_template(
         "public/portal_home.html",
         selected_role=role,
@@ -385,6 +399,7 @@ def portal_home() -> Any:
         lockout_remaining_sec=lock_rem,
         public_cbt_count=public_cbt_count,
         featured_tests=featured_tests,
+        batch_cards=batch_cards,
     )
 
 

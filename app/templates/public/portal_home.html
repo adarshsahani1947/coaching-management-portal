@@ -244,6 +244,15 @@
           </div>
         </div>
         {% endif %}
+        {% if batch_cards %}
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
+          {% for bc in batch_cards %}
+          <span class="as-badge as-badge-info" style="font-size:0.78rem;">
+            ⏰ {{ (bc.name_hi if (lang == 'hi' and bc.name_hi) else bc.name) }}{% if bc.timing_label %} — {{ bc.timing_label }}{% endif %}{% if bc.room_label %} ({{ bc.room_label }}){% endif %}{% if bc.seat_capacity %} • {{ bc.seat_capacity }} {% if lang == 'hi' %}सीटें{% else %}seats{% endif %}{% endif %}
+          </span>
+          {% endfor %}
+        </div>
+        {% endif %}
         {% if cfg.COURSES_LIST %}
         <div class="landing-meta-row" style="margin-top:8px;">
           <strong>{{ t('courses_and_exams', 'Courses & Exams') }}:</strong>

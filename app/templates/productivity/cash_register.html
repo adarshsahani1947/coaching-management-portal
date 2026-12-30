@@ -1,0 +1,105 @@
+{% extends "layout/base.html" %}
+{% block title %}Cash Register &amp; Expenses — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🧾 Daily Cash Register &amp; Expense Ledger</h1>
+    <p class="as-page-sub">Period: <strong>{{ start_date }}</strong> to <strong>{{ end_date }}</strong> &bull; Reconcile collections by payment mode, staff collector, faculty payouts, and operating expenses.</p>
+  </div>
+  <div class="as-no-print" style="display:flex;gap:6px;flex-wrap:wrap;">
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('productivity.cash_register') }}">Today</a>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('productivity.cash_register', preset='week') }}">Last 7 Days</a>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('productivity.cash_register', preset='month') }}">This Month</a>
+    <button type="button" class="as-btn as-btn-secondary as-btn-sm" onclick="window.print()">🖨 Print Closing Sheet</button>
+  </div>
+</div>
+
+<form method="GET" class="as-card as-no-print" style="margin-bottom:16px;">
+  <div class="as-form-grid">
+    <div class="as-field"><label>From Date</label><input name="start_date" type="date" value="{{ start_date }}" /></div>
+    <div class="as-field"><label>To Date</label><input name="end_date" type="date" value="{{ end_date }}" /></div>
+    <div class="as-field" style="justify-content:end;"><button type="submit" class="as-btn as-btn-primary">🔎 View Closing</button></div>
+  </div>
+</form>
+
+<div class="cmp-kpi-grid" style="margin-bottom:16px;">
+  <div class="cmp-kpi-card is-mint"><div class="cmp-kpi-label">Gross Fees Collected ({{ total_receipts }})</div><div class="cmp-kpi-val tabular-nums">{{ currency_symbol }}{{ "%.0f"|format(gross_collected) }}</div></div>
+  <div class="cmp-kpi-card is-yellow"><div class="cmp-kpi-label">Faculty Payouts ({{ payouts_cnt }})</div><div class="cmp-kpi-val tabular-nums">{{ currency_symbol }}{{ "%.0f"|format(payouts_total) }}</div></div>
+  <div class="cmp-kpi-card is-pink"><div class="cmp-kpi-label">Operating Expenses ({{ expenses|length }})</div><div class="cmp-kpi-val tabular-nums">{{ currency_symbol }}{{ "%.0f"|format(expenses_total) }}</div></div>
+  <div class="cmp-kpi-card is-lavender"><div class="cmp-kpi-label">Net Surplus</div><div class="cmp-kpi-val tabular-nums">{{ currency_symbol }}{{ "%.0f"|format(net_surplus) }}</div></div>
+</div>
+
+<div class="cmp-grid-2" style="margin-bottom:16px;">
+  <div class="as-card">
+    <h2 style="margin-top:0;">💳 Breakdown by Payment Mode</h2>
+    <table class="as-table">
+      <thead><tr><th>Mode</th><th>Receipts</th><th>Amount</th></tr></thead>
+      <tbody>
+        {% for r in by_mode %}
+          <tr><td><strong>{{ r.mode }}</strong></td><td class="tabular-nums">{{ r.cnt }}</td><td class="tabular-nums">{{ currency_symbol }}{{ "%.0f"|format(r.total) }}</td></tr>
+        {% else %}
+          <tr><td colspan="3" style="text-align:center;color:var(--text-secondary);">No paid receipts in this range.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="as-card">
+    <h2 style="margin-top:0;">👤 Breakdown by Staff Collector</h2>
+    <table class="as-table">
+      <thead><tr><th>Collected By</th><th>Receipts</th><th>Amount</th></tr></thead>
+      <tbody>
+        {% for r in by_staff %}
+          <tr><td><strong>{{ r.staff }}</strong></td><td class="tabular-nums">{{ r.cnt }}</td><td class="tabular-nums">{{ currency_symbol }}{{ "%.0f"|format(r.total) }}</td></tr>
+        {% else %}
+          <tr><td colspan="3" style="text-align:center;color:var(--text-secondary);">No staff collections recorded.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="as-card">
+  <h2 style="margin-top:0;">💸 Operating Expenses</h2>
+  <form method="POST" class="as-no-print" style="margin-bottom:16px;padding:12px;border-radius:10px;background:var(--bg-surface-alt);border:1px solid var(--border-subtle);">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="add_expense" />
+    <div class="as-form-grid">
+      <div class="as-field"><label>Date</label><input name="expense_date" type="date" value="{{ today_iso }}" required /></div>
+      <div class="as-field"><label>Category</label><select name="category">{% for c in expense_categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></div>
+      <div class="as-field"><label>Amount ({{ currency_symbol }}) *</label><input name="amount" type="number" step="0.01" min="1" required /></div>
+      <div class="as-field"><label>Mode</label><select name="payment_mode"><option>Cash</option><option>UPI</option><option>Bank</option><option>Card</option></select></div>
+      <div class="as-field" style="grid-column:1 / -1;"><label>Description</label><input name="description" placeholder="e.g., Question paper printing / Chalk / Electricity bill" /></div>
+    </div>
+    <button type="submit" class="as-btn as-btn-primary as-btn-sm" style="margin-top:10px;">➕ Record Expense</button>
+  </form>
+
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Date</th><th>Category</th><th>Description</th><th>Mode</th><th>Amount</th><th>By</th><th class="as-no-print">Action</th></tr></thead>
+      <tbody>
+        {% for e in expenses %}
+        <tr>
+          <td>{{ e.expense_date }}</td>
+          <td><span class="as-badge as-badge-info">{{ e.category }}</span></td>
+          <td>{{ e.description or '—' }}</td>
+          <td>{{ e.payment_mode }}</td>
+          <td class="tabular-nums"><strong>{{ currency_symbol }}{{ "%.0f"|format(e.amount) }}</strong></td>
+          <td><small>{{ e.recorded_by }}</small></td>
+          <td class="as-no-print">
+            <form method="POST" onsubmit="return confirm('Delete this expense?');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="delete_expense" />
+              <input type="hidden" name="expense_id" value="{{ e.id }}" />
+              <button type="submit" class="as-btn as-btn-outline as-btn-sm">🗑</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" style="text-align:center;color:var(--text-secondary);">No expenses recorded in this range.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,94 @@
+{% extends "layout/base.html" %}
+{% block title %}Academic Structure — Classes &amp; Batches — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🏫 Academic Structure — Classes &amp; Batches</h1>
+    <p class="as-page-sub">Single source of truth for allowed Classes (default fees + Hindi name) and Batches (timing, room, seat capacity). Active names automatically sync to registration &amp; enrollment dropdowns.</p>
+  </div>
+</div>
+
+<div class="cmp-grid-2" style="align-items:start;">
+  <!-- Classes Card -->
+  <div class="as-card">
+    <h2 style="margin-top:0;">🎓 Classes / Courses ({{ classes|length }})</h2>
+    <form method="POST" style="margin-bottom:16px;padding:12px;border-radius:10px;background:var(--bg-surface-alt);border:1px solid var(--border-subtle);">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="save_class" />
+      <div class="as-form-grid">
+        <div class="as-field"><label for="acNameEn">Class Name (EN) *</label><input id="acNameEn" name="name" required placeholder="e.g., Class 9" data-auto-hi-target="acNameHi" /></div>
+        <div class="as-field"><label for="acNameHi">हिन्दी नाम</label><input id="acNameHi" name="name_hi" placeholder="जैसे: कक्षा 9" /></div>
+        <div class="as-field"><label for="acFee">Default Monthly Fee ({{ currency_symbol }})</label><input id="acFee" name="default_monthly_fee" type="number" step="0.01" min="0" value="0" /></div>
+        <div class="as-field"><label for="acSort">Sort Order</label><input id="acSort" name="sort_order" type="number" value="0" /></div>
+      </div>
+      <button type="submit" class="as-btn as-btn-primary as-btn-sm" style="margin-top:10px;">➕ Add Class</button>
+    </form>
+
+    <div class="as-table-wrap">
+      <table class="as-table">
+        <thead><tr><th>Class</th><th>Default Fee</th><th>Students</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody>
+          {% for c in classes %}
+          <tr>
+            <td><strong>{{ c.name }}</strong>{% if c.name_hi %}<br><small style="color:var(--text-secondary);">{{ c.name_hi }}</small>{% endif %}</td>
+            <td class="tabular-nums">{{ currency_symbol }}{{ "%.0f"|format(c.default_monthly_fee or 0) }}</td>
+            <td class="tabular-nums">{{ c.student_count }}</td>
+            <td><span class="as-badge as-badge-{{ 'success' if c.is_active else 'warning' }}">{{ 'Active' if c.is_active else 'Hidden' }}</span></td>
+            <td>
+              <form method="POST" style="display:inline;" onsubmit="return confirm('Delete class {{ c.name }}?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                <input type="hidden" name="action" value="delete_class" />
+                <input type="hidden" name="id" value="{{ c.id }}" />
+                <button type="submit" class="as-btn as-btn-outline as-btn-sm">🗑</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Batches Card -->
+  <div class="as-card">
+    <h2 style="margin-top:0;">⏰ Batches / Sections ({{ batches|length }})</h2>
+    <form method="POST" style="margin-bottom:16px;padding:12px;border-radius:10px;background:var(--bg-surface-alt);border:1px solid var(--border-subtle);">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="save_batch" />
+      <div class="as-form-grid">
+        <div class="as-field"><label for="abNameEn">Batch Name (EN) *</label><input id="abNameEn" name="name" required placeholder="e.g., Morning" data-auto-hi-target="abNameHi" /></div>
+        <div class="as-field"><label for="abNameHi">हिन्दी नाम</label><input id="abNameHi" name="name_hi" placeholder="जैसे: सुबह" /></div>
+        <div class="as-field"><label for="abTime">Timing</label><input id="abTime" name="timing_label" placeholder="e.g., 6:00–8:00 AM" /></div>
+        <div class="as-field"><label for="abRoom">Room</label><input id="abRoom" name="room_label" placeholder="e.g., Hall A" /></div>
+        <div class="as-field"><label for="abCap">Seat Capacity</label><input id="abCap" name="seat_capacity" type="number" min="0" value="0" /></div>
+        <div class="as-field"><label for="abSort">Sort Order</label><input id="abSort" name="sort_order" type="number" value="0" /></div>
+      </div>
+      <button type="submit" class="as-btn as-btn-primary as-btn-sm" style="margin-top:10px;">➕ Add Batch</button>
+    </form>
+
+    <div class="as-table-wrap">
+      <table class="as-table">
+        <thead><tr><th>Batch</th><th>Timing / Room</th><th>Seats</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody>
+          {% for b in batches %}
+          <tr>
+            <td><strong>{{ b.name }}</strong>{% if b.name_hi %}<br><small style="color:var(--text-secondary);">{{ b.name_hi }}</small>{% endif %}</td>
+            <td>{{ b.timing_label or '—' }}{% if b.room_label %}<br><small>{{ b.room_label }}</small>{% endif %}</td>
+            <td class="tabular-nums">{{ b.student_count }}{% if b.seat_capacity %} / {{ b.seat_capacity }}{% endif %}</td>
+            <td><span class="as-badge as-badge-{{ 'success' if b.is_active else 'warning' }}">{{ 'Active' if b.is_active else 'Hidden' }}</span></td>
+            <td>
+              <form method="POST" style="display:inline;" onsubmit="return confirm('Delete batch {{ b.name }}?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                <input type="hidden" name="action" value="delete_batch" />
+                <input type="hidden" name="id" value="{{ b.id }}" />
+                <button type="submit" class="as-btn as-btn-outline as-btn-sm">🗑</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

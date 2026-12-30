@@ -1,0 +1,66 @@
+{% extends "layout/base.html" %}
+{% block title %}Bulk Student CSV Import &amp; Export — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>📥 Bulk Student CSV Import &amp; Roster Export</h1>
+    <p class="as-page-sub">Preview-first importer validates every row against your configured Classes, Batches &amp; unique usernames before writing a single record.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('productivity.bulk_student_import', sample=1) }}">⬇ Sample CSV</a>
+    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('productivity.bulk_student_import', export=1) }}">⬇ Export Active Roster</a>
+  </div>
+</div>
+
+<form method="POST" enctype="multipart/form-data" class="as-card" style="margin-bottom:16px;">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="preview" />
+  <h2 style="margin-top:0;">Step 1: Upload CSV for Preview (Zero DB Writes)</h2>
+  <div class="as-form-grid">
+    <div class="as-field" style="grid-column:1 / -1;">
+      <label for="bulkCsvFile">CSV File (max 500 rows, UTF-8)</label>
+      <input id="bulkCsvFile" name="csv_file" type="file" accept=".csv,text/csv" required />
+    </div>
+  </div>
+  <button type="submit" class="as-btn as-btn-primary" style="margin-top:10px;">👁 Validate &amp; Preview CSV</button>
+</form>
+
+{% if preview_rows %}
+<div class="as-card">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+    <h2 style="margin:0;">Step 2: Preview Results — <span style="color:#059669;">{{ valid_count }} Valid</span> &bull; <span style="color:#dc2626;">{{ invalid_count }} Error</span></h2>
+    {% if valid_count > 0 %}
+    <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="commit" />
+      <textarea name="valid_rows_json" style="display:none;">{{ valid_payload_json }}</textarea>
+      <button type="submit" class="as-btn as-btn-mint">✅ Commit {{ valid_count }} Valid Student(s)</button>
+    </form>
+    {% endif %}
+  </div>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Row</th><th>Name</th><th>Username</th><th>Class / Batch</th><th>Fee</th><th>Validation</th></tr></thead>
+      <tbody>
+        {% for r in preview_rows %}
+        <tr>
+          <td>{{ r.row_num }}</td>
+          <td><strong>{{ r.name }}</strong>{% if r.name_hi %}<br><small>{{ r.name_hi }}</small>{% endif %}</td>
+          <td><code>{{ r.username }}</code></td>
+          <td>{{ r.school_class }} / {{ r.batch }}</td>
+          <td class="tabular-nums">{{ currency_symbol }}{{ "%.0f"|format(r.monthly_fee) }}</td>
+          <td>
+            {% if r.ok %}
+              <span class="as-badge as-badge-success">✓ Ready</span>
+            {% else %}
+              <span class="as-badge as-badge-danger">⚠ {{ r.error }}</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

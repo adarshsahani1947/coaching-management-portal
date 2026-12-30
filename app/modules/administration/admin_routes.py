@@ -161,11 +161,25 @@ def admin_dashboard() -> Any:
             sid_q = (request.args.get("search_id") or "").strip()
             search_pager = search_students_cached(conn, query=q, status="", page=page, per_page=resolve_per_page(request.args), search_id=sid_q)
             search_results = search_pager["items"]
+        today_cash = float(
+            conn.execute(
+                "SELECT COALESCE(SUM(amount),0) FROM fees WHERE status='Paid' AND substr(COALESCE(payment_date,''),1,10)=?",
+                (today,),
+            ).fetchone()[0]
+        )
+        due_enquiries = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM admission_enquiries WHERE status NOT IN ('Joined','Lost') AND (follow_up_date='' OR follow_up_date<=?)",
+                (today,),
+            ).fetchone()[0]
+        )
     finally:
         conn.close()
 
     from app.modules.examinations.engine.analytics import get_dashboard_error_summary
+    from app.modules.productivity.productivity_routes import get_backup_health_summary
     error_summary = get_dashboard_error_summary("admin", int(session.get("admin_id") or 0), limit=8)
+    backup_health = get_backup_health_summary()
 
     return render_template(
         "admin/dashboard.html",
@@ -176,6 +190,9 @@ def admin_dashboard() -> Any:
         search_results=search_results,
         search_pager=search_pager,
         error_summary=error_summary,
+        backup_health=backup_health,
+        today_cash=today_cash,
+        due_enquiries=due_enquiries,
     )
 
 
@@ -760,7 +777,7 @@ def admin_student_form(student_id: int | None = None) -> Any:
                         username=?, password_hash=?, email=?, name=?, name_hi=?, father_name=?, father_name_hi=?, mother_name=?, mother_name_hi=?,
                         dob=?, gender=?, phone=?, emergency_phone=?, national_id=?,
                         roll_number=?, admission_number=?, academic_session=?, batch=?, school_class=?,
-                        stream=?, monthly_fee=?, admission_date=?,
+                        stream=?, monthly_fee=?, fee_concession_pct=?, fee_concession_amount=?, fee_concession_note=?, admission_date=?,
                         address_line=?, address_line_hi=?, post_office=?, police_station=?, city_block=?, subdivision=?,
                         district=?, state=?, country=?, postal_code=?,
                         photo=?, id_doc=?, status=?, bus_route_id=?, bus_stop=?, bus_monthly_fee=?, updated_at=?
@@ -770,7 +787,11 @@ def admin_student_form(student_id: int | None = None) -> Any:
                         username, pw_hash, email, name, name_hi, father_name, father_name_hi, mother_name, mother_name_hi,
                         dob, gender, phone, emergency_phone, national_id_enc or (student.get("national_id") if not (request.form.get("national_id") or "").strip() else ""),
                         roll_no, adm_no, academic_session, batch, school_class,
-                        stream, monthly_fee, admission_date,
+                        stream, monthly_fee,
+                        max(0.0, min(100.0, safe_float(request.form.get("fee_concession_pct"), 0.0))),
+                        max(0.0, safe_float(request.form.get("fee_concession_amount"), 0.0)),
+                        (request.form.get("fee_concession_note") or "").strip()[:120],
+                        admission_date,
                         addr["address_line"], address_line_hi, addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
                         addr["district"], addr["state"], addr["country"], addr["postal_code"],
                         photo_name or student.get("photo", ""), doc_name or student.get("id_doc", ""),
@@ -822,18 +843,22 @@ def admin_student_form(student_id: int | None = None) -> Any:
                         username, password_hash, email, name, name_hi, father_name, father_name_hi, mother_name, mother_name_hi,
                         dob, gender, phone, emergency_phone, national_id,
                         roll_number, admission_number, academic_session, batch, school_class,
-                        stream, monthly_fee, admission_date,
+                        stream, monthly_fee, fee_concession_pct, fee_concession_amount, fee_concession_note, admission_date,
                         address_line, address_line_hi, post_office, police_station, city_block, subdivision,
                         district, state, country, postal_code,
                         photo, id_doc, status, approved_by_name, approved_by_role,
                         bus_route_id, bus_stop, bus_monthly_fee, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Admin', ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Admin', ?, ?, ?, ?, ?)
                     """,
                     (
                         username, hash_password(raw_pw), email, name, name_hi, father_name, father_name_hi, mother_name, mother_name_hi,
                         dob, gender, phone, emergency_phone, national_id_enc,
                         roll_no, adm_no, academic_session, batch, school_class,
-                        stream, monthly_fee, admission_date,
+                        stream, monthly_fee,
+                        max(0.0, min(100.0, safe_float(request.form.get("fee_concession_pct"), 0.0))),
+                        max(0.0, safe_float(request.form.get("fee_concession_amount"), 0.0)),
+                        (request.form.get("fee_concession_note") or "").strip()[:120],
+                        admission_date,
                         addr["address_line"], address_line_hi, addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
                         addr["district"], addr["state"], addr["country"], addr["postal_code"],
                         photo_name, doc_name, status, actor,
@@ -849,10 +874,32 @@ def admin_student_form(student_id: int | None = None) -> Any:
                 invalidate_search_cache()
                 flash(f"Enrolled student {name} (Admission #{adm_no}, Roll #{roll_no}).", "success")
                 return redirect(url_for("admin.admin_student_dossier", student_id=new_id))
+        from app.modules.productivity.productivity_routes import get_structured_academic_catalog
+        acad_cat = get_structured_academic_catalog(conn)
+        class_fee_map = acad_cat.get("class_fee_map", {})
     finally:
         conn.close()
 
-    return render_template("admin/student_form.html", student=student, bus_routes=bus_routes, is_edit=bool(student_id))
+    if not student_id and not student:
+        prefill = {
+            "name": (request.args.get("prefill_name") or "").strip(),
+            "name_hi": (request.args.get("prefill_name_hi") or "").strip(),
+            "father_name": (request.args.get("prefill_father") or "").strip(),
+            "phone": (request.args.get("prefill_phone") or "").strip(),
+            "school_class": (request.args.get("prefill_class") or "").strip(),
+            "batch": (request.args.get("prefill_batch") or "").strip(),
+        }
+        if prefill["school_class"] and prefill["school_class"] in class_fee_map:
+            prefill["monthly_fee"] = class_fee_map[prefill["school_class"]]
+        student = {k: v for k, v in prefill.items() if v not in ("", None)}
+
+    return render_template(
+        "admin/student_form.html",
+        student=student,
+        bus_routes=bus_routes,
+        is_edit=bool(student_id),
+        class_fee_map=class_fee_map,
+    )
 
 
 @admin_bp.route("/students/<int:student_id>")

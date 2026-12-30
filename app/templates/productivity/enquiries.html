@@ -1,0 +1,82 @@
+{% extends "layout/base.html" %}
+{% block title %}Admission Enquiries CRM — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>📞 Admission Enquiries &amp; Lead Follow-Up</h1>
+    <p class="as-page-sub">Track walk-in and phone enquiries so no prospective student slips through the cracks — convert to full admission in 1 click.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <a class="as-btn {{ 'as-btn-primary' if due_today else 'as-btn-outline' }} as-btn-sm" href="{{ url_for('productivity.admission_enquiries', due_today=1) }}">⏰ Follow-Ups Due ({{ due_today_count }})</a>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('productivity.admission_enquiries') }}">All Leads</a>
+  </div>
+</div>
+
+<form method="POST" class="as-card" style="margin-bottom:16px;">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="add" />
+  <h2 style="margin-top:0;">➕ Log New Enquiry</h2>
+  <div class="as-form-grid">
+    <div class="as-field"><label for="enqNameEn">Student Name (EN) *</label><input id="enqNameEn" name="student_name" required data-auto-hi-target="enqNameHi" /></div>
+    <div class="as-field"><label for="enqNameHi">छात्र नाम (हिन्दी)</label><input id="enqNameHi" name="student_name_hi" /></div>
+    <div class="as-field"><label>Parent / Guardian</label><input name="parent_name" /></div>
+    <div class="as-field"><label>Mobile (10 digits)</label><input name="phone" data-mobile-input /></div>
+    <div class="as-field"><label>{{ cfg.CLASS_LABEL }}</label><select name="school_class"><option value="">Select</option>{% for c in class_options %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></div>
+    <div class="as-field"><label>{{ cfg.GROUP_LABEL }}</label><select name="batch"><option value="">Select</option>{% for b in batch_options %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</select></div>
+    <div class="as-field"><label>Follow-Up Date</label><input name="follow_up_date" type="date" value="{{ today_iso }}" /></div>
+    <div class="as-field"><label>Source</label><select name="source"><option>Walk-In</option><option>Phone</option><option>WhatsApp</option><option>Referral</option><option>Banner / Poster</option></select></div>
+    <div class="as-field" style="grid-column:1 / -1;"><label>Notes</label><input name="notes" placeholder="e.g., Interested in morning batch, requested demo class" /></div>
+  </div>
+  <button type="submit" class="as-btn as-btn-primary as-btn-sm" style="margin-top:10px;">💾 Save Enquiry</button>
+</form>
+
+<form method="GET" class="as-card" style="margin-bottom:16px;">
+  <div class="as-form-grid">
+    <div class="as-field"><label>Status</label><select name="status"><option value="">All</option>{% for st in statuses %}<option value="{{ st }}" {{ 'selected' if status_filter == st else '' }}>{{ st }} ({{ counts.get(st, 0) }})</option>{% endfor %}</select></div>
+    <div class="as-field"><label>Search</label><input name="q" value="{{ search_q }}" placeholder="Name, phone, notes..." /></div>
+    <div class="as-field" style="justify-content:end;"><button type="submit" class="as-btn as-btn-primary as-btn-sm">🔎 Filter</button></div>
+  </div>
+</form>
+
+<div class="as-card">
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Lead</th><th>Class / Batch</th><th>Phone / Source</th><th>Follow-Up</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for e in enquiries %}
+        <tr>
+          <td><strong>{{ e.student_name }}</strong>{% if e.student_name_hi %}<br><small>{{ e.student_name_hi }}</small>{% endif %}{% if e.parent_name %}<br><small style="color:var(--text-secondary);">Parent: {{ e.parent_name }}</small>{% endif %}</td>
+          <td>{{ e.school_class or '—' }} / {{ e.batch or '—' }}</td>
+          <td>{{ e.phone or '—' }}<br><small>{{ e.source }}</small></td>
+          <td>{{ e.follow_up_date or '—' }}</td>
+          <td>
+            <form method="POST" style="display:flex;gap:4px;align-items:center;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="update_status" />
+              <input type="hidden" name="id" value="{{ e.id }}" />
+              <select name="status" style="padding:4px;">{% for st in statuses %}<option value="{{ st }}" {{ 'selected' if e.status == st else '' }}>{{ st }}</option>{% endfor %}</select>
+              <input type="hidden" name="follow_up_date" value="{{ e.follow_up_date }}" />
+              <button type="submit" class="as-btn as-btn-outline as-btn-sm">💾</button>
+            </form>
+          </td>
+          <td style="white-space:nowrap;">
+            {% if e.status != 'Joined' %}
+              <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_student_form', prefill_name=e.student_name, prefill_name_hi=e.student_name_hi, prefill_father=e.parent_name, prefill_phone=e.phone, prefill_class=e.school_class, prefill_batch=e.batch) }}">Enroll →</a>
+            {% endif %}
+            <form method="POST" style="display:inline;" onsubmit="return confirm('Delete enquiry?');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="delete" />
+              <input type="hidden" name="id" value="{{ e.id }}" />
+              <button type="submit" class="as-btn as-btn-outline as-btn-sm">🗑</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" style="text-align:center;color:var(--text-secondary);">No enquiries logged yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "layout/_pagination.html" %}
+</div>
+{% endblock %}

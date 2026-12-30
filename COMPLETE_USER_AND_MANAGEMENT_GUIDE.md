@@ -110,6 +110,19 @@ Every printed page across the entire portal automatically applies compact A4 sty
 
 ---
 
+---
+
+### I. Manager & Productivity Suite
+- **Classes & Batches Setup (`/admin/academic-structure`)**: Configure default monthly fee per class (auto-fills during enrollment), Hindi display names, batch timings, rooms, and seat capacity — synced automatically to registration dropdowns.
+- **Fee Defaulters & Concessions (`/admin/finance/defaulters`)**: View unpaid students by Month/Class/Batch, apply % or flat sibling/merit concessions, export CSV, and send privacy-safe WhatsApp reminders.
+- **Cash Register & Expenses (`/admin/finance/cash-register`)**: Reconcile fees by Cash/UPI/Bank/Card and by staff collector, record operating expenses, deduct faculty payouts, and print A4 Net Surplus closing sheets.
+- **Admission Enquiries CRM (`/admin/enquiries`)**: Log walk-in/phone leads, track follow-ups due today, and convert to enrollment in 1 click.
+- **Bulk Student CSV Import (`/admin/students/bulk-import`)**: Download sample CSV, preview validation errors (strict Class/Batch & duplicate username checks), commit valid rows atomically, or export the active roster.
+- **Study Notes & Homework**: Share PDFs/images scoped strictly to Admin, assigned Class Teachers, and enrolled Students of that Class/Batch (`/admin/study-materials`, `/teacher/study-materials`, `/student/study-materials`).
+- **CBT Weak-Topic & Question Health Insights (`/mocktest/insights`)**: Spot lowest-accuracy topics, high-skip questions, and struggling 1st-attempt students.
+- **Student Mistake Notebook (`/student/mistakes`) & Progress Card (`/student/progress-card`)**: Auto-collected wrong/skipped CBT questions for revision plus printable/WhatsApp-shareable attendance, accuracy & study streak card.
+- **System Diagnostics & Rolling Backups (`/admin/diagnostics`)**: Monitor DB sizes, WAL mode, backup age badge, translation parity, and run verified online backups (`scripts/backup_database.py --keep 14`).
+
 ## 3. Daily & Weekly Routine for Non-IT Managers
 
 | Frequency | Simple Task | Where to Click |

@@ -1,0 +1,55 @@
+{% extends "layout/base.html" %}
+{% block title %}My Progress Card — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head as-no-print">
+  <div>
+    <h1>📈 My Study Streak &amp; Progress Card</h1>
+    <p class="as-page-sub">Real attendance, CBT accuracy, and consecutive study streak — printable or shareable to guardians on WhatsApp.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="window.print()">🖨 Print A4</button>
+    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ wa_share_url }}" target="_blank" rel="noopener">Share on WhatsApp</a>
+  </div>
+</div>
+
+<div class="as-card">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;border-bottom:2px solid var(--border-subtle);padding-bottom:12px;margin-bottom:16px;">
+    <div>
+      <h2 style="margin:0;">{{ cfg.INSTITUTE_FULL_NAME }}</h2>
+      <div style="font-size:0.86rem;color:var(--text-secondary);">Student Progress Summary &bull; Session {{ default_academic_session }}</div>
+    </div>
+    <div style="text-align:right;font-size:0.88rem;">
+      <strong>{{ student.name }}</strong>{% if student.name_hi %} ({{ student.name_hi }}){% endif %}<br>
+      Adm No: <code>{{ student.admission_number or '—' }}</code> &bull; {{ student.school_class }} ({{ student.batch }})
+    </div>
+  </div>
+
+  <div class="cmp-kpi-grid" style="margin-bottom:16px;">
+    <div class="cmp-kpi-card is-mint"><div class="cmp-kpi-label">Attendance</div><div class="cmp-kpi-val tabular-nums">{{ att_pct }}%</div><div class="cmp-kpi-sub">{{ present_cnt }}P / {{ absent_cnt }}A</div></div>
+    <div class="cmp-kpi-card is-lavender"><div class="cmp-kpi-label">Study Streak</div><div class="cmp-kpi-val tabular-nums">{{ streak_days }}d</div><div class="cmp-kpi-sub">Active consecutive days</div></div>
+    <div class="cmp-kpi-card is-yellow"><div class="cmp-kpi-label">Avg CBT Accuracy</div><div class="cmp-kpi-val tabular-nums">{{ avg_acc }}%</div><div class="cmp-kpi-sub">{{ cbt_results|length }} recent attempt(s)</div></div>
+    <div class="cmp-kpi-card is-pink"><div class="cmp-kpi-label">Avg Score %</div><div class="cmp-kpi-val tabular-nums">{{ avg_pct }}%</div><div class="cmp-kpi-sub">From submitted mock tests</div></div>
+  </div>
+
+  <h3 style="margin:10px 0;">Recent CBT Mock Test Performance</h3>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Test</th><th>Attempt</th><th>Score</th><th>%</th><th>Accuracy</th><th>Date</th></tr></thead>
+      <tbody>
+        {% for r in cbt_results %}
+        <tr>
+          <td><strong>{{ r.title }}</strong></td>
+          <td class="tabular-nums">#{{ r.attempt_number or 1 }}</td>
+          <td class="tabular-nums">{{ r.total_score }} / {{ r.max_marks }}</td>
+          <td class="tabular-nums">{{ "%.1f"|format(r.percentage or 0) }}%</td>
+          <td class="tabular-nums">{{ "%.1f"|format(r.accuracy_pct or 0) }}%</td>
+          <td>{{ (r.submitted_at_utc or '')[:10] }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" style="text-align:center;color:var(--text-secondary);">No CBT tests submitted yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

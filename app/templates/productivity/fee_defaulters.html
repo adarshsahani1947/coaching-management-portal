@@ -1,0 +1,74 @@
+{% extends "layout/base.html" %}
+{% block title %}Fee Defaulters &amp; Concessions — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>⏳ Fee Defaulters &amp; Concession Discounts — {{ period }}</h1>
+    <p class="as-page-sub">Unpaid active students with automatic concession deduction and privacy-safe WhatsApp reminders (female numbers are never exposed).</p>
+  </div>
+  <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('productivity.fee_defaulters', month=sel_month, year=sel_year, school_class=cls_filter, batch=batch_filter, export='csv') }}">⬇ Export CSV</a>
+</div>
+
+<div class="cmp-kpi-grid" style="margin-bottom:16px;">
+  <div class="cmp-kpi-card is-pink"><div class="cmp-kpi-label">Unpaid Students ({{ period }})</div><div class="cmp-kpi-val tabular-nums">{{ total_defaulters }}</div></div>
+  <div class="cmp-kpi-card is-yellow"><div class="cmp-kpi-label">Estimated Pending Total</div><div class="cmp-kpi-val tabular-nums">{{ currency_symbol }}{{ "%.0f"|format(total_due_sum) }}</div></div>
+</div>
+
+<form method="GET" class="as-card" style="margin-bottom:16px;">
+  <div class="as-form-grid">
+    <div class="as-field"><label>Month</label><select name="month">{% for m in month_names %}<option value="{{ m }}" {{ 'selected' if sel_month == m else '' }}>{{ m }}</option>{% endfor %}</select></div>
+    <div class="as-field"><label>Year</label><input name="year" type="number" value="{{ sel_year }}" /></div>
+    <div class="as-field"><label>{{ cfg.CLASS_LABEL }}</label><select name="school_class"><option value="">All</option>{% for c in class_options %}<option value="{{ c }}" {{ 'selected' if cls_filter == c else '' }}>{{ c }}</option>{% endfor %}</select></div>
+    <div class="as-field"><label>{{ cfg.GROUP_LABEL }}</label><select name="batch"><option value="">All</option>{% for b in batch_options %}<option value="{{ b }}" {{ 'selected' if batch_filter == b else '' }}>{{ b }}</option>{% endfor %}</select></div>
+    <div class="as-field"><label>Typo Search</label><input name="q" value="{{ search_q }}" placeholder="Name / Hindi / Adm No..." /></div>
+  </div>
+  <button type="submit" class="as-btn as-btn-primary as-btn-sm" style="margin-top:10px;">🔎 Filter Defaulters</button>
+</form>
+
+<div class="as-card">
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Student</th><th>Adm No</th><th>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</th><th>Fee Breakdown</th><th>Concession</th><th>Actions</th></tr></thead>
+      <tbody>
+        {% for d in defaulters %}
+        <tr>
+          <td>
+            <strong>{{ d.name }}</strong>
+            {% if d.name_hi %}<br><small style="color:var(--text-secondary);">{{ d.name_hi }}</small>{% endif %}
+          </td>
+          <td><code>{{ d.admission_number or '—' }}</code></td>
+          <td>{{ d.school_class or '—' }} / {{ d.batch or '—' }}</td>
+          <td class="tabular-nums">
+            <strong>{{ currency_symbol }}{{ "%.0f"|format(d.fee_info.total) }}</strong>
+            {% if d.fee_info.discount > 0 or d.fee_info.bus > 0 %}
+              <br><small style="color:var(--text-secondary);">Base {{ currency_symbol }}{{ "%.0f"|format(d.fee_info.base) }}{% if d.fee_info.discount > 0 %} − {{ currency_symbol }}{{ "%.0f"|format(d.fee_info.discount) }}{% endif %}{% if d.fee_info.bus > 0 %} + Bus {{ currency_symbol }}{{ "%.0f"|format(d.fee_info.bus) }}{% endif %}</small>
+            {% endif %}
+          </td>
+          <td>
+            <form method="POST" style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="save_concession" />
+              <input type="hidden" name="student_id" value="{{ d.id }}" />
+              <input name="fee_concession_pct" type="number" step="0.5" min="0" max="100" value="{{ d.fee_concession_pct or 0 }}" style="width:58px;padding:4px;" title="Discount %" />%
+              <input name="fee_concession_amount" type="number" step="1" min="0" value="{{ d.fee_concession_amount or 0 }}" style="width:68px;padding:4px;" title="Flat discount" />
+              <button type="submit" class="as-btn as-btn-outline as-btn-sm" title="Save concession">💾</button>
+            </form>
+          </td>
+          <td style="white-space:nowrap;">
+            <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_fees', q=d.admission_number or d.name) }}">Collect</a>
+            {% if d.wa_url %}
+              <a class="as-btn as-btn-secondary as-btn-sm" href="{{ d.wa_url }}" target="_blank" rel="noopener">WhatsApp</a>
+            {% elif d.is_fem %}
+              <span class="as-badge as-badge-info" title="Female phone protected">Protected</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" style="text-align:center;color:var(--text-secondary);">🎉 No fee defaulters found for {{ period }}.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "layout/_pagination.html" %}
+</div>
+{% endblock %}

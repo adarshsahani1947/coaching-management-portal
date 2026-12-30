@@ -71,6 +71,84 @@ V2_TABLES_DDL: List[str] = [
         UNIQUE (user_role, user_id)
     )
     """,
+    # Structured Academic Classes (bilingual + default monthly fee)
+    """
+    CREATE TABLE IF NOT EXISTS academic_classes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE COLLATE NOCASE NOT NULL,
+        name_hi TEXT DEFAULT '',
+        default_monthly_fee REAL NOT NULL DEFAULT 0,
+        sort_order INTEGER DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT DEFAULT ''
+    )
+    """,
+    # Structured Academic Batches (bilingual + timing, room, seat capacity)
+    """
+    CREATE TABLE IF NOT EXISTS academic_batches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE COLLATE NOCASE NOT NULL,
+        name_hi TEXT DEFAULT '',
+        timing_label TEXT DEFAULT '',
+        room_label TEXT DEFAULT '',
+        seat_capacity INTEGER DEFAULT 0,
+        sort_order INTEGER DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT DEFAULT ''
+    )
+    """,
+    # Institute Expense Ledger (pairs with fees + faculty payouts for Net Surplus)
+    """
+    CREATE TABLE IF NOT EXISTS institute_expenses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        expense_date TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'General',
+        description TEXT DEFAULT '',
+        amount REAL NOT NULL DEFAULT 0,
+        payment_mode TEXT DEFAULT 'Cash',
+        reference_no TEXT DEFAULT '',
+        recorded_by TEXT DEFAULT 'Admin',
+        created_at TEXT DEFAULT ''
+    )
+    """,
+    # Admission Enquiry / Lead Follow-Up CRM
+    """
+    CREATE TABLE IF NOT EXISTS admission_enquiries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        student_name TEXT NOT NULL,
+        student_name_hi TEXT DEFAULT '',
+        parent_name TEXT DEFAULT '',
+        phone TEXT DEFAULT '',
+        school_class TEXT DEFAULT '',
+        batch TEXT DEFAULT '',
+        source TEXT DEFAULT 'Walk-In',
+        notes TEXT DEFAULT '',
+        follow_up_date TEXT DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'New' CHECK (status IN ('New', 'Called', 'Visited', 'Joined', 'Lost')),
+        handled_by TEXT DEFAULT '',
+        created_at TEXT DEFAULT '',
+        updated_at TEXT DEFAULT ''
+    )
+    """,
+    # Class/Batch Scoped Study Notes & Homework Distribution
+    """
+    CREATE TABLE IF NOT EXISTS study_materials (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        title_hi TEXT DEFAULT '',
+        description TEXT DEFAULT '',
+        school_class TEXT NOT NULL DEFAULT '',
+        batch TEXT DEFAULT '',
+        subject TEXT DEFAULT 'General',
+        material_type TEXT NOT NULL DEFAULT 'Notes',
+        file_name TEXT DEFAULT '',
+        due_date TEXT DEFAULT '',
+        uploaded_by_role TEXT DEFAULT 'admin',
+        uploaded_by_id INTEGER DEFAULT 0,
+        uploaded_by_name TEXT DEFAULT '',
+        created_at TEXT DEFAULT ''
+    )
+    """,
     # Granular database-backed feature flags
     """
     CREATE TABLE IF NOT EXISTS feature_flags (
@@ -352,10 +430,18 @@ V2_COLUMN_ADDITIONS: List[Tuple[str, str, str]] = [
     ("pending_registrations", "address_line_hi", "TEXT DEFAULT ''"),
     ("teachers", "full_name_hi", "TEXT DEFAULT ''"),
     ("teachers", "address_line_hi", "TEXT DEFAULT ''"),
+    ("students", "fee_concession_pct", "REAL DEFAULT 0"),
+    ("students", "fee_concession_amount", "REAL DEFAULT 0"),
+    ("students", "fee_concession_note", "TEXT DEFAULT ''"),
+    ("fees", "due_amount", "REAL DEFAULT 0"),
+    ("fees", "balance_due", "REAL DEFAULT 0"),
 ]
 
 V2_INDEXES: List[str] = [
     "CREATE INDEX IF NOT EXISTS idx_ffh_key_time ON feature_flag_history(flag_key, changed_at)",
+    "CREATE INDEX IF NOT EXISTS idx_inst_exp_date ON institute_expenses(expense_date, category)",
+    "CREATE INDEX IF NOT EXISTS idx_adm_enq_status ON admission_enquiries(status, follow_up_date)",
+    "CREATE INDEX IF NOT EXISTS idx_study_mat_cls ON study_materials(school_class, batch, created_at)",
     "CREATE INDEX IF NOT EXISTS idx_consent_user ON consent_records(user_role, user_id, purpose_key)",
     "CREATE INDEX IF NOT EXISTS idx_consent_student ON consent_records(student_id, purpose_key)",
     "CREATE INDEX IF NOT EXISTS idx_privreq_status ON privacy_requests(status, created_at_utc)",

@@ -24,6 +24,29 @@
   {{ kpi_card('Fees (' ~ current_period ~ ')', currency_symbol ~ ("%.0f"|format(stats.fees_collected_month)), stats.fees_paid_month ~ ' paid  •  ' ~ stats.fees_unpaid_month ~ ' due', '💳', 'yellow') }}
 </div>
 
+<!-- Manager Productivity & Backup Health Strip -->
+{% if backup_health is defined %}
+<div class="cmp-card" style="padding:10px 16px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:0.84rem;">
+    <a class="cmp-badge cmp-badge-{{ 'success' if backup_health.tone == 'success' else ('warning' if backup_health.tone == 'warning' else 'danger') }}" href="{{ url_for('productivity.system_diagnostics') }}" style="text-decoration:none;">
+      🗄 Backup: {{ backup_health.label }}
+    </a>
+    <a href="{{ url_for('productivity.cash_register') }}" style="text-decoration:none;color:var(--text-primary);">
+      🧾 Today Cash: <strong class="tabular-nums">{{ currency_symbol }}{{ "%.0f"|format(today_cash or 0) }}</strong>
+    </a>
+    <a href="{{ url_for('productivity.admission_enquiries', due_today=1) }}" style="text-decoration:none;color:var(--text-primary);">
+      📞 Enquiries Due: <strong class="tabular-nums">{{ due_enquiries or 0 }}</strong>
+    </a>
+  </div>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+    <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('productivity.fee_defaulters') }}">⏳ Defaulters</a>
+    <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('productivity.academic_structure') }}">🏫 Classes &amp; Fees</a>
+    <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('productivity.bulk_student_import') }}">📥 Bulk CSV</a>
+    <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('productivity.cbt_insights') }}">📊 CBT Insights</a>
+  </div>
+</div>
+{% endif %}
+
 <!-- Non-Blocking First-Time Setup Wizard Banner -->
 {% if setup_status is defined and not setup_status.web_setup_completed %}
 <div class="cmp-card" style="padding:13px 16px;margin-bottom:16px;border-left:4px solid var(--primary);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">

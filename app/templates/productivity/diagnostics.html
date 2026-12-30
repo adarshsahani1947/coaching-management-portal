@@ -1,0 +1,71 @@
+{% extends "layout/base.html" %}
+{% block title %}System Diagnostics &amp; Backup Health — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🩺 System Diagnostics &amp; Backup Health</h1>
+    <p class="as-page-sub">Live database sizes, SQLite journal status, backup age monitoring, translation parity, and one-click verified online backups.</p>
+  </div>
+  <form method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="run_backup" />
+    <button type="submit" class="as-btn as-btn-primary">💾 Run Verified Backup Now</button>
+  </form>
+</div>
+
+<div class="cmp-kpi-grid" style="margin-bottom:16px;">
+  <div class="cmp-kpi-card is-{{ 'mint' if backup_health.tone == 'success' else ('yellow' if backup_health.tone == 'warning' else 'pink') }}">
+    <div class="cmp-kpi-label">Backup Health</div>
+    <div class="cmp-kpi-val" style="font-size:1.1rem;">{{ backup_health.label }}</div>
+    <div class="cmp-kpi-sub">{{ backup_health.count }} rolling file(s) kept</div>
+  </div>
+  <div class="cmp-kpi-card is-lavender">
+    <div class="cmp-kpi-label">Main DB Size</div>
+    <div class="cmp-kpi-val tabular-nums">{{ main_mb }} MB</div>
+    <div class="cmp-kpi-sub">Mode: {{ journal_mode|upper }}</div>
+  </div>
+  <div class="cmp-kpi-card is-yellow">
+    <div class="cmp-kpi-label">Exam DB Size</div>
+    <div class="cmp-kpi-val tabular-nums">{{ exam_mb }} MB</div>
+    <div class="cmp-kpi-sub">{{ exam_counts.questions }} Qs • {{ exam_counts.tests }} Tests</div>
+  </div>
+  <div class="cmp-kpi-card is-{{ 'pink' if exam_counts.open_errors > 0 else 'mint' }}">
+    <div class="cmp-kpi-label">Open Error Reports</div>
+    <div class="cmp-kpi-val tabular-nums">{{ exam_counts.open_errors }}</div>
+    <div class="cmp-kpi-sub">Parity: {{ parity.en_count }}/{{ parity.hi_count }} EN/HI</div>
+  </div>
+</div>
+
+<div class="cmp-grid-2">
+  <div class="as-card">
+    <h2 style="margin-top:0;">📊 Live Table Row Counts</h2>
+    <table class="as-table">
+      <tbody>
+        <tr><td>Students</td><td class="tabular-nums"><strong>{{ main_counts.students }}</strong></td></tr>
+        <tr><td>Teachers / Faculty</td><td class="tabular-nums"><strong>{{ main_counts.teachers }}</strong></td></tr>
+        <tr><td>Fee Ledger Rows</td><td class="tabular-nums"><strong>{{ main_counts.fees }}</strong></td></tr>
+        <tr><td>Admission Enquiries</td><td class="tabular-nums"><strong>{{ main_counts.enquiries }}</strong></td></tr>
+        <tr><td>Operating Expenses</td><td class="tabular-nums"><strong>{{ main_counts.expenses }}</strong></td></tr>
+        <tr><td>Study Materials</td><td class="tabular-nums"><strong>{{ main_counts.materials }}</strong></td></tr>
+        <tr><td>CBT Mock Attempts</td><td class="tabular-nums"><strong>{{ exam_counts.attempts }}</strong></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="as-card">
+    <h2 style="margin-top:0;">🗄 Recent Verified Backups (<code>storage/backups/</code>)</h2>
+    <div class="as-table-wrap">
+      <table class="as-table">
+        <thead><tr><th>File</th><th>Size</th><th>Created</th></tr></thead>
+        <tbody>
+          {% for bf in backup_health.files %}
+          <tr><td><code style="font-size:0.78rem;">{{ bf.name }}</code></td><td class="tabular-nums">{{ bf.size_kb }} KB</td><td>{{ bf.mtime_str }}</td></tr>
+          {% else %}
+          <tr><td colspan="3" style="text-align:center;color:var(--text-secondary);">No server-side backups yet. Click "Run Verified Backup Now" above or schedule <code>python scripts/backup_database.py --keep 14</code>.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

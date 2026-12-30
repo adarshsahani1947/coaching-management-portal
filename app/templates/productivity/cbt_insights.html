@@ -1,0 +1,100 @@
+{% extends "layout/base.html" %}
+{% block title %}CBT Weak-Topic &amp; Question Health Insights — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>📊 Post-Test Weak-Topic &amp; Question Health Insights</h1>
+    <p class="as-page-sub">Turn mock test results into targeted revision: lowest-accuracy topics, ambiguous/skipped questions, and students needing attention (1st attempts).</p>
+  </div>
+</div>
+
+<form method="GET" action="{{ url_for('productivity.cbt_insights') }}" class="as-card" style="margin-bottom:16px;">
+  <div class="as-form-grid">
+    <div class="as-field" style="grid-column:1 / -1;">
+      <label for="insightTestSel">Select Mock Test</label>
+      <select id="insightTestSel" name="test_id">
+        {% for t in tests %}
+          <option value="{{ t.id }}" {{ 'selected' if selected_test and selected_test.id == t.id else '' }}>{{ t.title }} ({{ t.total_questions }} Qs / {{ t.total_marks }} Marks)</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+  <button type="submit" class="as-btn as-btn-primary as-btn-sm" style="margin-top:10px;">🔎 Analyze Test</button>
+</form>
+
+{% if selected_test %}
+<div class="cmp-kpi-grid" style="margin-bottom:16px;">
+  <div class="cmp-kpi-card is-lavender"><div class="cmp-kpi-label">Selected Test</div><div class="cmp-kpi-val" style="font-size:1.1rem;">{{ selected_test.title }}</div></div>
+  <div class="cmp-kpi-card is-mint"><div class="cmp-kpi-label">1st-Attempt Submissions</div><div class="cmp-kpi-val tabular-nums">{{ attempt_count }}</div></div>
+</div>
+
+<div class="cmp-grid-2" style="margin-bottom:16px;">
+  <div class="as-card">
+    <h2 style="margin-top:0;">🎯 Lowest-Accuracy Topics (Revision Priority)</h2>
+    <div class="as-table-wrap">
+      <table class="as-table">
+        <thead><tr><th>Topic / Subject</th><th>Qs</th><th>Correct</th><th>Wrong</th><th>Accuracy</th></tr></thead>
+        <tbody>
+          {% for wt in weak_topics %}
+          <tr>
+            <td><strong>{{ wt.topic }}</strong></td>
+            <td class="tabular-nums">{{ wt.questions }}</td>
+            <td class="tabular-nums">{{ wt.correct }}</td>
+            <td class="tabular-nums">{{ wt.wrong }}</td>
+            <td><span class="as-badge as-badge-{{ 'danger' if wt.accuracy < 45 else ('warning' if wt.accuracy < 70 else 'success') }}">{{ wt.accuracy }}%</span></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5" style="text-align:center;color:var(--text-secondary);">No submission data yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="as-card">
+    <h2 style="margin-top:0;">🆘 Students Needing Attention (Bottom 10, 1st Attempt)</h2>
+    <div class="as-table-wrap">
+      <table class="as-table">
+        <thead><tr><th>Candidate</th><th>Adm No</th><th>Score</th><th>%</th><th>Accuracy</th></tr></thead>
+        <tbody>
+          {% for s in struggling %}
+          <tr>
+            <td><strong>{{ s.candidate_name or s.user_name or 'Student' }}</strong></td>
+            <td><code>{{ s.candidate_admission_no or '—' }}</code></td>
+            <td class="tabular-nums">{{ s.total_score }} / {{ s.max_marks }}</td>
+            <td class="tabular-nums">{{ "%.1f"|format(s.percentage or 0) }}%</td>
+            <td class="tabular-nums">{{ "%.1f"|format(s.accuracy_pct or 0) }}%</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5" style="text-align:center;color:var(--text-secondary);">No completed 1st attempts yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="as-card">
+  <h2 style="margin-top:0;">🩺 Question Health Report (Lowest Accuracy / Highest Skip)</h2>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Q#</th><th>Question Preview</th><th>Topic</th><th>Seen</th><th>Accuracy</th><th>Skip Rate</th></tr></thead>
+      <tbody>
+        {% for q in q_health %}
+        <tr>
+          <td><code>#{{ q.id }}</code></td>
+          <td style="font-size:0.84rem;">{{ q.text }}</td>
+          <td>{{ q.topic }}</td>
+          <td class="tabular-nums">{{ q.seen }}</td>
+          <td><span class="as-badge as-badge-{{ 'danger' if q.accuracy < 40 else ('warning' if q.accuracy < 70 else 'success') }}">{{ q.accuracy }}%</span></td>
+          <td class="tabular-nums">{{ q.skip_pct }}%</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" style="text-align:center;color:var(--text-secondary);">No questions found for this test.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

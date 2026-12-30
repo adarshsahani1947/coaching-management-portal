@@ -1,0 +1,78 @@
+{% extends "layout/base.html" %}
+{% block title %}Study Notes &amp; Homework — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>📚 Study Notes, Formula Sheets &amp; Homework</h1>
+    <p class="as-page-sub">
+      {% if portal_role == 'student' %}
+        Resources shared strictly for your {{ cfg.CLASS_LABEL }} ({{ cls_filter }}).
+      {% elif portal_role == 'teacher' %}
+        Upload PDF notes &amp; homework strictly for your assigned {{ cfg.CLASS_LABEL }}/{{ cfg.GROUP_LABEL }}.
+      {% else %}
+        Distribute PDF notes, assignments &amp; homework scoped by {{ cfg.CLASS_LABEL }} and {{ cfg.GROUP_LABEL }}.
+      {% endif %}
+    </p>
+  </div>
+</div>
+
+{% if access_denied_msg %}
+<div class="as-card" style="border-left:4px solid var(--danger, #dc2626);padding:20px;">
+  <h2 style="margin:0 0 6px;">🔒 Access Denied</h2>
+  <p style="margin:0;color:var(--text-secondary);">{{ access_denied_msg }}</p>
+</div>
+{% else %}
+  {% if can_upload %}
+  <form method="POST" action="{{ post_url }}" enctype="multipart/form-data" class="as-card" style="margin-bottom:16px;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="upload" />
+    <h2 style="margin-top:0;">⬆️ Share New Material</h2>
+    <div class="as-form-grid">
+      <div class="as-field"><label for="matTitleEn">Title (EN) *</label><input id="matTitleEn" name="title" required placeholder="e.g., Chapter 4 Quadratic Notes" data-auto-hi-target="matTitleHi" /></div>
+      <div class="as-field"><label for="matTitleHi">शीर्षक (हिन्दी)</label><input id="matTitleHi" name="title_hi" placeholder="जैसे: अध्याय 4 नोट्स" /></div>
+      <div class="as-field"><label>{{ cfg.CLASS_LABEL }} *</label><select name="school_class" required>{% for c in allowed_classes %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></div>
+      <div class="as-field"><label>{{ cfg.GROUP_LABEL }} (Optional)</label><select name="batch"><option value="">All Batches</option>{% for b in allowed_batches %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</select></div>
+      <div class="as-field"><label>Subject</label><input name="subject" value="General" /></div>
+      <div class="as-field"><label>Type</label><select name="material_type">{% for mt in material_types %}<option value="{{ mt }}">{{ mt }}</option>{% endfor %}</select></div>
+      <div class="as-field"><label>Due Date (Optional)</label><input name="due_date" type="date" /></div>
+      <div class="as-field"><label>Attachment (PDF/JPG/PNG/TXT, max 5 MB) *</label><input name="material_file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt" required /></div>
+      <div class="as-field" style="grid-column:1 / -1;"><label>Instructions / Notes</label><input name="description" placeholder="Short instruction for students..." /></div>
+    </div>
+    <button type="submit" class="as-btn as-btn-primary" style="margin-top:10px;">📤 Publish Material</button>
+  </form>
+  {% endif %}
+
+  <div class="as-card">
+    <h2 style="margin-top:0;">Available Materials ({{ materials|length }})</h2>
+    <div class="as-table-wrap">
+      <table class="as-table">
+        <thead><tr><th>Title</th><th>Type / Subject</th><th>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</th><th>Due</th><th>By</th><th>File</th></tr></thead>
+        <tbody>
+          {% for m in materials %}
+          <tr>
+            <td><strong>{{ m.title }}</strong>{% if m.title_hi %}<br><small style="color:var(--text-secondary);">{{ m.title_hi }}</small>{% endif %}{% if m.description %}<br><small>{{ m.description }}</small>{% endif %}</td>
+            <td><span class="as-badge as-badge-info">{{ m.material_type }}</span><br><small>{{ m.subject }}</small></td>
+            <td>{{ m.school_class }}{% if m.batch %} / {{ m.batch }}{% endif %}</td>
+            <td>{{ m.due_date or '—' }}</td>
+            <td><small>{{ m.uploaded_by_name }}<br>{{ (m.created_at or '')[:10] }}</small></td>
+            <td style="white-space:nowrap;">
+              <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('productivity.download_study_material', material_id=m.id) }}" target="_blank" rel="noopener">📄 Open</a>
+              {% if portal_role == 'admin' or (portal_role == 'teacher' and m.uploaded_by_role == 'teacher' and m.uploaded_by_id == session.get('teacher_id')) %}
+              <form method="POST" action="{{ post_url }}" style="display:inline;" onsubmit="return confirm('Delete this material?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                <input type="hidden" name="action" value="delete" />
+                <input type="hidden" name="id" value="{{ m.id }}" />
+                <button type="submit" class="as-btn as-btn-outline as-btn-sm">🗑</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" style="text-align:center;color:var(--text-secondary);">No study materials published yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}

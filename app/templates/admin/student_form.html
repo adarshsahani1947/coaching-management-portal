@@ -90,7 +90,10 @@
     <div class="as-field" style="justify-content:end;">
       <button type="button" class="as-btn as-btn-outline as-btn-sm" id="asPreviewNextNumsBtn">🔄 Fetch Next Adm &amp; Roll</button>
     </div>
-    <div class="as-field"><label>Monthly Tuition Fee ({{ currency_symbol }})</label><input name="monthly_fee" type="number" step="0.01" value="{{ student.get('monthly_fee', 0) }}" /></div>
+    <div class="as-field"><label>Monthly Tuition Fee ({{ currency_symbol }})</label><input id="asStuMonthlyFee" name="monthly_fee" type="number" step="0.01" value="{{ student.get('monthly_fee', 0) }}" /></div>
+    <div class="as-field"><label>Concession / Discount %</label><input name="fee_concession_pct" type="number" step="0.5" min="0" max="100" value="{{ student.get('fee_concession_pct', 0) }}" /></div>
+    <div class="as-field"><label>Flat Discount ({{ currency_symbol }})</label><input name="fee_concession_amount" type="number" step="1" min="0" value="{{ student.get('fee_concession_amount', 0) }}" /></div>
+    <div class="as-field"><label>Concession Reason (Sibling/Merit)</label><input name="fee_concession_note" value="{{ student.get('fee_concession_note', '') }}" placeholder="Optional" /></div>
     <div class="as-field"><label>Admission Date</label><input name="admission_date" type="date" value="{{ student.get('admission_date') or today_iso }}" /></div>
     <div class="as-field">
       <label>Status</label>
@@ -142,6 +145,8 @@
 <script nonce="{{ csp_nonce }}">
 (function(){
   const isEdit = {{ 'true' if is_edit else 'false' }};
+  const classFeeMap = {{ (class_fee_map or {})|tojson }};
+  const feeEl = document.getElementById("asStuMonthlyFee");
   const excludeId = {{ student.get('id') or 0 }};
   const btn = document.getElementById("asPreviewNextNumsBtn");
   const hint = document.getElementById("asNextNumsHint");
@@ -200,7 +205,17 @@
   }
 
   if (btn) btn.addEventListener("click", () => fetchNextNumbers(true));
-  if (clsEl) clsEl.addEventListener("change", () => { if (!isEdit) fetchNextNumbers(false); else checkAvailability(); });
+  if (clsEl) clsEl.addEventListener("change", () => {
+    if (!isEdit) {
+      fetchNextNumbers(false);
+      if (feeEl && classFeeMap[clsEl.value] && (!parseFloat(feeEl.value) || feeEl.dataset.autoFee === "1")) {
+        feeEl.value = classFeeMap[clsEl.value];
+        feeEl.dataset.autoFee = "1";
+      }
+    } else {
+      checkAvailability();
+    }
+  });
   if (bchEl) bchEl.addEventListener("change", () => { if (!isEdit) fetchNextNumbers(false); else checkAvailability(); });
   if (sessEl && !isEdit) sessEl.addEventListener("change", () => fetchNextNumbers(false));
   if (admEl && isEdit) admEl.addEventListener("blur", checkAvailability);
