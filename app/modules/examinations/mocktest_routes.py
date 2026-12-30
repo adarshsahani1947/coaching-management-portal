@@ -714,6 +714,376 @@ def result_view(attempt_uid: str) -> Any:
     )
 
 
+def _prepare_print_question(
+    q: Dict[str, Any],
+    q_no: int,
+    print_lang: str,
+    selected_keys: Optional[List[str]] = None,
+    mode: str = "blank_paper",
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Build print-friendly question + answer-key dicts respecting language, headerless tables & option images."""
+    sel_set = {str(x).strip().upper() for x in (selected_keys or []) if str(x).strip()}
+    raw_opts = list(q.get("options") or [])
+    corr_set = {
+        str(o.get("option_key") or "").strip().upper()
+        for o in raw_opts
+        if int(o.get("is_correct") or 0) == 1
+    }
+    if not corr_set and q.get("correct_options"):
+        corr_set = {str(x).strip().upper() for x in (q.get("correct_options") or [])}
+
+    stem_en = str(q.get("question_text_en") or "").strip()
+    stem_hi = str(q.get("question_text_hi") or "").strip()
+    if print_lang == "bilingual":
+        p_stem = stem_en or stem_hi
+        p_stem_alt = stem_hi if (stem_en and stem_hi and stem_hi != stem_en) else ""
+    elif print_lang == "hi":
+        p_stem = stem_hi or stem_en
+        p_stem_alt = ""
+    else:
+        p_stem = stem_en or stem_hi
+        p_stem_alt = ""
+
+    raw_passage = str(q.get("passage_text") or "").strip()
+    p_passage = ""
+    if raw_passage:
+        parts = raw_passage.split("|||")
+        if print_lang == "hi" and len(parts) > 1 and parts[1].strip():
+            p_passage = parts[1].strip()
+        else:
+            p_passage = parts[0].strip()
+
+    # Tables (strictly preserve custom headers & hide_headers for headerless grids)
+    p_tables: List[Dict[str, Any]] = []
+    rel_tables = list(q.get("tables") or [])
+    if rel_tables:
+        lang_key = "hi" if print_lang == "hi" else "en"
+        chosen = [t for t in rel_tables if str(t.get("lang") or "en") == lang_key]
+        if not chosen:
+            chosen = [t for t in rel_tables if str(t.get("lang") or "en") == "en"] or rel_tables[:1]
+        for t in chosen:
+            hdrs = list(t.get("headers") or [])
+            has_h = any(str(h or "").strip() for h in hdrs)
+            if t.get("rows"):
+                p_tables.append({"headers": hdrs if has_h else [], "hide_headers": not has_h, "rows": t["rows"]})
+    else:
+        raw_tbl = (q.get("table_hi_json") if print_lang == "hi" else q.get("table_en_json")) or q.get("table_en_json") or q.get("table_hi_json") or ""
+        if raw_tbl:
+            try:
+                parsed = json.loads(raw_tbl) if isinstance(raw_tbl, str) else raw_tbl
+                if isinstance(parsed, list) and parsed:
+                    p_tables.append({"headers": [], "hide_headers": True, "rows": parsed})
+                elif isinstance(parsed, dict) and parsed.get("rows"):
+                    hdrs = list(parsed.get("headers") or [])
+                    hide_h = bool(parsed.get("hide_headers")) or not any(str(h or "").strip() for h in hdrs)
+                    p_tables.append({"headers": [] if hide_h else hdrs, "hide_headers": hide_h, "rows": parsed["rows"]})
+            except Exception:
+                pass
+
+    # Stem figure only (never duplicate per-option figures here)
+    stem_img = str(q.get("image_url") or "").strip()
+    if not stem_img:
+        for f in (q.get("figures") or []):
+            if str(f.get("figure_role") or "question").lower() in ("question", "stem", "diagram", "passage") and f.get("image_url"):
+                stem_img = str(f["image_url"]).strip()
+                break
+
+    # Evaluate question state for student attempt PDF
+    if mode == "student_attempt":
+        if not sel_set:
+            eval_state = "unattempted"
+        elif sel_set == corr_set:
+            eval_state = "correct"
+        else:
+            eval_state = "incorrect"
+    else:
+        eval_state = ""
+
+    opt_figs_map: Dict[str, str] = {}
+    for f in (q.get("figures") or []):
+        if str(f.get("figure_role") or "").lower() == "option" and f.get("option_key") and f.get("image_url"):
+            opt_figs_map.setdefault(str(f["option_key"]).strip().upper(), str(f["image_url"]).strip())
+
+    p_opts: List[Dict[str, Any]] = []
+    max_opt_len = 0
+    has_opt_img = False
+    for o in raw_opts:
+        ok = str(o.get("option_key") or "").strip().upper()
+        oen = str(o.get("option_text_en") or "").strip()
+        ohi = str(o.get("option_text_hi") or "").strip()
+        if print_lang == "bilingual":
+            pt = oen or ohi
+            pa = ohi if (oen and ohi and ohi != oen) else ""
+        elif print_lang == "hi":
+            pt = ohi or oen
+            pa = ""
+        else:
+            pt = oen or ohi
+            pa = ""
+        o_img = str(o.get("image_url") or opt_figs_map.get(ok) or "").strip()
+        if o_img:
+            has_opt_img = True
+        max_opt_len = max(max_opt_len, len(pt) + (len(pa) if pa else 0))
+
+        state_cls = ""
+        badge = ""
+        if mode == "student_attempt":
+            is_c = ok in corr_set
+            is_m = ok in sel_set
+            if is_c and is_m:
+                state_cls = "opt-both-correct"
+                badge = "✓"
+            elif is_m and not is_c:
+                state_cls = "opt-marked-wrong"
+                badge = "✗"
+            elif is_c and eval_state == "incorrect":
+                state_cls = "opt-actual-correct"
+                badge = "★"
+            elif is_c and eval_state == "unattempted":
+                state_cls = "opt-unattempted-correct"
+                badge = "★"
+
+        p_opts.append({
+            "option_key": ok,
+            "print_text": pt,
+            "print_text_alt": pa,
+            "image_url": o_img,
+            "state_cls": state_cls,
+            "badge": badge,
+        })
+
+    if has_opt_img:
+        opt_layout = 2
+    elif max_opt_len <= 18 and len(p_opts) == 4 and print_lang != "bilingual":
+        opt_layout = 4
+    elif max_opt_len <= 44:
+        opt_layout = 2
+    else:
+        opt_layout = 1
+
+    pq = {
+        "print_no": q_no,
+        "print_stem": p_stem,
+        "print_stem_alt": p_stem_alt,
+        "print_passage": p_passage,
+        "print_tables": p_tables,
+        "print_stem_img": stem_img,
+        "print_options": p_opts,
+        "opt_layout": opt_layout,
+        "eval_state": eval_state,
+    }
+    ak = {
+        "q_no": q_no,
+        "key": ",".join(sorted(corr_set)) or "—",
+        "you": ",".join(sorted(sel_set)) if sel_set else "",
+        "eval_state": eval_state,
+    }
+    return pq, ak
+
+
+@mocktest_bp.route("/print/<int:test_id>")
+def print_test_paper(test_id: int) -> Any:
+    """Admin/Teacher paper-saving 2-column A4 question paper PDF with separate-page Answer Key & watermark."""
+    actor, deny = _require_mock_manager()
+    if deny:
+        return deny
+
+    ec = get_exam_db_connection()
+    try:
+        trow = ec.execute("SELECT * FROM mock_tests WHERE id = ?", (int(test_id),)).fetchone()
+        if not trow:
+            flash("Mock test not found.", "danger")
+            return redirect(url_for("mocktest.manage_console"))
+        tdict = dict(trow)
+        q_rows = ec.execute(
+            """
+            SELECT mq.*, mtq.question_order
+            FROM mock_test_questions mtq
+            JOIN mock_questions mq ON mq.id = mtq.question_id
+            WHERE mtq.test_id = ?
+            ORDER BY mtq.question_order ASC, mtq.id ASC
+            """,
+            (int(test_id),),
+        ).fetchall()
+        q_by_id: Dict[int, Dict[str, Any]] = {}
+        ordered_qs: List[Dict[str, Any]] = []
+        for qr in q_rows:
+            qd = dict(qr)
+            qid = int(qd["id"])
+            qd["options"] = [
+                dict(o)
+                for o in ec.execute(
+                    "SELECT * FROM mock_question_options WHERE question_id = ? ORDER BY display_order ASC, id ASC",
+                    (qid,),
+                ).fetchall()
+            ]
+            q_by_id[qid] = qd
+            ordered_qs.append(qd)
+        question_bank.hydrate_questions_media(ec, q_by_id, include_solution_figures=False)
+    finally:
+        ec.close()
+
+    req_lang = (request.args.get("lang") or "").strip().lower()
+    if req_lang not in ("hi", "en", "bilingual"):
+        has_hi = any(str(q.get("question_text_hi") or "").strip() for q in ordered_qs[:10])
+        req_lang = "hi" if has_hi else "en"
+
+    p_questions: List[Dict[str, Any]] = []
+    answer_key: List[Dict[str, Any]] = []
+    for idx, qd in enumerate(ordered_qs, start=1):
+        pq, ak = _prepare_print_question(qd, idx, req_lang, mode="blank_paper")
+        p_questions.append(pq)
+        answer_key.append(ak)
+
+    test_meta = {
+        "id": int(tdict["id"]),
+        "title": tdict.get("title") or "Mock Test",
+        "subject": tdict.get("subject") or "Exam",
+        "duration_mins": max(1, int(round(float(tdict.get("duration_sec") or 3600) / 60.0))),
+        "total_marks": float(tdict.get("total_marks") or 0.0),
+        "default_pos_marks": tdict.get("default_pos_marks", 4),
+        "default_neg_marks": tdict.get("default_neg_marks", 1),
+    }
+    return render_template(
+        "print/cbt_paper_print.html",
+        mode="blank_paper",
+        print_lang=req_lang,
+        test_meta=test_meta,
+        attempt_meta={},
+        summary={},
+        questions=p_questions,
+        answer_key=answer_key,
+    )
+
+
+@mocktest_bp.route("/result/<attempt_uid>/print")
+def print_attempt_paper(attempt_uid: str) -> Any:
+    """Student/Guest/Admin color-coded self-evaluation attempted paper PDF + separate Answer Key page."""
+    actor, deny = _require_authenticated_user()
+    if deny:
+        return deny
+    back_tests_url = url_for("mocktest.guest_exam_tests") if actor.get("is_guest") else url_for("mocktest.student_dashboard")
+    data, err, _code = analytics.get_attempt_result_and_review(attempt_uid, actor["role"], actor["id"])
+    if err or not data:
+        flash(err or "Result not available for printing.", "danger")
+        return redirect(back_tests_url)
+
+    req_lang = (request.args.get("lang") or "").strip().lower()
+    if req_lang not in ("hi", "en", "bilingual"):
+        req_lang = "hi" if str(data.get("selected_lang") or "").lower() == "hi" else "en"
+
+    review_qs = list(data.get("questions_review") or [])
+    fallback_title = str(data.get("test_title") or "").strip()
+    fallback_subject = str(data.get("test_subject") or data.get("subject") or "").strip()
+    fallback_dur_sec = float(data.get("duration_sec") or 0)
+    fallback_pos = data.get("default_pos_marks")
+    fallback_neg = data.get("default_neg_marks")
+    fallback_adm = str(data.get("candidate_admission_no") or "").strip()
+
+    if not review_qs or not fallback_title:
+        ec = get_exam_db_connection()
+        try:
+            att_row = ec.execute(
+                "SELECT id, test_id, candidate_admission_no FROM mock_test_attempts WHERE attempt_uid = ?",
+                (attempt_uid,),
+            ).fetchone()
+            if att_row:
+                if not fallback_adm:
+                    fallback_adm = str(att_row["candidate_admission_no"] or "").strip()
+                trow = ec.execute("SELECT * FROM mock_tests WHERE id = ?", (int(att_row["test_id"]),)).fetchone()
+                if trow:
+                    td = dict(trow)
+                    if not fallback_title:
+                        fallback_title = str(td.get("title") or "Mock Test")
+                    if not fallback_subject:
+                        fallback_subject = str(td.get("subject") or "Exam")
+                    if not fallback_dur_sec:
+                        fallback_dur_sec = float(td.get("duration_sec") or 3600)
+                    if fallback_pos is None:
+                        fallback_pos = td.get("default_pos_marks", 4)
+                    if fallback_neg is None:
+                        fallback_neg = td.get("default_neg_marks", 1)
+                if not review_qs:
+                    ans_map: Dict[int, List[str]] = {}
+                    for ar in ec.execute(
+                        "SELECT question_id, selected_options_json FROM mock_test_answers WHERE attempt_id = ?",
+                        (int(att_row["id"]),),
+                    ).fetchall():
+                        try:
+                            sel = json.loads(ar["selected_options_json"] or "[]")
+                        except Exception:
+                            sel = []
+                        ans_map[int(ar["question_id"])] = [str(x) for x in sel] if isinstance(sel, list) else []
+                    q_rows = ec.execute(
+                        """
+                        SELECT mq.*, mtq.question_order
+                        FROM mock_test_questions mtq
+                        JOIN mock_questions mq ON mq.id = mtq.question_id
+                        WHERE mtq.test_id = ?
+                        ORDER BY mtq.question_order ASC, mtq.id ASC
+                        """,
+                        (int(att_row["test_id"]),),
+                    ).fetchall()
+                    q_by_id: Dict[int, Dict[str, Any]] = {}
+                    for idx, qr in enumerate(q_rows, start=1):
+                        qd = dict(qr)
+                        qid = int(qd["id"])
+                        qd["number"] = idx
+                        qd["options"] = [
+                            dict(o)
+                            for o in ec.execute(
+                                "SELECT * FROM mock_question_options WHERE question_id = ? ORDER BY display_order ASC, id ASC",
+                                (qid,),
+                            ).fetchall()
+                        ]
+                        qd["selected_options"] = ans_map.get(qid, [])
+                        q_by_id[qid] = qd
+                        review_qs.append(qd)
+                    question_bank.hydrate_questions_media(ec, q_by_id, include_solution_figures=False)
+        finally:
+            ec.close()
+
+    p_questions: List[Dict[str, Any]] = []
+    answer_key: List[Dict[str, Any]] = []
+    for idx, qr in enumerate(review_qs, start=1):
+        pq, ak = _prepare_print_question(
+            qr,
+            int(qr.get("number") or idx),
+            req_lang,
+            selected_keys=qr.get("selected_options") or [],
+            mode="student_attempt",
+        )
+        p_questions.append(pq)
+        answer_key.append(ak)
+
+    summary = data.get("summary") or {}
+    test_meta = {
+        "id": int(data.get("test_id") or 0),
+        "title": fallback_title or "Mock Test",
+        "subject": fallback_subject or "Exam",
+        "duration_mins": max(1, int(round((fallback_dur_sec or 3600) / 60.0))),
+        "total_marks": float(summary.get("max_marks") or 0.0),
+        "default_pos_marks": fallback_pos if fallback_pos is not None else 4,
+        "default_neg_marks": fallback_neg if fallback_neg is not None else 1,
+    }
+    attempt_meta = {
+        "attempt_uid": data.get("attempt_uid"),
+        "attempt_number": data.get("attempt_number", 1),
+        "candidate_name": data.get("candidate_name") or "Candidate",
+        "candidate_admission_no": fallback_adm,
+    }
+    return render_template(
+        "print/cbt_paper_print.html",
+        mode="student_attempt",
+        print_lang=req_lang,
+        test_meta=test_meta,
+        attempt_meta=attempt_meta,
+        summary=summary,
+        questions=p_questions,
+        answer_key=answer_key,
+    )
+
+
 # ------------------------------------------------------------------------------
 # JSON APIs: Question Bank Management
 # ------------------------------------------------------------------------------

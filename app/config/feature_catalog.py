@@ -69,6 +69,6 @@ POLICY_DEFINITIONS: List[Dict[str, Any]] = [
     {"key": "student_data_retention_years", "label": "Academic Record Retention (Years Post-Exit)", "type": "int", "min": 1, "max": 15, "default": "5", "group": "Retention"},
     {"key": "aadhaar_retention_days", "label": "Optional Aadhaar Retention Window (Days)", "type": "int", "min": 30, "max": 3650, "default": "365", "group": "Retention"},
     {"key": "dpo_contact_name", "label": "Privacy / Grievance Officer Name", "type": "str", "default": "Data Protection & Grievance Officer", "group": "Privacy"},
-    {"key": "dpo_contact_email", "label": "Privacy / Grievance Contact Email", "type": "str", "default": "privacy@asinstitute.example", "group": "Privacy"},
+    {"key": "dpo_contact_email", "label": "Privacy / Grievance Contact Email", "type": "str", "default": "", "group": "Privacy"},
     {"key": "privacy_policy_version", "label": "Active Privacy Policy Version", "type": "str", "default": "2.0.0-DPDP", "group": "Privacy"},
 ]

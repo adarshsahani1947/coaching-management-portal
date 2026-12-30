@@ -46,6 +46,7 @@
         {% endif %}
         <button type="button" class="cmp-icon-btn" id="cmpThemeToggleBtn" title="Toggle Dark Mode">🌙</button>
         <button type="button" class="cmp-btn cmp-btn-secondary cmp-btn-sm" id="solMobilePalBtn" style="display:none;">Palette</button>
+        <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ url_for('mocktest.print_attempt_paper', attempt_uid=result.attempt_uid) }}" target="_blank" rel="noopener" title="Print Attempted Paper PDF">🖨️ PDF</a>
         <a class="cmp-btn cmp-btn-primary cmp-btn-sm sol-analytics-btn" href="{{ url_for('mocktest.result_view', attempt_uid=result.attempt_uid) }}">ANALYTICS</a>
       </div>
     </header>

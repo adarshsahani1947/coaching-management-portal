@@ -1,38 +1,43 @@
 {% extends "layout/base.html" %}
 {% block title %}Account Deletion Request — {{ cfg.INSTITUTE_FULL_NAME }}{% endblock %}
 {% block content %}
-<div class="as-card" style="max-width:640px;margin:0 auto;">
+<div class="as-card" style="max-width:640px;margin:0 auto;" data-no-translate="1">
+  {% if lang == 'hi' %}
+  <h1>खाता और डेटा हटाने का अनुरोध</h1>
+  <p class="as-page-sub">{{ cfg.INSTITUTE_FULL_NAME }} पोर्टल से अपना खाता हटाने के लिए सत्यापित अनुरोध दर्ज करें।</p>
+  {% else %}
   <h1>Account &amp; Data Deletion Request</h1>
-  <p class="as-page-sub">Submit a verified request to delete your portal account and associated mobile sessions at {{ cfg.INSTITUTE_FULL_NAME }}.</p>
+  <p class="as-page-sub">Submit a verified request to delete your portal account at {{ cfg.INSTITUTE_FULL_NAME }}.</p>
+  {% endif %}
   <p style="font-size:0.86rem;color:var(--as-muted);">{{ cfg.DATA_RETENTION_POLICY }}</p>
 
   {% if submitted %}
-  <div class="as-alert as-alert-success">Your deletion request has been recorded. Our Data Protection Officer ({{ cfg.SUPPORT_EMAIL }}) will process it within 7 business days.</div>
+  <div class="as-alert as-alert-success">Your deletion request has been recorded. Our Data Protection Officer ({% if cfg.INSTITUTE_EMAIL %}{{ cfg.INSTITUTE_EMAIL }}{% elif cfg.SUPPORT_EMAIL and not cfg.SUPPORT_EMAIL.endswith('.example') %}{{ cfg.SUPPORT_EMAIL }}{% else %}{{ cfg.INSTITUTE_NAME }} Office{% endif %}) will process it within 7 business days.</div>
   {% endif %}
 
   <form method="POST">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
     <div class="as-field">
-      <label for="delRole">Account Role</label>
+      <label for="delRole">{% if lang == 'hi' %}खाता भूमिका{% else %}Account Role{% endif %}</label>
       <select id="delRole" name="user_role">
-        <option value="student">Student</option>
-        <option value="teacher">Faculty / Teacher</option>
-        <option value="admin">Administrator</option>
+        <option value="student">{% if lang == 'hi' %}छात्र{% else %}Student{% endif %}</option>
+        <option value="teacher">{% if lang == 'hi' %}शिक्षक / फैकल्टी{% else %}Faculty / Teacher{% endif %}</option>
+        <option value="admin">{% if lang == 'hi' %}प्रशासक{% else %}Administrator{% endif %}</option>
       </select>
     </div>
     <div class="as-field">
-      <label for="delIdent">Username / Admission No / Phone *</label>
-      <input id="delIdent" name="identifier" type="text" required placeholder="e.g. username or admission number" />
+      <label for="delIdent">{% if lang == 'hi' %}यूज़रनेम / प्रवेश संख्या / मोबाइल *{% else %}Username / Admission No / Phone *{% endif %}</label>
+      <input id="delIdent" name="identifier" type="text" required placeholder="{% if lang == 'hi' %}जैसे: यूज़रनेम या प्रवेश संख्या{% else %}e.g. username or admission number{% endif %}" />
     </div>
     <div class="as-field">
-      <label for="delEmail">Contact Email</label>
+      <label for="delEmail">{% if lang == 'hi' %}संपर्क ईमेल{% else %}Contact Email{% endif %}</label>
       <input id="delEmail" name="email" type="email" placeholder="you@example.com" />
     </div>
     <div class="as-field">
-      <label for="delReason">Reason (optional)</label>
-      <textarea id="delReason" name="reason" rows="3" placeholder="Optional details"></textarea>
+      <label for="delReason">{% if lang == 'hi' %}कारण (वैकल्पिक){% else %}Reason (optional){% endif %}</label>
+      <textarea id="delReason" name="reason" rows="3" placeholder="{% if lang == 'hi' %}वैकल्पिक विवरण{% else %}Optional details{% endif %}"></textarea>
     </div>
-    <button type="submit" class="as-btn as-btn-danger">Submit Deletion Request</button>
+    <button type="submit" class="as-btn as-btn-danger">{% if lang == 'hi' %}हटाने का अनुरोध भेजें{% else %}Submit Deletion Request{% endif %}</button>
   </form>
 </div>
 {% endblock %}

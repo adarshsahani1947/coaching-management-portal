@@ -103,11 +103,19 @@
   }
   .as-ai-hbtn:hover { background: rgba(255, 255, 255, 0.24); }
   .as-ai-fab-label { display: inline; }
+  /* Never overlap the open chat panel edge with the floating FAB */
+  body:has(#asAiDrawer.is-open) #asAiFab {
+    opacity: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+  @media (max-width: 1024px) {
+    .as-ai-fab { width: 42px; height: 42px; padding: 0; justify-content: center; font-size: 1.15rem; right: 10px; bottom: 10px; }
+    .as-ai-fab-label { display: none; }
+  }
   @media (max-width: 640px) {
     .as-ai-drawer, .as-ai-drawer.is-expanded { right: 0 !important; left: 0 !important; top: auto !important; bottom: 0 !important; width: 100vw; max-width: 100vw; height: 82vh; max-height: 82vh; border-radius: 16px 16px 0 0; }
     .as-ai-head { cursor: default; }
-    .as-ai-fab { width: 46px; height: 46px; padding: 0; justify-content: center; font-size: 1.2rem; }
-    .as-ai-fab-label { display: none; }
     .as-ai-drag-hint { display: none; }
   }
 </style>

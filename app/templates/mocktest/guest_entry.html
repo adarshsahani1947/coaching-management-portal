@@ -42,13 +42,18 @@
       </div>
       <div class="cmp-field">
         <label for="guestDobText">Date of Birth (DD-MM-YYYY or YYYY-MM-DD) *</label>
-        <div style="display:flex;gap:8px;align-items:center;">
+        <div style="display:flex;gap:8px;align-items:center;position:relative;">
           <input id="guestDobText" name="dob" type="text" class="cmp-input" required
-                 placeholder="e.g., 14-05-2008" inputmode="numeric"
-                 value="{{ form_data.get('dob', '') }}" style="flex:1;" />
-          <input id="guestDobPicker" type="date" aria-label="Pick date of birth"
-                 title="Pick date from calendar"
-                 style="min-width:46px;width:46px;height:42px;padding:6px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-surface-alt);cursor:pointer;" />
+                 placeholder="DD-MM-YYYY (e.g. 14-05-2008)" inputmode="numeric"
+                 value="{{ form_data.get('dob', '') }}" style="flex:1;min-width:0;" />
+          <div style="position:relative;width:44px;height:44px;flex-shrink:0;">
+            <button type="button" id="guestDobCalBtn" class="cmp-btn cmp-btn-secondary"
+                    aria-label="Pick date of birth from calendar" title="Pick date from calendar"
+                    style="width:44px;height:44px;padding:0;font-size:1.15rem;border:1px solid var(--border-strong);border-radius:var(--radius-sm);">📅</button>
+            <input id="guestDobPicker" type="date" aria-label="Date of birth calendar picker"
+                   tabindex="-1"
+                   style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;border:0;padding:0;" />
+          </div>
         </div>
       </div>
       <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-lg" style="width:100%;margin-top:8px;">
@@ -100,9 +105,19 @@
     });
   });
 
-  // Sync native date picker -> DD-MM-YYYY text box
+  // Sync native date picker -> DD-MM-YYYY text box (zero cramped mask clipping)
   var dobTxt = document.getElementById('guestDobText');
   var dobPick = document.getElementById('guestDobPicker');
+  var dobBtn = document.getElementById('guestDobCalBtn');
+  if (dobBtn && dobPick) {
+    dobBtn.addEventListener('click', function () {
+      if (typeof dobPick.showPicker === 'function') {
+        try { dobPick.showPicker(); return; } catch (_) {}
+      }
+      dobPick.focus();
+      dobPick.click();
+    });
+  }
   if (dobTxt && dobPick) {
     dobPick.addEventListener('change', function () {
       if (!dobPick.value) return;

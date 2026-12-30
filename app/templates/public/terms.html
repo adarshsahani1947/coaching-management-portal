@@ -1,7 +1,19 @@
 {% extends "layout/base.html" %}
 {% block title %}Terms of Service — {{ cfg.INSTITUTE_FULL_NAME }}{% endblock %}
 {% block content %}
-<article class="as-card" style="max-width:860px;margin:0 auto;">
+<article class="as-card" style="max-width:860px;margin:0 auto;" data-no-translate="1">
+  {% if lang == 'hi' %}
+  <h1>सेवा की शर्तें — {{ cfg.INSTITUTE_FULL_NAME }}</h1>
+  <p class="as-page-sub">{{ cfg.SUITE_NAME }} द्वारा संचालित</p>
+  <h2>1. अधिकृत उपयोग</h2>
+  <p>इस वेब पोर्टल तक पहुँच केवल {{ cfg.INSTITUTE_FULL_NAME }} के अधिकृत प्रशासकों, शिक्षकों, छात्रों और डेवलपर्स तक सीमित है।</p>
+  <h2>2. खाते की जिम्मेदारी</h2>
+  <p>उपयोगकर्ता अपने लॉगिन विवरण की गोपनीयता बनाए रखने के लिए स्वयं जिम्मेदार हैं। संदिग्ध गतिविधि या पासवर्ड रीसेट होने पर प्रशासक सक्रिय सत्र तुरंत समाप्त कर सकते हैं।</p>
+  <h2>3. डिजिटल रसीदें व प्रवेश पत्र</h2>
+  <p>आधिकारिक शुल्क रसीदें और परीक्षा प्रवेश पत्र सुरक्षित QR टोकन से सत्यापित होते हैं। किसी भी प्रकार की छेड़छाड़ होने पर सत्यापन में दस्तावेज़ अमान्य माना जाएगा।</p>
+  <h2>4. सहायता एवं संपर्क</h2>
+  <p>किसी भी सहायता के लिए संपर्क करें: {% if cfg.INSTITUTE_EMAIL and not cfg.INSTITUTE_EMAIL.endswith('.example') %}{{ cfg.INSTITUTE_EMAIL }}{% elif cfg.SUPPORT_EMAIL and not cfg.SUPPORT_EMAIL.endswith('.example') %}{{ cfg.SUPPORT_EMAIL }}{% elif cfg.INSTITUTE_PHONE %}{{ cfg.INSTITUTE_PHONE }}{% else %}{{ cfg.INSTITUTE_FULL_NAME }} कार्यालय{% endif %}.</p>
+  {% else %}
   <h1>Terms of Service — {{ cfg.INSTITUTE_FULL_NAME }}</h1>
   <p class="as-page-sub">Powered by {{ cfg.SUITE_NAME }} by {{ cfg.AUTHOR_NAME }}</p>
   <h2>1. Authorized Use</h2>
@@ -11,6 +23,7 @@
   <h2>3. Digital Receipts &amp; Admit Cards</h2>
   <p>Official fee receipts and exam admit cards carry cryptographically verifiable QR tokens. Any tampering renders the document invalid upon verification.</p>
   <h2>4. Support</h2>
-  <p>For assistance, contact {{ cfg.SUPPORT_EMAIL or cfg.INSTITUTE_EMAIL }}.</p>
+  <p>For assistance, contact {% if cfg.INSTITUTE_EMAIL and not cfg.INSTITUTE_EMAIL.endswith('.example') %}{{ cfg.INSTITUTE_EMAIL }}{% elif cfg.SUPPORT_EMAIL and not cfg.SUPPORT_EMAIL.endswith('.example') %}{{ cfg.SUPPORT_EMAIL }}{% elif cfg.INSTITUTE_PHONE %}{{ cfg.INSTITUTE_PHONE }}{% else %}{{ cfg.INSTITUTE_FULL_NAME }} Administration Office{% endif %}.</p>
+  {% endif %}
 </article>
 {% endblock %}

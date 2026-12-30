@@ -517,8 +517,20 @@ def _typo_match_score(query_lower: str, query_tokens: List[str], field_values: S
             if 84.0 > best:
                 best = 84.0
         else:
-            # Check individual words in multi-word names (e.g. "shrma" vs "sharma")
-            for tok in val.split():
+            # Check prefix window & subtokens separated by whitespace / _ / - / . (e.g. "audt_stu" -> "audit_stu_1230")
+            if q_len >= 3 and len(val) > q_len:
+                win = val[: q_len + 2]
+                w_ratio = difflib.SequenceMatcher(None, query_lower, win).ratio() * 100.0
+                if w_ratio >= 76.0 and w_ratio > best:
+                    best = max(best, w_ratio)
+                # Also compare against exact-length prefix window for missing/extra char typos
+                win_eq = val[: q_len + 1]
+                we_ratio = difflib.SequenceMatcher(None, query_lower, win_eq).ratio() * 100.0
+                if we_ratio >= 78.0 and we_ratio > best:
+                    best = max(best, we_ratio)
+            for tok in re.split(r"[\s_\-\.]+", val):
+                if not tok:
+                    continue
                 if tok.startswith(query_lower):
                     best = max(best, 90.0)
                     break

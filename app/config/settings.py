@@ -162,7 +162,7 @@ DEFAULT_INSTITUTE_CONFIG: Dict[str, Any] = {
     "INACTIVITY_TIMEOUT_SEC": "600",
     "ADMISSION_OPEN": "true",
     "TEACHER_REGISTRATION_OPEN": "true",
-    "SUPPORT_EMAIL": "support@asacademy.example",
+    "SUPPORT_EMAIL": "",
     "PRIVACY_CONTACT_NAME": "Data Protection Officer",
     "DATA_RETENTION_POLICY": "Academic and financial records are retained for enrollment plus 5 academic years unless a verified deletion request is completed.",
 }
@@ -601,6 +601,16 @@ def build_effective_cfg(
     eff["COURSES_LIST"] = parse_csv_options(eff.get("COURSES_AND_EXAMS", ""))
     eff["HIGHLIGHTS_LIST"] = [h.strip() for h in str(eff.get("PORTAL_HIGHLIGHTS", "")).split("|") if h.strip()]
 
+    # Strip stale example/template placeholders so live pages never show fake .example domains or "My Institute"
+    real_name = str(eff.get("INSTITUTE_NAME") or "").strip()
+    for ekey in ("INSTITUTE_EMAIL", "SUPPORT_EMAIL"):
+        if str(eff.get(ekey) or "").strip().lower().endswith(".example"):
+            eff[ekey] = ""
+    if ".example" in str(eff.get("INSTITUTE_WEBSITE") or "").strip().lower():
+        eff["INSTITUTE_WEBSITE"] = ""
+    if real_name and real_name.lower() != "my institute" and "My Institute" in str(eff.get("ABOUT_TEXT") or ""):
+        eff["ABOUT_TEXT"] = str(eff["ABOUT_TEXT"]).replace("My Institute", real_name)
+
     # Preserve English originals for Admin editing forms
     for base_k in (
         "INSTITUTE_NAME",
@@ -633,3 +643,31 @@ def build_effective_cfg(
             eff["HIGHLIGHTS_LIST"] = [h.strip() for h in str(eff["PORTAL_HIGHLIGHTS_HI"]).split("|") if h.strip()]
 
     return eff, eff_classes, eff_batches
+
+
+def resolve_existing_media(fname: Any, base_dir: Optional[str] = None) -> str:
+    """Return sanitized filename ONLY if the file physically exists in `base_dir`, else `''` (prevents 404s)."""
+    raw = os.path.basename(str(fname or "").strip())
+    if not raw:
+        return ""
+    target_dir = base_dir or PHOTOS_DIR
+    cand = os.path.join(target_dir, raw)
+    return raw if os.path.isfile(cand) else ""
+
+
+def get_admin_filter_class_options(conn: Any, settings: Optional[Dict[str, Any]] = None) -> List[str]:
+    """Union of Admin-configured classes + distinct active classes present in `students` table (for Admin filters)."""
+    base = list(get_configured_class_options(settings))
+    seen = {c.strip().lower() for c in base if c.strip()}
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT TRIM(school_class) AS sc FROM students WHERE TRIM(COALESCE(school_class, '')) != '' ORDER BY sc ASC"
+        ).fetchall()
+        for r in rows:
+            sc = str(r[0] or "").strip()
+            if sc and sc.lower() not in seen:
+                seen.add(sc.lower())
+                base.append(sc)
+    except Exception:
+        pass
+    return base

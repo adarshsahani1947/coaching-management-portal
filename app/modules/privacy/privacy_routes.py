@@ -63,12 +63,27 @@ def privacy_policy_versioned() -> Any:
         dpo_email = conn.execute("SELECT setting_value FROM institute_settings WHERE setting_key='dpo_contact_email'").fetchone()
     finally:
         conn.close()
+    cfg = get_institute_config()
+    inst_name = str(cfg.get("INSTITUTE_NAME") or "Coaching Institute")
+    fallback_email = str(cfg.get("INSTITUTE_EMAIL") or "")
+    raw_dpo_email = str(dpo_email[0] if dpo_email and dpo_email[0] else "").strip()
+    if raw_dpo_email.endswith(".example"):
+        raw_dpo_email = fallback_email
+    raw_pol = dict(active_pol) if active_pol else {}
+    for pk in ("summary_en", "full_text_en", "summary_hi", "full_text_hi"):
+        if raw_pol.get(pk):
+            raw_pol[pk] = (
+                str(raw_pol[pk])
+                .replace("AS Institute", inst_name)
+                .replace("AS संस्थान", inst_name)
+                .replace("privacy@asinstitute.example", raw_dpo_email or f"{inst_name} Administration Office")
+            )
     return render_template(
         "privacy/policy.html",
-        policy=dict(active_pol) if active_pol else {},
+        policy=raw_pol,
         versions=versions,
         dpo_name=dpo_name[0] if dpo_name else "Data Protection & Grievance Officer",
-        dpo_email=dpo_email[0] if dpo_email else "privacy@asinstitute.example",
+        dpo_email=raw_dpo_email,
     )
 
 

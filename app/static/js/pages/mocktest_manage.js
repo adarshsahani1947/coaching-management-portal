@@ -555,6 +555,7 @@
         '<input class="cmp-input" data-eq-opt-en="' + k + '" placeholder="Option ' + k + ' (English)' + (k === 'E' ? ' — optional' : '') + '" value="' + esc(o.option_text_en || '') + '" />' +
         '<input class="cmp-input" data-eq-opt-hi="' + k + '" placeholder="विकल्प ' + k + ' (हिन्दी)" value="' + esc(o.option_text_hi || '') + '" />' +
         '<label style="font-size:0.8rem;font-weight:700;white-space:nowrap;cursor:pointer;"><input type="checkbox" data-eq-opt-ok="' + k + '"' + (isCor ? ' checked' : '') + ' /> Correct</label>' +
+        '<div style="grid-column:2 / -1;display:flex;gap:8px;align-items:center;"><input class="cmp-input" style="font-size:0.78rem;padding:6px 10px;" data-eq-opt-img="' + k + '" placeholder="Optional Option ' + k + ' Image URL / data:image/..." value="' + esc(o.image_url || '') + '" />' + (o.image_url ? '<img src="' + esc(o.image_url) + '" alt="' + k + '" style="height:34px;max-width:60px;object-fit:contain;border:1px solid var(--border-subtle);border-radius:4px;background:#fff;" />' : '') + '</div>' +
         '</div>';
     }).join('');
   }
@@ -607,11 +608,13 @@
       var enEl = document.querySelector('[data-eq-opt-en="' + k + '"]');
       var hiEl = document.querySelector('[data-eq-opt-hi="' + k + '"]');
       var okEl = document.querySelector('[data-eq-opt-ok="' + k + '"]');
+      var imgEl = document.querySelector('[data-eq-opt-img="' + k + '"]');
       var ten = enEl ? enEl.value.trim() : '';
       var thi = hiEl ? hiEl.value.trim() : '';
+      var oimg = imgEl ? imgEl.value.trim() : '';
       var isOk = okEl ? okEl.checked : false;
-      if (ten || thi || isOk || idx < 4) {
-        options.push({ option_key: k, option_text_en: ten, option_text_hi: thi, is_correct: isOk, display_order: idx + 1 });
+      if (ten || thi || oimg || isOk || idx < 4) {
+        options.push({ option_key: k, option_text_en: ten, option_text_hi: thi, image_url: oimg, is_correct: isOk, display_order: idx + 1 });
       }
     });
 

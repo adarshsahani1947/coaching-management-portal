@@ -546,6 +546,10 @@
     var qOptionsEl = document.getElementById('cbtQOptions');
     if (qOptionsEl) {
       qOptionsEl.innerHTML = '';
+      var hasOptImgs = (q.options || []).some(function (opt) {
+        return !!(opt.image_url || C.renderOptionFigure(q, opt.option_key, activeLang));
+      });
+      qOptionsEl.classList.toggle('cbt-opts-img-grid', hasOptImgs);
       var inputType = q.question_type === 'multi_mcq' ? 'checkbox' : 'radio';
       (q.options || []).forEach(function (opt, oIdx) {
         var isSel = (entry.selected_options || []).indexOf(opt.option_key) !== -1;

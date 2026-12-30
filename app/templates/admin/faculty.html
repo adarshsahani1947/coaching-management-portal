@@ -195,7 +195,7 @@
     </div>
     <form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;">
       {% if perm_filter %}<input type="hidden" name="perm" value="{{ perm_filter }}" />{% endif %}
-      <input name="q" value="{{ search_q }}" placeholder="🔍 Typo-search faculty name, subject..." style="padding:7px 11px;border:1px solid var(--border-subtle);border-radius:8px;min-width:220px;" />
+      <input name="q" value="{{ search_q }}" placeholder="Search faculty, subject..." style="padding:7px 11px;border:1px solid var(--border-subtle);border-radius:8px;min-width:240px;" />
       <button type="submit" class="as-btn as-btn-primary as-btn-sm">Search</button>
       <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_faculty', show_all=1) }}">Show All ({{ total_teachers_count }})</a>
       {% if list_loaded %}<a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_faculty') }}">Clear</a>{% endif %}

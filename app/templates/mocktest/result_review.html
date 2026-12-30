@@ -26,6 +26,7 @@
     <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ back_tests_url }}">Go to Tests</a>
     {% if not result.result_hidden %}
       <a class="cmp-btn cmp-btn-outline cmp-btn-sm cbt-solutions-cta" href="{{ url_for('mocktest.result_view', attempt_uid=result.attempt_uid, view='solutions') }}">Solutions</a>
+      <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ url_for('mocktest.print_attempt_paper', attempt_uid=result.attempt_uid) }}" target="_blank" rel="noopener">🖨️ Print PDF</a>
       <button type="button" class="cmp-btn cmp-btn-mint cmp-btn-sm" id="cbtShareResultBtn"
               data-share-msg="I scored {{ s.total_score }}/{{ s.max_marks|int }} (Rank #{{ ps.rank or 1 }}/{{ ps.total_candidates or 1 }}, Accuracy {{ s.accuracy_pct }}%) in {{ result.test_title }} — {{ cfg.INSTITUTE_NAME }}!">
         💬 Share

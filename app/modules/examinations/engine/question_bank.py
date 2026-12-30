@@ -7,7 +7,9 @@ and delete safeguards.
 
 from __future__ import annotations
 
+import base64
 import json
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from exam_system.database.connection import (
@@ -20,6 +22,19 @@ from app.modules.examinations.engine import (
     can_manage_resource,
     utc_now_iso,
 )
+
+
+def _svg_to_safe_data_uri(raw_svg: Any) -> str:
+    """Convert inline SVG markup into a safe base64 data URI for <img> rendering (strips scripts & event handlers)."""
+    s = str(raw_svg or "").strip()
+    if not s or "<svg" not in s.lower():
+        return ""
+    s = re.sub(r"<script\b[^>]*>.*?</script>", "", s, flags=re.I | re.S)
+    s = re.sub(r"<foreignObject\b[^>]*>.*?</foreignObject>", "", s, flags=re.I | re.S)
+    s = re.sub(r"\son[a-z]+\s*=\s*(['\"]).*?\1", "", s, flags=re.I | re.S)
+    s = re.sub(r"javascript\s*:", "", s, flags=re.I)
+    encoded = base64.b64encode(s.encode("utf-8")).decode("ascii")
+    return f"data:image/svg+xml;base64,{encoded}"
 
 
 def _normalize_options(raw_options: List[Dict[str, Any]], q_type: str) -> Tuple[List[Dict[str, Any]], Optional[str]]:
@@ -40,8 +55,10 @@ def _normalize_options(raw_options: List[Dict[str, Any]], q_type: str) -> Tuple[
         seen_keys.add(key)
         text_en = str(opt.get("option_text_en") or opt.get("text_en") or opt.get("text") or "").strip()
         text_hi = str(opt.get("option_text_hi") or opt.get("text_hi") or "").strip()
-        # Do NOT truncate base64 data URIs!
+        # Do NOT truncate base64 data URIs! Also convert inline AI SVG diagrams safely.
         img = str(opt.get("image_url") or "").strip()
+        if not img and (opt.get("svg") or opt.get("figure_svg")):
+            img = _svg_to_safe_data_uri(opt.get("svg") or opt.get("figure_svg"))
         if not text_en and not text_hi and not img:
             return [], f"Option {key} cannot be empty."
         is_corr = 1 if bool(opt.get("is_correct")) else 0
@@ -79,9 +96,8 @@ def _parse_table_struct(raw: Any) -> Optional[Dict[str, Any]]:
         rows = [[str(c if c is not None else "").strip() for c in r] for r in parsed if isinstance(r, (list, tuple))]
         if not rows:
             return None
-        max_cols = max((len(r) for r in rows), default=2)
-        headers = ["List I", "List II"] if max_cols == 2 else [f"Column {i + 1}" for i in range(max_cols)]
-        return {"title": "", "headers": headers, "rows": rows}
+        # Plain 2D array => headerless reasoning grid/matrix (do NOT fabricate Column A / List I)
+        return {"title": "", "headers": [], "hide_headers": True, "rows": rows}
     if isinstance(parsed, dict):
         rows = [
             [str(c if c is not None else "").strip() for c in r]
@@ -90,8 +106,12 @@ def _parse_table_struct(raw: Any) -> Optional[Dict[str, Any]]:
         ]
         if not rows:
             return None
-        headers = [str(h if h is not None else "").strip() for h in (parsed.get("headers") or [])]
-        return {"title": str(parsed.get("title") or "").strip(), "headers": headers, "rows": rows}
+        hide_hdr = bool(parsed.get("hide_headers")) or (parsed.get("show_headers") is False)
+        raw_hdrs = [] if hide_hdr else [str(h if h is not None else "").strip() for h in (parsed.get("headers") or [])]
+        if not any(raw_hdrs):
+            raw_hdrs = []
+            hide_hdr = True
+        return {"title": str(parsed.get("title") or "").strip(), "headers": raw_hdrs, "hide_headers": hide_hdr, "rows": rows}
     return None
 
 
@@ -262,12 +282,14 @@ def hydrate_questions_media(conn: Any, q_by_id: Dict[int, Dict[str, Any]], *, in
         en_t = next((t for t in qd["tables"] if t["lang"] == "en"), None)
         hi_t = next((t for t in qd["tables"] if t["lang"] == "hi"), None)
         if en_t and en_t["rows"]:
-            en_payload: Dict[str, Any] = {"headers": en_t["headers"], "rows": en_t["rows"]}
+            en_hdr = en_t["headers"] if any(str(h or "").strip() for h in (en_t["headers"] or [])) else []
+            en_payload: Dict[str, Any] = {"headers": en_hdr, "hide_headers": not bool(en_hdr), "rows": en_t["rows"]}
             if en_t.get("title"):
                 en_payload["title"] = en_t["title"]
             qd["table_en_json"] = json.dumps(en_payload, ensure_ascii=False)
         if hi_t and hi_t["rows"]:
-            hi_payload: Dict[str, Any] = {"headers": hi_t["headers"], "rows": hi_t["rows"]}
+            hi_hdr = hi_t["headers"] if any(str(h or "").strip() for h in (hi_t["headers"] or [])) else []
+            hi_payload: Dict[str, Any] = {"headers": hi_hdr, "hide_headers": not bool(hi_hdr), "rows": hi_t["rows"]}
             if hi_t.get("title"):
                 hi_payload["title"] = hi_t["title"]
             qd["table_hi_json"] = json.dumps(hi_payload, ensure_ascii=False)

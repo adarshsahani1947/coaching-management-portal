@@ -1057,7 +1057,7 @@ def admin_student_selective_print(student_id: int) -> Any:
         ]
 
         settings_map = get_all_settings()
-        principal_signature_path = settings_map.get("principal_signature_path") or ""
+        principal_signature_path = __import__("app.config.settings", fromlist=["resolve_existing_media"]).resolve_existing_media(settings_map.get("principal_signature_path"))
     finally:
         conn.close()
 
@@ -2079,7 +2079,7 @@ def admin_faculty_selective_print(teacher_id: int) -> Any:
         payout_total = round(sum(safe_float(p.get("amount"), 0.0) for p in payouts if (p.get("status") or "Paid").lower() == "paid"), 2)
 
         settings_map = get_all_settings()
-        principal_signature_path = settings_map.get("principal_signature_path") or ""
+        principal_signature_path = __import__("app.config.settings", fromlist=["resolve_existing_media"]).resolve_existing_media(settings_map.get("principal_signature_path"))
     finally:
         conn.close()
 
@@ -2594,11 +2594,14 @@ def admin_fees() -> Any:
             fees_pager = paginate_items([], page=1, per_page=resolve_per_page(request.args))
             fees_items = []
         settings = get_all_settings(conn)
+        from app.config.settings import get_admin_filter_class_options
+        filter_class_options = get_admin_filter_class_options(conn, settings)
     finally:
         conn.close()
 
     return render_template(
         "admin/fees.html",
+        filter_class_options=filter_class_options,
         fees=fees_items,
         fees_pager=fees_pager,
         receipts_loaded=receipts_loaded,
@@ -3835,7 +3838,11 @@ def admin_profile() -> Any:
             return redirect(url_for("admin.admin_profile"))
     finally:
         conn.close()
-    return render_template("admin/profile.html", admin=adm)
+    adm_dict = dict(adm) if adm else {}
+    if adm_dict.get("signature_path"):
+        from app.config.settings import resolve_existing_media
+        adm_dict["signature_path"] = resolve_existing_media(adm_dict.get("signature_path"))
+    return render_template("admin/profile.html", admin=adm_dict)
 
 
 @admin_bp.route("/documents")

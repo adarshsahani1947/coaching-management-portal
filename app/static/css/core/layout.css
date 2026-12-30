@@ -601,11 +601,17 @@
     display: none;
   }
   .cmp-sidebar {
-    transform: translateX(-100%);
+    transform: translateX(-110%);
+    visibility: hidden;
+    pointer-events: none;
+    box-shadow: none !important;
     width: var(--sidebar-width) !important;
   }
   html.cmp-mobile-nav-open .cmp-sidebar {
     transform: translateX(0);
+    visibility: visible;
+    pointer-events: auto;
+    box-shadow: 10px 0 36px rgba(15, 18, 34, 0.28) !important;
   }
   html.cmp-mobile-nav-open .cmp-sidebar-backdrop {
     display: block;
@@ -650,8 +656,28 @@
     display: inline-flex;
   }
   .cmp-content {
-    padding: 18px 16px 28px;
+    padding: 18px 16px 80px;
   }
+}
+
+/* Improved Dark Mode contrast for topbar pills, language switch & footer */
+html[data-theme="dark"] .cmp-jump-trigger,
+html[data-theme="dark"] .cmp-top-pill,
+html[data-theme="dark"] .cmp-lang-pill {
+  background: #252c40;
+  color: #e2e8f0;
+  border-color: rgba(180, 188, 216, 0.28);
+}
+html[data-theme="dark"] .cmp-lang-pill a {
+  color: #cbd5e1;
+}
+html[data-theme="dark"] .cmp-lang-pill a.is-active {
+  background: var(--primary, #6d4aff);
+  color: #ffffff;
+}
+html[data-theme="dark"] .cmp-footer,
+html[data-theme="dark"] .cmp-footer a {
+  color: #cbd5e1;
 }
 
 @media (max-width: 640px) {

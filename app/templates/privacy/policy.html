@@ -36,7 +36,7 @@
   <section class="as-card">
     <h3 style="margin-top:0;">Privacy &amp; Grievance Contact</h3>
     <p><strong>{{ dpo_name }}</strong></p>
-    <p>Email: <a href="mailto:{{ dpo_email }}">{{ dpo_email }}</a></p>
+    <p>{% if dpo_email %}Email: <a href="mailto:{{ dpo_email }}">{{ dpo_email }}</a>{% else %}{{ cfg.INSTITUTE_FULL_NAME }} Administration Office{% endif %}</p>
     <p class="as-page-sub">Response target for access, correction, erasure, and grievance requests: within 30 calendar days.</p>
     <h4>Policy Version History</h4>
     <ul>

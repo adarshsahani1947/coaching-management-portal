@@ -235,6 +235,7 @@
                 <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" data-status-test="{{ t.id }}" data-status-val="archived">Archive</button>
               {% endif %}
               <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" data-dup-test="{{ t.id }}">Duplicate</button>
+              <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.print_test_paper', test_id=t.id) }}" target="_blank" rel="noopener">🖨️ Print PDF</a>
               <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.take_test_view', test_id=t.id) }}">Preview</a>
               {% if actor.role == 'admin' %}
                 <button type="button" class="cmp-btn cmp-btn-danger cmp-btn-sm"

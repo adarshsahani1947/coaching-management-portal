@@ -21,7 +21,7 @@
     <div class="as-field"><label for="enqNameHi">छात्र नाम (हिन्दी)</label><input id="enqNameHi" name="student_name_hi" /></div>
     <div class="as-field"><label>Parent / Guardian</label><input name="parent_name" /></div>
     <div class="as-field"><label>Mobile (10 digits)</label><input name="phone" data-mobile-input /></div>
-    <div class="as-field"><label>{{ cfg.CLASS_LABEL }}</label><select name="school_class"><option value="">Select</option>{% for c in class_options %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></div>
+    <div class="as-field"><label>{{ cfg.CLASS_LABEL }}</label><select name="school_class"><option value="">Select</option>{% for c in (filter_class_options or class_options) %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></div>
     <div class="as-field"><label>{{ cfg.GROUP_LABEL }}</label><select name="batch"><option value="">Select</option>{% for b in batch_options %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</select></div>
     <div class="as-field"><label>Follow-Up Date</label><input name="follow_up_date" type="date" value="{{ today_iso }}" /></div>
     <div class="as-field"><label>Source</label><select name="source"><option>Walk-In</option><option>Phone</option><option>WhatsApp</option><option>Referral</option><option>Banner / Poster</option></select></div>

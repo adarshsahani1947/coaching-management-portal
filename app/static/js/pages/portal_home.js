@@ -36,6 +36,16 @@
         if (lr) lr.value = r;
         if (rr) rr.value = r;
         if (sr) sr.value = r;
+        var lu = document.getElementById("loginUsername");
+        if (lu) {
+          var isHi = document.documentElement.lang === "hi";
+          var ph = {
+            student: isHi ? "प्रवेश संख्या, यूज़रनेम या मोबाइल" : "Admission No, Username, or Mobile",
+            teacher: isHi ? "शिक्षक यूज़रनेम या मोबाइल" : "Faculty Username or Mobile",
+            admin: isHi ? "प्रशासक यूज़रनेम" : "Admin Username"
+          };
+          lu.placeholder = ph[r] || ph.student;
+        }
       });
     });
 

@@ -40,6 +40,7 @@ from werkzeug.utils import secure_filename
 from app.config.settings import (
     PRIVATE_DOCS_DIR,
     STORAGE_DIR,
+    get_admin_filter_class_options,
     get_configured_batch_options,
     get_configured_class_options,
     get_default_academic_session,
@@ -453,8 +454,14 @@ def fee_defaulters() -> Any:
     finally:
         conn.close()
 
+    _dc = get_db_connection()
+    try:
+        _f_classes = get_admin_filter_class_options(_dc)
+    finally:
+        _dc.close()
     return render_template(
         "productivity/fee_defaulters.html",
+        filter_class_options=_f_classes,
         period=period,
         sel_month=sel_month,
         sel_year=sel_year,
@@ -677,8 +684,14 @@ def admission_enquiries() -> Any:
     finally:
         conn.close()
 
+    _ec = get_db_connection()
+    try:
+        _e_classes = get_admin_filter_class_options(_ec)
+    finally:
+        _ec.close()
     return render_template(
         "productivity/enquiries.html",
+        filter_class_options=_e_classes,
         enquiries=pager["items"],
         pager=pager,
         counts=counts,
@@ -942,7 +955,7 @@ def admin_study_materials() -> Any:
         material_types=_MATERIAL_TYPES,
         cls_filter=cls_filter,
         can_upload=True,
-        allowed_classes=get_configured_class_options(get_all_settings()),
+        allowed_classes=get_admin_filter_class_options(get_db_connection()),
         allowed_batches=get_configured_batch_options(get_all_settings()),
     )
 
@@ -1265,7 +1278,7 @@ def student_mistakes() -> Any:
             opts = [
                 dict(o)
                 for o in ec.execute(
-                    "SELECT option_key, option_text_en, option_text_hi, is_correct FROM mock_question_options WHERE question_id=? ORDER BY display_order ASC",
+                    "SELECT option_key, option_text_en, option_text_hi, image_url, is_correct FROM mock_question_options WHERE question_id=? ORDER BY display_order ASC",
                     (qid,),
                 ).fetchall()
             ]

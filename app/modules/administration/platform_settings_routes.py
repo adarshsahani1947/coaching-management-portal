@@ -70,6 +70,11 @@ def canonical_dashboard() -> Any:
 
 
 
+@platform_ext_bp.route("/admin/theme-settings")
+def admin_theme_settings_alias() -> Any:
+    return redirect(url_for("platform_ext.admin_appearance"), code=302)
+
+
 @platform_ext_bp.route("/admin/appearance", methods=["GET", "POST"])
 def admin_appearance() -> Any:
     if not _is_admin_or_dev():

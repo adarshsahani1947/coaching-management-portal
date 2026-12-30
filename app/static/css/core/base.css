@@ -42,6 +42,68 @@ code {
 
 img { max-width: 100%; }
 
+/* Dark Mode form control safety — never render white-on-white selects/inputs */
+html[data-theme="dark"] select,
+html[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="file"]),
+html[data-theme="dark"] textarea {
+  background-color: var(--bg-input, #1e2433);
+  color: var(--text-primary, #f1f5f9);
+  border-color: var(--border-strong, #334155);
+}
+html[data-theme="dark"] select option,
+html[data-theme="dark"] select optgroup {
+  background-color: #1e2433;
+  color: #f1f5f9;
+}
+
+/* Readable high-contrast disabled buttons (especially OTP & submit gates) */
+button:disabled,
+.as-btn:disabled,
+.cmp-btn:disabled {
+  background-color: #e2e8f0 !important;
+  color: #334155 !important;
+  border-color: #cbd5e1 !important;
+  opacity: 0.92 !important;
+  cursor: not-allowed !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] button:disabled,
+html[data-theme="dark"] .as-btn:disabled,
+html[data-theme="dark"] .cmp-btn:disabled {
+  background-color: #1e293b !important;
+  color: #94a3b8 !important;
+  border-color: #334155 !important;
+}
+
+/* Ensure touch targets >= 40px on mobile & tablet */
+@media (max-width: 768px) {
+  .cmp-lang-pill a,
+  .cmp-mobile-menu-btn,
+  #cmpThemeToggleBtn,
+  .as-role-tab,
+  .as-pw-eye,
+  .hi-translit-btn,
+  #asRegOtpInput,
+  #asTchrOtpInput,
+  .cmp-btn,
+  .as-btn {
+    min-height: 40px;
+  }
+  .cmp-lang-pill a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 38px;
+    padding: 0 10px;
+  }
+  .cmp-mobile-menu-btn,
+  #cmpThemeToggleBtn,
+  .as-pw-eye,
+  .hi-translit-btn {
+    min-width: 40px;
+  }
+}
+
 .tabular-nums, .cmp-kpi-value, .as-kpi-value, .cbt-timer-seg {
   font-variant-numeric: tabular-nums;
 }

@@ -97,7 +97,8 @@
       </div>
       <div id="qbTableBuilder" class="qb-table-builder" style="display:none;">
         <div class="qb-tb-toolbar">
-          <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="applyMatchPreset()">📋 Match List I &amp; List II (4×2)</button>
+          <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="applyMatchPreset()">📋 Match Table (4×2)</button>
+          <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="applyHeaderlessGridPreset()">🔢 Reasoning Grid (3×3 Headerless)</button>
           <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="fillMatchCodeOptions()">🧩 Fill Match Codes (A/B/C/D)</button>
           <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="tbAddRow()">+ Row</button>
           <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="tbRemoveRow()">− Row</button>
@@ -105,6 +106,10 @@
           <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="tbRemoveCol()">− Col</button>
           <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="tbClear()">Clear Table</button>
         </div>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;font-weight:700;margin:6px 0 8px;cursor:pointer;">
+          <input type="checkbox" id="qbTbHideHeaders" onchange="toggleTbHideHeaders(this.checked)" />
+          Hide column headers (headerless reasoning matrix/grid — no Column A/B row)
+        </label>
         <div class="qb-tb-tabs">
           <button type="button" class="qb-tb-tab is-active" id="qbTbTabEn" onclick="switchTbLang('en')">English Table</button>
           <button type="button" class="qb-tb-tab" id="qbTbTabHi" onclick="switchTbLang('hi')">Hindi Table (Optional)</button>
@@ -123,12 +128,18 @@
         <div class="as-field"><label class="as-label">Option D (EN) *</label><input class="as-input" name="opt_d" placeholder="Option D *" required /></div>
       </div>
       <details style="font-size:0.83rem;">
-        <summary style="cursor:pointer;color:var(--primary);font-weight:600;">Optional Hindi Options (A–D)</summary>
+        <summary style="cursor:pointer;color:var(--primary);font-weight:600;">Optional Hindi Options &amp; Individual Option Images (A–D)</summary>
         <div class="as-form-grid" style="margin-top:8px;">
           <div class="as-field"><label class="as-label">Option A (HI)</label><input class="as-input" name="opt_a_hi" /></div>
           <div class="as-field"><label class="as-label">Option B (HI)</label><input class="as-input" name="opt_b_hi" /></div>
           <div class="as-field"><label class="as-label">Option C (HI)</label><input class="as-input" name="opt_c_hi" /></div>
           <div class="as-field"><label class="as-label">Option D (HI)</label><input class="as-input" name="opt_d_hi" /></div>
+        </div>
+        <div class="as-form-grid" style="margin-top:8px;">
+          <div class="as-field"><label class="as-label">Option A Image URL / Data URI</label><input class="as-input" name="opt_a_img" placeholder="/static/... or data:image/..." /></div>
+          <div class="as-field"><label class="as-label">Option B Image URL / Data URI</label><input class="as-input" name="opt_b_img" placeholder="/static/... or data:image/..." /></div>
+          <div class="as-field"><label class="as-label">Option C Image URL / Data URI</label><input class="as-input" name="opt_c_img" placeholder="/static/... or data:image/..." /></div>
+          <div class="as-field"><label class="as-label">Option D Image URL / Data URI</label><input class="as-input" name="opt_d_img" placeholder="/static/... or data:image/..." /></div>
         </div>
       </details>
 
@@ -409,8 +420,26 @@ function switchTbLang(lang) {
   renderTbGrid();
 }
 
+function applyHeaderlessGridPreset() {
+  tbData.en = { headers: ['', '', ''], hide_headers: true, rows: [['', '', ''], ['', '', ''], ['', '', '']] };
+  tbData.hi = { headers: ['', '', ''], hide_headers: true, rows: [['', '', ''], ['', '', ''], ['', '', '']] };
+  const chk = document.getElementById('qbTbHideHeaders');
+  if (chk) chk.checked = true;
+  document.getElementById('qbTableBuilder').style.display = 'block';
+  renderTbGrid();
+}
+
+function toggleTbHideHeaders(hide) {
+  tbData.en.hide_headers = !!hide;
+  tbData.hi.hide_headers = !!hide;
+  renderTbGrid();
+}
+
 function applyMatchPreset() {
+  const chk = document.getElementById('qbTbHideHeaders');
+  if (chk) chk.checked = false;
   tbData.en = {
+    hide_headers: false,
     headers: ['List I', 'List II'],
     rows: [
       ['A. ', '1. '],
@@ -420,6 +449,7 @@ function applyMatchPreset() {
     ]
   };
   tbData.hi = {
+    hide_headers: false,
     headers: ['सूची I', 'सूची II'],
     rows: [
       ['A. ', '1. '],
@@ -493,15 +523,20 @@ function renderTbGrid() {
     renderTbPreview();
     return;
   }
-  let html = '<table class="qb-grid-table"><thead><tr>';
-  cur.headers.forEach((h, c) => {
-    html += `<th><input type="text" value="${escHtml(h)}" placeholder="Header ${c + 1}" oninput="onTbCellInput('h',0,${c},this.value)" /></th>`;
-  });
-  html += '</tr></thead><tbody>';
+  const hideH = !!cur.hide_headers;
+  let html = '<table class="qb-grid-table">' + (hideH ? '' : '<thead><tr>');
+  if (!hideH) {
+    cur.headers.forEach((h, c) => {
+      html += `<th><input type="text" value="${escHtml(h)}" placeholder="Custom Header ${c + 1} (blank = no header)" oninput="onTbCellInput('h',0,${c},this.value)" /></th>`;
+    });
+    html += '</tr></thead>';
+  }
+  html += '<tbody>';
+  const colCnt = cur.headers.length || ((cur.rows[0] || []).length) || 2;
   cur.rows.forEach((row, r) => {
     html += '<tr>';
-    for (let c = 0; c < cur.headers.length; c++) {
-      html += `<td><input type="text" value="${escHtml(row[c] || '')}" placeholder="Row ${r + 1}, Col ${c + 1}" oninput="onTbCellInput('r',${r},${c},this.value)" /></td>`;
+    for (let c = 0; c < colCnt; c++) {
+      html += `<td><input type="text" value="${escHtml(row[c] || '')}" placeholder="R${r + 1}C${c + 1}" oninput="onTbCellInput('r',${r},${c},this.value)" /></td>`;
     }
     html += '</tr>';
   });
@@ -525,9 +560,10 @@ function renderTbPreview() {
     prev.textContent = 'Fill at least one table cell to preview.';
     return;
   }
-  let html = '<table class="cbt-qtable"><thead><tr>' +
-    cur.headers.map(h => `<th>${escHtml(h)}</th>`).join('') +
-    '</tr></thead><tbody>' +
+  const hideH = !!cur.hide_headers || !cur.headers.some(h => String(h || '').trim() !== '');
+  let html = `<table class="cbt-qtable${hideH ? ' cbt-qtable-headerless' : ''}">` +
+    (hideH ? '' : '<thead><tr>' + cur.headers.map(h => `<th>${escHtml(h)}</th>`).join('') + '</tr></thead>') +
+    '<tbody>' +
     cur.rows.map(r => '<tr>' + r.map(c => `<td>${escHtml(c)}</td>`).join('') + '</tr>').join('') +
     '</tbody></table>';
   prev.innerHTML = html;
@@ -539,8 +575,11 @@ function serializeTableForSubmit(tbl) {
     .map(r => r.map(c => String(c || '').trim()))
     .filter(r => r.some(Boolean));
   if (!cleanRows.length) return '';
+  const cleanHdr = (tbl.headers || []).map(h => String(h || '').trim());
+  const hideHdr = !!tbl.hide_headers || !cleanHdr.some(Boolean);
   return JSON.stringify({
-    headers: tbl.headers.map(h => String(h || '').trim()),
+    headers: hideHdr ? [] : cleanHdr,
+    hide_headers: hideHdr,
     rows: cleanRows
   });
 }
@@ -578,10 +617,10 @@ async function saveQuestion(e) {
     math_enabled: f.math_enabled.checked,
     tags: tags,
     options: [
-      { option_key: 'A', option_text_en: f.opt_a.value, option_text_hi: f.opt_a_hi.value, is_correct: corr.includes('A') },
-      { option_key: 'B', option_text_en: f.opt_b.value, option_text_hi: f.opt_b_hi.value, is_correct: corr.includes('B') },
-      { option_key: 'C', option_text_en: f.opt_c.value, option_text_hi: f.opt_c_hi.value, is_correct: corr.includes('C') },
-      { option_key: 'D', option_text_en: f.opt_d.value, option_text_hi: f.opt_d_hi.value, is_correct: corr.includes('D') }
+      { option_key: 'A', option_text_en: f.opt_a.value, option_text_hi: f.opt_a_hi.value, image_url: (f.opt_a_img ? f.opt_a_img.value.trim() : ''), is_correct: corr.includes('A') },
+      { option_key: 'B', option_text_en: f.opt_b.value, option_text_hi: f.opt_b_hi.value, image_url: (f.opt_b_img ? f.opt_b_img.value.trim() : ''), is_correct: corr.includes('B') },
+      { option_key: 'C', option_text_en: f.opt_c.value, option_text_hi: f.opt_c_hi.value, image_url: (f.opt_c_img ? f.opt_c_img.value.trim() : ''), is_correct: corr.includes('C') },
+      { option_key: 'D', option_text_en: f.opt_d.value, option_text_hi: f.opt_d_hi.value, image_url: (f.opt_d_img ? f.opt_d_img.value.trim() : ''), is_correct: corr.includes('D') }
     ]
   };
   const url = editId ? `/mocktest/api/questions/${editId}` : '/mocktest/api/questions';
@@ -598,14 +637,19 @@ async function saveQuestion(e) {
 }
 
 function parseTableSafe(raw) {
-  if (!raw) return { headers: [], rows: [] };
+  if (!raw) return { headers: [], hide_headers: false, rows: [] };
   try {
     const obj = JSON.parse(raw);
+    if (Array.isArray(obj)) {
+      return { headers: [], hide_headers: true, rows: obj };
+    }
     if (obj && Array.isArray(obj.rows)) {
-      return { headers: Array.isArray(obj.headers) ? obj.headers : [], rows: obj.rows };
+      const hdrs = Array.isArray(obj.headers) ? obj.headers : [];
+      const hideH = !!obj.hide_headers || !hdrs.some(h => String(h || '').trim() !== '');
+      return { headers: hdrs, hide_headers: hideH, rows: obj.rows };
     }
   } catch (_) {}
-  return { headers: [], rows: [] };
+  return { headers: [], hide_headers: false, rows: [] };
 }
 
 async function editQ(id) {
@@ -641,6 +685,7 @@ async function editQ(id) {
     const o = optMap[k.toUpperCase()] || {};
     f['opt_' + k].value = o.option_text_en || '';
     f['opt_' + k + '_hi'].value = o.option_text_hi || '';
+    if (f['opt_' + k + '_img']) f['opt_' + k + '_img'].value = o.image_url || '';
   });
   f.correct_keys.value = (q.correct_options || []).join(',');
 
@@ -650,6 +695,8 @@ async function editQ(id) {
   document.getElementById('qbTbTabEn').classList.add('is-active');
   document.getElementById('qbTbTabHi').classList.remove('is-active');
   const shouldShowTbl = isTableNonEmpty(tbData.en) || isTableNonEmpty(tbData.hi) || q.question_type === 'match_following';
+  const hideChk = document.getElementById('qbTbHideHeaders');
+  if (hideChk) hideChk.checked = !!(tbData.en.hide_headers || tbData.hi.hide_headers);
   toggleTableBuilder(shouldShowTbl);
   if (shouldShowTbl) renderTbGrid();
   else renderTbPreview();
@@ -815,42 +862,87 @@ function buildMasterPrompt() {
     },
     {
       "question_type": "match_following",
-      "subject": "History & Polity",
-      "topic": "Match List",
+      "subject": "Biology & Health",
+      "topic": "Deficiency Diseases",
       "difficulty": "medium",
       "pos_marks": ${posStr},
       "neg_marks": ${negStr},
-      "question_text_en": "Match List-I with List-II and select the correct code:",
-      "question_text_hi": "सूची-I को सूची-II से सुमेलित कीजिए और सही कूट चुनिए:",
+      "question_text_en": "Match the following correctly:",
+      "question_text_hi": "सही मिलान करें:",
       "table_en": {
-        "headers": ["List I", "List II"],
+        "headers": ["Vitamin / Mineral", "Deficiency Disease"],
+        "hide_headers": false,
         "rows": [
-          ["A. Item 1", "1. Match X"],
-          ["B. Item 2", "2. Match Y"],
-          ["C. Item 3", "3. Match Z"],
-          ["D. Item 4", "4. Match W"]
+          ["(i) Vitamin A", "(a) Scurvy"],
+          ["(ii) Vitamin C", "(b) Anemia"],
+          ["(iii) Iron", "(c) Goitre"],
+          ["(iv) Iodine", "(d) Night blindness"]
         ]
       },
       "table_hi": {
-        "headers": ["सूची I", "सूची II"],
+        "headers": ["विटामिन/खनिज", "अभावजन्य रोग"],
+        "hide_headers": false,
         "rows": [
-          ["A. मद 1", "1. मिलान X"],
-          ["B. मद 2", "2. मिलान Y"],
-          ["C. मद 3", "3. मिलान Z"],
-          ["D. मद 4", "4. मिलान W"]
+          ["(i) विटामिन A", "(a) स्कर्वी"],
+          ["(ii) विटामिन C", "(b) रक्ताल्पता"],
+          ["(iii) आयरन", "(c) घेंघा"],
+          ["(iv) आयोडीन", "(d) रतौंधी"]
         ]
       },
       "options": [
-        { "option_key": "A", "option_text_en": "A-2, B-1, C-4, D-3", "option_text_hi": "A-2, B-1, C-4, D-3", "is_correct": true },
-        { "option_key": "B", "option_text_en": "A-1, B-2, C-3, D-4", "option_text_hi": "A-1, B-2, C-3, D-4", "is_correct": false },
-        { "option_key": "C", "option_text_en": "A-3, B-4, C-1, D-2", "option_text_hi": "A-3, B-4, C-1, D-2", "is_correct": false },
-        { "option_key": "D", "option_text_en": "A-4, B-3, C-2, D-1", "option_text_hi": "A-4, B-3, C-2, D-1", "is_correct": false }
+        { "option_key": "A", "option_text_en": "(i)-d, (ii)-a, (iii)-b, (iv)-c", "option_text_hi": "(i)-d, (ii)-a, (iii)-b, (iv)-c", "is_correct": true },
+        { "option_key": "B", "option_text_en": "(i)-a, (ii)-d, (iii)-c, (iv)-b", "option_text_hi": "(i)-a, (ii)-d, (iii)-c, (iv)-b", "is_correct": false },
+        { "option_key": "C", "option_text_en": "(i)-d, (ii)-b, (iii)-a, (iv)-c", "option_text_hi": "(i)-d, (ii)-b, (iii)-a, (iv)-c", "is_correct": false },
+        { "option_key": "D", "option_text_en": "(i)-c, (ii)-a, (iii)-b, (iv)-d", "option_text_hi": "(i)-c, (ii)-a, (iii)-b, (iv)-d", "is_correct": false }
       ],
       "explanation_source": "ai_generated",
       "explanation_ai_generated": true,
-      "explanation_en": "[AI Generated] Step-by-step verification of each pair gives A-2, B-1, C-4, D-3.",
-      "explanation_hi": "[AI Generated] प्रत्येक जोड़ी का मिलान करने पर सही उत्तर A-2, B-1, C-4, D-3 प्राप्त होता है।",
+      "explanation_en": "[AI Generated] Vitamin A->Night blindness, C->Scurvy, Iron->Anemia, Iodine->Goitre.",
+      "explanation_hi": "[AI Generated] विटामिन A->रतौंधी, C->स्कर्वी, आयरन->रक्ताल्पता, आयोडीन->घेंघा।",
       "tags": ["match", "AI Generated"]
+    },
+    {
+      "question_type": "single_mcq",
+      "subject": "Reasoning",
+      "topic": "Missing Number Matrix",
+      "difficulty": "medium",
+      "pos_marks": ${posStr},
+      "neg_marks": ${negStr},
+      "question_text_en": "Find the missing number in the given matrix:",
+      "question_text_hi": "दी गई आकृति/तालिका में लुप्त संख्या ज्ञात करें:",
+      "table_en": { "headers": [], "hide_headers": true, "rows": [["5", "4", "9"], ["6", "3", "9"], ["7", "2", "?"]] },
+      "table_hi": { "headers": [], "hide_headers": true, "rows": [["5", "4", "9"], ["6", "3", "9"], ["7", "2", "?"]] },
+      "options": [
+        { "option_key": "A", "option_text_en": "8", "option_text_hi": "8", "is_correct": false },
+        { "option_key": "B", "option_text_en": "9", "option_text_hi": "9", "is_correct": true },
+        { "option_key": "C", "option_text_en": "10", "option_text_hi": "10", "is_correct": false },
+        { "option_key": "D", "option_text_en": "11", "option_text_hi": "11", "is_correct": false }
+      ],
+      "explanation_source": "ai_generated",
+      "explanation_ai_generated": true,
+      "explanation_en": "[AI Generated] Row sum: 5+4=9, 6+3=9, 7+2=9.",
+      "explanation_hi": "[AI Generated] पंक्ति का योग: 5+4=9, 6+3=9, 7+2=9।"
+    },
+    {
+      "question_type": "single_mcq",
+      "subject": "Reasoning",
+      "topic": "Mirror Image / Figure Series",
+      "difficulty": "medium",
+      "pos_marks": ${posStr},
+      "neg_marks": ${negStr},
+      "question_text_en": "Select the correct mirror image of the given figure along XY:",
+      "question_text_hi": "XY रेखा पर दी गई आकृति का सही दर्पण प्रतिबिंब चुनिए:",
+      "image_url": "ONLY_THE_PROMPT_FIGURE_URL_OR_DATA_URI",
+      "options": [
+        { "option_key": "A", "option_text_en": "", "option_text_hi": "", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'>...</svg>", "is_correct": false },
+        { "option_key": "B", "option_text_en": "", "option_text_hi": "", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'>...</svg>", "is_correct": true },
+        { "option_key": "C", "option_text_en": "", "option_text_hi": "", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'>...</svg>", "is_correct": false },
+        { "option_key": "D", "option_text_en": "", "option_text_hi": "", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'>...</svg>", "is_correct": false }
+      ],
+      "explanation_source": "ai_generated",
+      "explanation_ai_generated": true,
+      "explanation_en": "[AI Generated] Mirror flips left-right along vertical axis XY.",
+      "explanation_hi": "[AI Generated] ऊर्ध्वाधर दर्पण XY पर बायाँ-दायाँ पलट जाता है।"
     }
   ]
 }`;
@@ -876,12 +968,16 @@ ${outputInstruction}
 CRITICAL EXTRACTION RULES:
 1. COMPLETENESS: Extract ALL questions sequentially from Question 1 to the final question. Do NOT summarize, skip, or say "continue for remaining questions". If the PDF is very large, tell me which question numbers are included and split cleanly into numbered parts where each part is independently valid ${fmt.toUpperCase()}.
 2. LANGUAGES: ${langRule}
-3. MATCH-THE-FOLLOWING & TABLES: For every "Match List-I with List-II" or tabular data question:
-   - Set "question_type": "match_following".
-   - Put the table inside "table_en" (and "table_hi" when applicable) as { "headers": ["List I", "List II"], "rows": [["A. ...", "1. ..."], ...] }.
-   - Keep the matching code choices (e.g. "A-2, B-1, C-4, D-3") inside "options".
+3. MATCH-THE-FOLLOWING & CUSTOM/HEADERLESS TABLES (VERY IMPORTANT):
+   - Set "question_type": "match_following" for Match questions.
+   - If the PDF table ALREADY has its own descriptive column names (e.g. ["विटामिन/खनिज", "अभावजन्य रोग"] or ["Country", "Capital"]), put THOSE EXACT column names inside "headers" and set "hide_headers": false. NEVER prepend redundant "Column A / कॉलम A" or "List I / सूची I"!
+   - If a reasoning grid/matrix has NO column headers (just rows/columns of numbers, letters, or symbols), set "headers": [], "hide_headers": true, and place all grid cells inside "rows".
+   - Keep the matching code choices (e.g. "(i)-d, (ii)-a, (iii)-b, (iv)-c") inside "options".
 4. PASSAGES, PARAGRAPHS, ESSAYS & SEATING PUZZLES: When a question or group shares an Unseen Passage, Comprehension Paragraph, Essay, Case Study, DI set, or Seating Arrangement puzzle, copy the FULL exact text into "passage_en" / "passage_hi" (or "passage_text" using " ||| " between EN and HI) onto every linked question.
-5. IMAGES & DIAGRAMS: Whenever a question contains an image, diagram, chart, map, or figure, include it in "images": [{ "url": "data:image/png;base64,... OR https://...", "caption": "Exact description of the figure/labels" }] (and "image_url" if single image). Never silently drop figures.
+5. IMAGES, FIGURES & PER-OPTION DIAGRAMS (CRITICAL FOR REASONING — MIRROR, PAPER FOLDING, VENN, SERIES, EMBEDDED FIGURES):
+   - NEVER bundle options (A), (B), (C), (D) inside a single question screenshot!
+   - Put ONLY the problem/stem figure (without options A–D and without cropping in the next question's text!) in "image_url" (or "images").
+   - Put EACH option's individual visual figure inside its own option object using "image_url": "data:image/png;base64,..." OR a clean crisp inline "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'>...</svg>". That lets the CBT display options A, B, C, D in a crisp 2×2 clickable grid!
 6. MATHEMATICAL EXPRESSIONS: Wrap LaTeX math inside $...$ (e.g. "$\\sqrt{x^2 + 1}$", "$\\frac{a}{b}$") and set "math_enabled": true.
 7. ANSWER OPTIONS & ANSWERS RULE:
    - Include all options (A, B, C, D — or E if present) and mark the correct option(s) with "is_correct": true ("question_type": "multi_mcq" only if multiple options are correct).

@@ -18,7 +18,7 @@
   <div class="as-form-grid">
     <div class="as-field"><label>Month</label><select name="month">{% for m in month_names %}<option value="{{ m }}" {{ 'selected' if sel_month == m else '' }}>{{ m }}</option>{% endfor %}</select></div>
     <div class="as-field"><label>Year</label><input name="year" type="number" value="{{ sel_year }}" /></div>
-    <div class="as-field"><label>{{ cfg.CLASS_LABEL }}</label><select name="school_class"><option value="">All</option>{% for c in class_options %}<option value="{{ c }}" {{ 'selected' if cls_filter == c else '' }}>{{ c }}</option>{% endfor %}</select></div>
+    <div class="as-field"><label>{{ cfg.CLASS_LABEL }}</label><select name="school_class"><option value="">All</option>{% for c in (filter_class_options or class_options) %}<option value="{{ c }}" {{ 'selected' if cls_filter == c else '' }}>{{ c }}</option>{% endfor %}</select></div>
     <div class="as-field"><label>{{ cfg.GROUP_LABEL }}</label><select name="batch"><option value="">All</option>{% for b in batch_options %}<option value="{{ b }}" {{ 'selected' if batch_filter == b else '' }}>{{ b }}</option>{% endfor %}</select></div>
     <div class="as-field"><label>Typo Search</label><input name="q" value="{{ search_q }}" placeholder="Name / Hindi / Adm No..." /></div>
   </div>

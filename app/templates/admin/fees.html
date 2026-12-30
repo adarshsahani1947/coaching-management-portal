@@ -259,7 +259,7 @@
     </select>
     <select name="school_class">
       <option value="">All Classes</option>
-      {% for c in class_options %}<option value="{{ c }}" {{ 'selected' if cls_filter == c else '' }}>{{ c }}</option>{% endfor %}
+      {% for c in (filter_class_options or class_options) %}<option value="{{ c }}" {{ 'selected' if cls_filter == c else '' }}>{{ c }}</option>{% endfor %}
     </select>
     <select name="batch">
       <option value="">All Batches</option>

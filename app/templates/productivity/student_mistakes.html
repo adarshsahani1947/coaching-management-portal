@@ -39,6 +39,7 @@
     <div style="padding:6px 10px;border-radius:8px;font-size:0.86rem;border:1px solid {{ '#059669' if o.is_correct else 'var(--border-subtle)' }};background:{{ 'rgba(16,185,129,0.08)' if o.is_correct else 'transparent' }};">
       <strong>{{ o.option_key }}.</strong> {{ o.option_text_en }}{% if o.option_text_hi %} / {{ o.option_text_hi }}{% endif %}
       {% if o.is_correct %}<span class="as-badge as-badge-success" style="margin-left:6px;">Correct</span>{% endif %}
+      {% if o.image_url %}<div style="margin-top:4px;"><img src="{{ o.image_url }}" alt="Option {{ o.option_key }}" style="max-height:90px;max-width:100%;border-radius:6px;background:#fff;padding:3px;" /></div>{% endif %}
     </div>
     {% endfor %}
   </div>

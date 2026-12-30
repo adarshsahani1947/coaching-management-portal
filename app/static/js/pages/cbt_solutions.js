@@ -54,7 +54,7 @@
     if (!u) return '';
     if (u.startsWith('/') || u.startsWith('http://') || u.startsWith('https://') ||
         u.startsWith('data:image/png;base64,') || u.startsWith('data:image/jpeg;base64,') ||
-        u.startsWith('data:image/webp;base64,')) return u;
+        u.startsWith('data:image/webp;base64,') || u.startsWith('data:image/svg+xml;base64,')) return u;
     return '';
   }
 
@@ -82,8 +82,10 @@
         }
         return esc(s);
       };
-      var html = '<table class="cbt-qtable">';
-      if (Array.isArray(tbl.headers) && tbl.headers.length) {
+      var hideHdr = !!tbl.hide_headers || tbl.show_headers === false;
+      var hasHdr = !hideHdr && Array.isArray(tbl.headers) && tbl.headers.some(function (h) { return String(h || '').trim() !== ''; });
+      var html = '<table class="cbt-qtable' + (hasHdr ? '' : ' cbt-qtable-headerless') + '">';
+      if (hasHdr) {
         html += '<thead><tr>' + tbl.headers.map(function (h) { return '<th>' + fmtCell(h) + '</th>'; }).join('') + '</tr></thead>';
       }
       html += '<tbody>' + tbl.rows.map(function (row) {
@@ -163,7 +165,16 @@
         curSecFilter = sid === 'all' ? null : sid;
         var first = QUESTIONS.findIndex(function (q) { return matchesFilter(q); });
         if (first >= 0) curIdx = first;
-        renderAll();
+        // Always start with mobile solutions palette collapsed on <= 900px
+  (function () {
+    var wsInit = document.getElementById('solWorkspace');
+    if (wsInit) wsInit.classList.remove('is-mobile-palette-open');
+    window.addEventListener('resize', function () {
+      if (wsInit && window.innerWidth <= 900) wsInit.classList.remove('is-mobile-palette-open');
+    });
+  })();
+
+  renderAll();
       });
     });
   }
@@ -201,7 +212,16 @@
       btn.setAttribute('aria-label', 'Question ' + item.number + ' ' + cat);
       btn.addEventListener('click', function () {
         curIdx = idx;
-        renderAll();
+        // Always start with mobile solutions palette collapsed on <= 900px
+  (function () {
+    var wsInit = document.getElementById('solWorkspace');
+    if (wsInit) wsInit.classList.remove('is-mobile-palette-open');
+    window.addEventListener('resize', function () {
+      if (wsInit && window.innerWidth <= 900) wsInit.classList.remove('is-mobile-palette-open');
+    });
+  })();
+
+  renderAll();
         var ws = document.getElementById('solWorkspace');
         if (ws) ws.classList.remove('is-mobile-palette-open');
       });
@@ -295,6 +315,10 @@
     var optWrap = document.getElementById('solOptions');
     if (optWrap) {
       optWrap.innerHTML = '';
+      var hasOptImgsSol = (q.options || []).some(function (opt) {
+        return !!(safeUrl(opt.image_url) || (window.CBTCommon && window.CBTCommon.renderOptionFigure(q, opt.option_key, activeLang)));
+      });
+      optWrap.classList.toggle('cbt-opts-img-grid', hasOptImgsSol);
       var origSel = q.selected_options || [];
       var corrKeys = q.correct_options || [];
       var newPick = reattemptPick[String(q.question_id)] || '';
@@ -419,7 +443,16 @@
     filterMode = ev.target.value || 'all';
     var first = QUESTIONS.findIndex(function (q) { return matchesFilter(q); });
     if (first >= 0) curIdx = first;
-    renderAll();
+    // Always start with mobile solutions palette collapsed on <= 900px
+  (function () {
+    var wsInit = document.getElementById('solWorkspace');
+    if (wsInit) wsInit.classList.remove('is-mobile-palette-open');
+    window.addEventListener('resize', function () {
+      if (wsInit && window.innerWidth <= 900) wsInit.classList.remove('is-mobile-palette-open');
+    });
+  })();
+
+  renderAll();
   });
   bind('solReattemptToggle', 'change', function (ev) {
     reattemptOn = !!ev.target.checked;
@@ -541,6 +574,15 @@
       if (window.CMPUI) window.CMPUI.toast('Network error submitting report.', 'danger');
     });
   });
+
+  // Always start with mobile solutions palette collapsed on <= 900px
+  (function () {
+    var wsInit = document.getElementById('solWorkspace');
+    if (wsInit) wsInit.classList.remove('is-mobile-palette-open');
+    window.addEventListener('resize', function () {
+      if (wsInit && window.innerWidth <= 900) wsInit.classList.remove('is-mobile-palette-open');
+    });
+  })();
 
   renderAll();
 })();

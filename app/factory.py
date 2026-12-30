@@ -516,7 +516,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
             "india_states": INDIA_STATES_UTS,
             "default_geo": DEFAULT_GEO,
             "geo_cascade_json": get_geo_cascade_json(),
-            "principal_signature_path": str(settings.get("principal_signature_path") or ""),
+            "principal_signature_path": __import__("app.config.settings", fromlist=["resolve_existing_media"]).resolve_existing_media(settings.get("principal_signature_path")),
             "class_options": eff_classes,
             "batch_options": eff_batches,
             "stream_options": eff_cfg.get("STREAM_OPTIONS_LIST", []),

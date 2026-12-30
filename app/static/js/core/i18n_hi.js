@@ -688,7 +688,79 @@
     'Instant Server AI + Optional Browser Local Cache': 'त्वरित सर्वर AI + वैकल्पिक ब्राउज़र लोकल कैश',
     'Server AI ready! Optionally download the offline pack or WebGPU model to run locally in your browser.': 'सर्वर AI तैयार है! चाहें तो ऑफलाइन पैक या WebGPU मॉडल अपने ब्राउज़र में डाउनलोड करें।',
     'Try: solve 2x+5=13, d/dx(3x^2+5x), or ask help...': 'जैसे: solve 2x+5=13, 15% of 800, या बिहार GK पूछें...',
-    'Preparing...': 'तैयारी हो रही है...'
+    'Preparing...': 'तैयारी हो रही है...',
+
+    // ── Complete Audit Coverage (Landing, CBT, Registration, Admin, Teacher, Student) ──
+    'Excellence in Education, Transparency in Management': 'शिक्षा में उत्कृष्टता, प्रबंधन में पारदर्शिता',
+    'Digital Attendance & Live Insights': 'डिजिटल उपस्थिति व लाइव रिपोर्ट',
+    'Paper-Saving A4 Fee Slips & QR Verification': 'पेपर-सेविंग A4 शुल्क रसीद व QR सत्यापन',
+    'Scheduled Exams, Instant Admit Cards & Report Cards': 'नियोजित परीक्षाएँ, तुरंत प्रवेश पत्र व रिपोर्ट कार्ड',
+    'No public notices right now. Enrolled students & faculty can sign in to view internal updates.': 'अभी कोई सार्वजनिक सूचना नहीं है। नामांकित छात्र व शिक्षक आंतरिक अपडेट देखने के लिए साइन इन करें।',
+    'Nursery': 'नर्सरी',
+    'LKG': 'एलकेजी',
+    'UKG': 'यूकेजी',
+    'Undergraduate': 'स्नातक',
+    'Postgraduate': 'स्नातकोत्तर',
+    'Competitive': 'प्रतियोगी परीक्षा',
+    'Morning': 'प्रातः बैच',
+    'Afternoon': 'दोपहर बैच',
+    'Evening': 'सायं बैच',
+    'Foundation': 'फाउंडेशन',
+    'Target': 'टारगेट',
+    'All Tests': 'सभी टेस्ट',
+    'Chapter Test': 'अध्याय टेस्ट',
+    'Full Test': 'फुल टेस्ट',
+    'Subject Test': 'विषय टेस्ट',
+    'Practice': 'अभ्यास',
+    'Published Tests by Category': 'श्रेणी अनुसार प्रकाशित टेस्ट',
+    'Search tests…': 'टेस्ट खोजें…',
+    'Search tests...': 'टेस्ट खोजें...',
+    'All Categories': 'सभी श्रेणियाँ',
+    'Bilingual (English / हिन्दी) competitive exams with server-authoritative timers — open to Registered & Walk-In Guests.': 'सर्वर-सिंक टाइमर के साथ द्विभाषी (English / हिन्दी) प्रतियोगी परीक्षाएँ — नामांकित व अतिथि छात्रों के लिए उपलब्ध।',
+    'Choose Registered Student (Admission No + DOB) or Walk-In Guest to attempt eligible CBT mock tests.': 'CBT मॉक टेस्ट देने के लिए नामांकित छात्र (प्रवेश संख्या + जन्म तिथि) या अतिथि विकल्प चुनें।',
+    'Admission Number (5 or 6 Digits) *': 'प्रवेश संख्या (5 या 6 अंक) *',
+    'Date of Birth (DD-MM-YYYY or YYYY-MM-DD) *': 'जन्म तिथि (DD-MM-YYYY या YYYY-MM-DD) *',
+    'Verify Candidate Identity →': 'अभ्यर्थी पहचान सत्यापित करें →',
+    'Student Full Name (English) *': 'छात्र का पूरा नाम (English) *',
+    'Password (min 6 chars) *': 'पासवर्ड (कम से कम 6 अक्षर) *',
+    'Mobile Number *': 'मोबाइल नंबर *',
+    'Primary Subject': 'मुख्य विषय',
+    'Contact OTP Verification': 'संपर्क OTP सत्यापन',
+    'Send OTP': 'OTP भेजें',
+    'Verify OTP': 'OTP सत्यापित करें',
+    'Administrator Control Center': 'प्रशासक नियंत्रण केंद्र',
+    'First-Time Setup Incomplete': 'प्रारंभिक सेटअप अधूरा है',
+    'Needs Attention Today': 'आज ध्यान देने योग्य कार्य',
+    'Daily Health Rings': 'दैनिक प्रगति रिंग',
+    'Institute Operations Snapshot': 'संस्थान संचालन झलक',
+    'Backup: No Backup Yet': 'बैकअप: अभी कोई बैकअप नहीं',
+    'Backup: Healthy': 'बैकअप: सुरक्षित',
+    'Fee Breakdown': 'शुल्क विवरण',
+    'Concession': 'छूट',
+    'Collect': 'शुल्क जमा',
+    'Filter Defaulters': 'बकायेदार फ़िल्टर करें',
+    'Fee Defaulters & Concession Discounts': 'शुल्क बकायेदार व छूट',
+    'Unpaid Students': 'बकायेदार छात्र',
+    'Estimated Pending Total': 'अनुमानित बकाया राशि',
+    'Protected': 'सुरक्षित',
+    'Faculty Workspace': 'शिक्षक कार्यक्षेत्र',
+    'Student Attendance': 'छात्र उपस्थिति',
+    'Fee Collection': 'शुल्क संग्रह',
+    'Online CBT & Bank': 'ऑनलाइन CBT व प्रश्न बैंक',
+    'Admissions Queue': 'प्रवेश स्वीकृति सूची',
+    'Approvals Queue': 'स्वीकृति सूची',
+    'Faculty Hub': 'शिक्षक केंद्र',
+    'Pending Admissions': 'लंबित प्रवेश',
+    'Profile Completion': 'प्रोफ़ाइल पूर्णता',
+    'Paid Fee Receipts': 'भुगतान शुल्क रसीदें',
+    'Exam Results': 'परीक्षा परिणाम',
+    'Academic Profile Overview': 'शैक्षणिक प्रोफ़ाइल सारांश',
+    'Location': 'स्थान',
+    'Upload Photo & ID Document': 'फ़ोटो व वैकल्पिक दस्तावेज़ अपलोड करें',
+    'Optional Supporting Document': 'वैकल्पिक सहायक दस्तावेज़',
+    'Print PDF': 'PDF प्रिंट करें',
+    'Print Attempted Paper (PDF)': 'प्रयास किया गया पेपर प्रिंट करें (PDF)',
+    'Download Answer Key PDF': 'उत्तर कुंजी PDF डाउनलोड करें'
   };
 
   var _normMap = {};
@@ -750,6 +822,12 @@
     }
     if ((r = s.match(/^Marks\s*\(Max\s*(\d+)\)$/i))) return 'अंक (अधिकतम ' + r[1] + ')';
     if ((r = s.match(/^(\d+)\s+total$/i))) return 'कुल ' + r[1];
+    if ((r = s.match(/^(\d+)\s+test\(s\)$/i))) return r[1] + ' टेस्ट';
+    if ((r = s.match(/^(\d+)\s+Tests?$/i))) return r[1] + ' टेस्ट';
+    if ((r = s.match(/^(\d+)\s+Mins?$/i))) return r[1] + ' मिनट';
+    if ((r = s.match(/^(\d+)\s+Qs?\s*[•·]\s*(\d+)\s+Marks?$/i))) return r[1] + ' प्रश्न • ' + r[2] + ' अंक';
+    if ((r = s.match(/^Today\s*Cash:\s*(.+)$/i))) return 'आज की नकदी: ' + r[1];
+    if ((r = s.match(/^Enquiries\s*Due:\s*(\d+)$/i))) return 'लंबित पूछताछ: ' + r[1];
 
     // Village / PO / PS / District prefixed data strings e.g. "Village: Banwaripur"
     var kv = s.match(/^(Village|Vill|Post Office|P\.?O\.?|Police Station|P\.?S\.?|Block|Subdivision|District|Dist|State|PIN|Gender|Father|Mother|Class|Batch|Roll|Adm(?:ission)?(?:\s+No)?)\s*[:\-]\s*(.+)$/i);

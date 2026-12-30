@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="{{ 'hi' if print_lang == 'hi' else 'en' }}">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ test_meta.title }} — {% if mode == 'student_attempt' %}Attempt #{{ attempt_meta.attempt_number }} Evaluation PDF{% else %}Question Paper &amp; Answer Key{% endif %}</title>
+  <style nonce="{{ csp_nonce }}">
+    @page {
+      size: A4 portrait;
+      margin: 6.5mm 6.5mm 8.5mm 6.5mm;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #e2e8f0;
+      color: #0f172a;
+      font-family: "Noto Sans Devanagari", "Nirmala UI", "Segoe UI", Arial, sans-serif;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+
+    /* Screen-only control bar */
+    .p-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 500;
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 9px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 13px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+    }
+    .p-toolbar-grp { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .p-tbtn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 11px;
+      border-radius: 6px;
+      border: 1px solid rgba(255,255,255,0.28);
+      background: rgba(255,255,255,0.10);
+      color: #f8fafc;
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .p-tbtn:hover { background: rgba(255,255,255,0.20); }
+    .p-tbtn.is-active { background: #4f46e5; border-color: #818cf8; }
+    .p-tbtn-print { background: #10b981; border-color: #059669; color: #052e16; }
+
+    /* Paper Sheet wrapper on screen */
+    .p-sheet {
+      position: relative;
+      width: 210mm;
+      min-height: 297mm;
+      margin: 14px auto 24px;
+      padding: 6mm 6.5mm;
+      background: #ffffff;
+      box-shadow: 0 10px 34px rgba(15, 23, 42, 0.22);
+      overflow: hidden;
+    }
+
+    /* Repeating diagonal watermark (Logo + Institute Name) on screen & every printed page */
+    .p-watermark {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      user-select: none;
+      opacity: 0.065;
+      transform: rotate(-28deg);
+    }
+    .p-watermark img {
+      width: 68mm;
+      height: 68mm;
+      object-fit: contain;
+      filter: grayscale(100%);
+      margin-bottom: 4mm;
+    }
+    .p-watermark-txt {
+      font-size: 32pt;
+      font-weight: 900;
+      letter-spacing: 2pt;
+      color: #0f172a;
+      text-transform: uppercase;
+      text-align: center;
+      line-height: 1.15;
+    }
+
+    .p-foreground { position: relative; z-index: 1; }
+
+    /* First-Page Compact Institute Header */
+    .p-header {
+      border: 1.2pt solid #0f172a;
+      border-radius: 3pt;
+      padding: 5pt 8pt;
+      margin-bottom: 5pt;
+      background: #f8fafc;
+    }
+    .p-head-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8pt;
+    }
+    .p-brand {
+      display: flex;
+      align-items: center;
+      gap: 7pt;
+      min-width: 0;
+    }
+    .p-logo {
+      width: 36pt;
+      height: 36pt;
+      border-radius: 4pt;
+      object-fit: cover;
+      border: 0.6pt solid #cbd5e1;
+      flex-shrink: 0;
+    }
+    .p-inst-name { font-size: 12pt; font-weight: 900; color: #0f172a; line-height: 1.1; }
+    .p-inst-meta { font-size: 6.7pt; color: #334155; margin-top: 1pt; }
+    .p-test-badge { text-align: right; flex-shrink: 0; }
+    .p-test-title { font-size: 9pt; font-weight: 800; color: #0f172a; }
+    .p-test-meta { font-size: 6.6pt; color: #334155; margin-top: 1pt; }
+    .p-subbar {
+      margin-top: 4pt;
+      padding-top: 3pt;
+      border-top: 0.5pt dashed #94a3b8;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6pt;
+      font-size: 6.9pt;
+    }
+    .p-legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6pt;
+      margin-top: 3pt;
+      padding-top: 2.5pt;
+      border-top: 0.5pt solid #cbd5e1;
+      font-size: 6.4pt;
+      font-weight: 700;
+    }
+    .p-leg-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 3pt;
+      padding: 1pt 4.5pt;
+      border-radius: 2pt;
+      border: 0.6pt solid transparent;
+    }
+    .p-leg-both { background: #dcfce7; border-color: #15803d; color: #14532d; }
+    .p-leg-wrong { background: #fee2e2; border-color: #dc2626; color: #7f1d1d; }
+    .p-leg-actual { background: #dbeafe; border-color: #0284c7; color: #0c4a6e; }
+    .p-leg-unatt { background: #fef3c7; border-color: #d97706; color: #78350f; }
+
+    /* Ultra-Compact 2-Column Body */
+    .p-cols {
+      column-count: 2;
+      column-gap: 4.5mm;
+      column-rule: 0.45pt solid #94a3b8;
+      font-size: 7.45pt;
+      line-height: 1.24;
+    }
+    body.is-standard .p-cols {
+      font-size: 8.6pt;
+      line-height: 1.35;
+    }
+    .pq-item {
+      break-inside: avoid;
+      page-break-inside: avoid;
+      margin-bottom: 4.8pt;
+      padding-bottom: 2.5pt;
+      border-bottom: 0.25pt dotted #cbd5e1;
+    }
+    .pq-stem {
+      margin: 0 0 2pt;
+      color: #0f172a;
+      font-weight: 500;
+      word-break: break-word;
+    }
+    .pq-num { font-weight: 900; margin-right: 2pt; }
+    .pq-alt-lang { display: block; font-size: 0.92em; color: #334155; margin-top: 0.8pt; }
+    .pq-passage {
+      font-size: 6.7pt;
+      background: #f8fafc;
+      border-left: 1.5pt solid #64748b;
+      padding: 2pt 4pt;
+      margin: 1.5pt 0 2.5pt;
+      color: #1e293b;
+    }
+    .pq-qstatus {
+      display: inline-block;
+      font-size: 5.8pt;
+      font-weight: 800;
+      padding: 0.5pt 3pt;
+      border-radius: 2pt;
+      margin-left: 3pt;
+      vertical-align: middle;
+    }
+    .pq-st-correct { background: #dcfce7; color: #14532d; border: 0.4pt solid #15803d; }
+    .pq-st-incorrect { background: #fee2e2; color: #7f1d1d; border: 0.4pt solid #dc2626; }
+    .pq-st-unattempted { background: #fef3c7; color: #78350f; border: 0.4pt solid #d97706; }
+
+    /* Compact Tables (custom headers OR headerless reasoning matrix) */
+    .pq-tbl {
+      border-collapse: collapse;
+      margin: 2pt 0 2.5pt;
+      width: 100%;
+      font-size: 6.7pt;
+    }
+    .pq-tbl th, .pq-tbl td {
+      border: 0.45pt solid #475569;
+      padding: 1.4pt 3pt;
+      vertical-align: top;
+      text-align: left;
+    }
+    .pq-tbl th { background: #e2e8f0; font-weight: 800; }
+    .pq-tbl.is-headerless { width: auto; min-width: 34mm; }
+    .pq-tbl.is-headerless td { text-align: center; font-weight: 700; min-width: 9mm; padding: 2pt 4pt; }
+
+    /* Compact Figures */
+    .pq-fig { margin: 2pt 0; text-align: left; }
+    .pq-fig img { max-width: 100%; max-height: 26mm; object-fit: contain; border: 0.35pt solid #cbd5e1; background: #fff; padding: 1pt; }
+
+    /* Adaptive Option Grid (4-col / 2-col / 1-col) */
+    .pq-opts { display: grid; gap: 1.5pt 3pt; margin-top: 1.2pt; }
+    .pq-opts.layout-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .pq-opts.layout-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .pq-opts.layout-1 { grid-template-columns: 1fr; }
+    .pq-opt {
+      display: flex;
+      align-items: flex-start;
+      gap: 2.2pt;
+      padding: 1pt 2.5pt;
+      border-radius: 2pt;
+      border: 0.45pt solid transparent;
+      word-break: break-word;
+    }
+    .pq-opt.has-img {
+      flex-direction: column;
+      border-color: #e2e8f0;
+      padding: 2pt;
+      background: #fff;
+    }
+    .pq-opt-img {
+      max-height: 18mm;
+      max-width: 100%;
+      object-fit: contain;
+      display: block;
+      margin: 1pt auto 0;
+    }
+    .pq-opt-key {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 9.5pt;
+      height: 9.5pt;
+      min-width: 9.5pt;
+      border-radius: 50%;
+      border: 0.5pt solid #334155;
+      font-size: 6pt;
+      font-weight: 800;
+      line-height: 1;
+      margin-top: 0.5pt;
+    }
+    .pq-opt-mark { font-weight: 900; margin-left: auto; font-size: 6.5pt; }
+
+    /* Student Attempt Color-Coded Self-Evaluation States */
+    .opt-both-correct {
+      background: #dcfce7 !important;
+      border: 0.8pt solid #15803d !important;
+      color: #14532d !important;
+      font-weight: 700;
+    }
+    .opt-both-correct .pq-opt-key { background: #15803d; color: #fff; border-color: #15803d; }
+
+    .opt-marked-wrong {
+      background: #fee2e2 !important;
+      border: 0.8pt solid #dc2626 !important;
+      color: #7f1d1d !important;
+      font-weight: 700;
+    }
+    .opt-marked-wrong .pq-opt-key { background: #dc2626; color: #fff; border-color: #dc2626; }
+
+    .opt-actual-correct {
+      background: #dbeafe !important;
+      border: 0.8pt solid #0284c7 !important;
+      color: #0c4a6e !important;
+      font-weight: 700;
+    }
+    .opt-actual-correct .pq-opt-key { background: #0284c7; color: #fff; border-color: #0284c7; }
+
+    .opt-unattempted-correct {
+      background: #fef3c7 !important;
+      border: 0.8pt solid #d97706 !important;
+      color: #78350f !important;
+      font-weight: 700;
+    }
+    .opt-unattempted-correct .pq-opt-key { background: #d97706; color: #fff; border-color: #d97706; }
+
+    /* Separate Final Page — Compact Answer Key */
+    .p-answer-key-page {
+      break-before: page;
+      page-break-before: always;
+      padding-top: 2mm;
+    }
+    .p-ak-head {
+      border: 1pt solid #0f172a;
+      background: #f8fafc;
+      padding: 5pt 8pt;
+      margin-bottom: 6pt;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8pt;
+    }
+    .p-ak-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 3pt;
+      font-size: 6.8pt;
+    }
+    .p-ak-cell {
+      border: 0.45pt solid #94a3b8;
+      border-radius: 1.5pt;
+      padding: 2pt 3.5pt;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 2pt;
+    }
+    .p-ak-cell.is-correct { background: #dcfce7; border-color: #15803d; }
+    .p-ak-cell.is-incorrect { background: #fee2e2; border-color: #dc2626; }
+    .p-ak-cell.is-unattempted { background: #fef9c3; border-color: #ca8a04; }
+    .p-ak-q { font-weight: 800; color: #0f172a; }
+    .p-ak-a { font-weight: 800; color: #0f172a; }
+    .p-ak-you { font-size: 5.9pt; color: #475569; }
+
+    .p-foot-note {
+      margin-top: 6pt;
+      text-align: center;
+      font-size: 6.2pt;
+      color: #475569;
+      border-top: 0.4pt solid #cbd5e1;
+      padding-top: 3pt;
+    }
+
+    @media print {
+      html, body { background: #fff !important; }
+      .p-toolbar { display: none !important; }
+      .p-sheet {
+        width: auto;
+        min-height: auto;
+        margin: 0;
+        padding: 0;
+        box-shadow: none;
+        overflow: visible;
+      }
+      .p-watermark { position: fixed !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="p-toolbar no-print">
+    <div class="p-toolbar-grp">
+      <strong>{{ cfg.INSTITUTE_NAME }}</strong> — {{ test_meta.title }}
+      <span style="opacity:0.75;">({{ questions|length }} Qs &bull; {% if mode == 'student_attempt' %}Attempt #{{ attempt_meta.attempt_number }}{% else %}Paper + Answer Key{% endif %})</span>
+    </div>
+    <div class="p-toolbar-grp">
+      {% set base_url = request.path %}
+      <a class="p-tbtn {{ 'is-active' if print_lang == 'hi' else '' }}" href="{{ base_url }}?lang=hi">हिन्दी</a>
+      <a class="p-tbtn {{ 'is-active' if print_lang == 'en' else '' }}" href="{{ base_url }}?lang=en">English</a>
+      <a class="p-tbtn {{ 'is-active' if print_lang == 'bilingual' else '' }}" href="{{ base_url }}?lang=bilingual">EN+हिं</a>
+      <button type="button" class="p-tbtn is-active" id="pDensityCompact">Compact (Paper-Saving)</button>
+      <button type="button" class="p-tbtn" id="pDensityStd">Standard</button>
+      <button type="button" class="p-tbtn p-tbtn-print" id="pPrintBtn">🖨️ Print / Save PDF</button>
+    </div>
+  </div>
+
+  <div class="p-sheet">
+    <!-- Repeating Watermark on screen & EVERY printed page -->
+    <div class="p-watermark" aria-hidden="true">
+      {% if cfg.LOGO_PATH %}
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="" onerror="this.remove();" />
+      {% endif %}
+      <div class="p-watermark-txt">{{ cfg.INSTITUTE_NAME }}</div>
+    </div>
+    <div class="p-foreground">
+      <!-- First-Page Header Banner -->
+      <header class="p-header">
+        <div class="p-head-top">
+          <div class="p-brand">
+            {% if cfg.LOGO_PATH %}
+              <img class="p-logo" src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.style.display='none';" />
+            {% endif %}
+            <div>
+              <div class="p-inst-name">{{ cfg.INSTITUTE_FULL_NAME }}</div>
+              <div class="p-inst-meta">
+                {% if cfg.INSTITUTE_ADDRESS %}{{ cfg.INSTITUTE_ADDRESS }}{% endif %}
+                {% if cfg.INSTITUTE_PHONE %} &bull; 📞 {{ cfg.INSTITUTE_PHONE }}{% endif %}
+              </div>
+            </div>
+          </div>
+          <div class="p-test-badge">
+            <div class="p-test-title">{{ test_meta.title }}</div>
+            <div class="p-test-meta">
+              {{ test_meta.subject or 'Exam' }} &bull; {{ questions|length }} Qs &bull; {{ test_meta.duration_mins }} Mins &bull; Max {{ test_meta.total_marks|int }} Marks (+{{ test_meta.default_pos_marks }} / −{{ test_meta.default_neg_marks }})
+            </div>
+          </div>
+        </div>
+
+        {% if mode == 'student_attempt' %}
+        <div class="p-subbar">
+          <div>
+            <strong>Candidate:</strong> {{ attempt_meta.candidate_name }}
+            {% if attempt_meta.candidate_admission_no %} &bull; <strong>Adm No:</strong> {{ attempt_meta.candidate_admission_no }}{% endif %}
+            &bull; <strong>Attempt #{{ attempt_meta.attempt_number }}</strong>
+          </div>
+          <div>
+            <strong>Score:</strong> {{ summary.total_score }}/{{ summary.max_marks|int }} &bull;
+            <span style="color:#15803d;font-weight:800;">✓ {{ summary.correct_count }}</span> /
+            <span style="color:#dc2626;font-weight:800;">✗ {{ summary.incorrect_count }}</span> /
+            <span style="color:#b45309;font-weight:800;">– {{ summary.unattempted_count }}</span> &bull;
+            <strong>Acc:</strong> {{ summary.accuracy_pct }}%
+          </div>
+        </div>
+        <div class="p-legend">
+          <span class="p-leg-chip p-leg-both">✓ Marked &amp; Correct</span>
+          <span class="p-leg-chip p-leg-wrong">✗ Your Wrong Mark</span>
+          <span class="p-leg-chip p-leg-actual">★ Correct Answer (Wrong Attempt)</span>
+          <span class="p-leg-chip p-leg-unatt">★ Correct Answer (Unattempted)</span>
+        </div>
+        {% else %}
+        <div class="p-subbar">
+          <span><strong>Candidate Name:</strong> ____________________________</span>
+          <span><strong>Adm / Roll No:</strong> _______________</span>
+          <span><strong>Date:</strong> ____/____/______</span>
+        </div>
+        {% endif %}
+      </header>
+
+      <!-- Ultra-Compact 2-Column Question Body -->
+      <main class="p-cols" id="pQuestionsBody">
+        {% for q in questions %}
+        <article class="pq-item">
+          {% if q.print_passage %}
+            <div class="pq-passage"><strong>Passage / Directions:</strong> {{ q.print_passage }}</div>
+          {% endif %}
+          <p class="pq-stem">
+            <span class="pq-num">{{ q.print_no }}.</span>
+            <span class="pq-math">{{ q.print_stem }}</span>
+            {% if q.print_stem_alt %}
+              <span class="pq-alt-lang pq-math">{{ q.print_stem_alt }}</span>
+            {% endif %}
+            {% if mode == 'student_attempt' %}
+              {% if q.eval_state == 'correct' %}
+                <span class="pq-qstatus pq-st-correct">✓</span>
+              {% elif q.eval_state == 'incorrect' %}
+                <span class="pq-qstatus pq-st-incorrect">✗</span>
+              {% else %}
+                <span class="pq-qstatus pq-st-unattempted">Skipped</span>
+              {% endif %}
+            {% endif %}
+          </p>
+
+          {% if q.print_tables %}
+            {% for tbl in q.print_tables %}
+            <table class="pq-tbl {{ 'is-headerless' if tbl.hide_headers else '' }}">
+              {% if not tbl.hide_headers and tbl.headers %}
+                <thead><tr>{% for h in tbl.headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+              {% endif %}
+              <tbody>
+                {% for row in tbl.rows %}
+                  <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            {% endfor %}
+          {% endif %}
+
+          {% if q.print_stem_img %}
+            <div class="pq-fig"><img src="{{ q.print_stem_img }}" alt="Q{{ q.print_no }} diagram" /></div>
+          {% endif %}
+
+          <div class="pq-opts layout-{{ q.opt_layout }}">
+            {% for o in q.print_options %}
+            <div class="pq-opt {{ o.state_cls }} {{ 'has-img' if o.image_url else '' }}">
+              <span style="display:inline-flex;align-items:flex-start;gap:2.2pt;width:100%;">
+                <span class="pq-opt-key">{{ o.option_key }}</span>
+                <span style="flex:1;min-width:0;" class="pq-math">
+                  {% if o.print_text %}{{ o.print_text }}{% endif %}
+                  {% if o.print_text_alt %}<span class="pq-alt-lang">{{ o.print_text_alt }}</span>{% endif %}
+                </span>
+                {% if mode == 'student_attempt' and o.badge %}
+                  <span class="pq-opt-mark">{{ o.badge }}</span>
+                {% endif %}
+              </span>
+              {% if o.image_url %}
+                <img class="pq-opt-img" src="{{ o.image_url }}" alt="Option {{ o.option_key }}" />
+              {% endif %}
+            </div>
+            {% endfor %}
+          </div>
+        </article>
+        {% endfor %}
+      </main>
+
+      <!-- Separate Final Page: Compact Answer Key -->
+      <section class="p-answer-key-page">
+        <div class="p-ak-head">
+          <div style="display:flex;align-items:center;gap:6pt;">
+            {% if cfg.LOGO_PATH %}
+              <img class="p-logo" style="width:26pt;height:26pt;" src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="" onerror="this.style.display='none';" />
+            {% endif %}
+            <div>
+              <div style="font-size:10pt;font-weight:900;">ANSWER KEY — {{ test_meta.title }}</div>
+              <div style="font-size:6.8pt;color:#334155;">{{ cfg.INSTITUTE_FULL_NAME }} &bull; {{ questions|length }} Questions{% if mode == 'student_attempt' %} &bull; Candidate: {{ attempt_meta.candidate_name }} (Score: {{ summary.total_score }}/{{ summary.max_marks|int }}){% endif %}</div>
+            </div>
+          </div>
+          {% if mode == 'student_attempt' %}
+          <div style="font-size:6.5pt;font-weight:700;">
+            <span style="color:#15803d;">■ Correct ({{ summary.correct_count }})</span> &nbsp;
+            <span style="color:#dc2626;">■ Wrong ({{ summary.incorrect_count }})</span> &nbsp;
+            <span style="color:#a16207;">■ Skipped ({{ summary.unattempted_count }})</span>
+          </div>
+          {% endif %}
+        </div>
+
+        <div class="p-ak-grid">
+          {% for ak in answer_key %}
+          <div class="p-ak-cell {% if mode == 'student_attempt' %}is-{{ ak.eval_state }}{% endif %}">
+            <span class="p-ak-q">{{ ak.q_no }}.</span>
+            <span class="p-ak-a">{{ ak.key }}</span>
+            {% if mode == 'student_attempt' %}
+              <span class="p-ak-you">({{ ak.you or '–' }} {{ '✓' if ak.eval_state == 'correct' else ('✗' if ak.eval_state == 'incorrect' else '') }})</span>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+
+        <div class="p-foot-note">
+          Generated from database by {{ cfg.INSTITUTE_FULL_NAME }} &bull; {{ cfg.SUITE_NAME }} &bull; Paper-saving 2-column print format.
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script src="{{ static_v('js/components/math_render.js') }}"></script>
+  <script nonce="{{ csp_nonce }}">
+    (function () {
+      var btnP = document.getElementById('pPrintBtn');
+      if (btnP) btnP.addEventListener('click', function () { window.print(); });
+      var bC = document.getElementById('pDensityCompact');
+      var bS = document.getElementById('pDensityStd');
+      if (bC && bS) {
+        bC.addEventListener('click', function () {
+          document.body.classList.remove('is-standard');
+          bC.classList.add('is-active');
+          bS.classList.remove('is-active');
+        });
+        bS.addEventListener('click', function () {
+          document.body.classList.add('is-standard');
+          bS.classList.add('is-active');
+          bC.classList.remove('is-active');
+        });
+      }
+      if (window.CMPMath && typeof window.CMPMath.renderToHtml === 'function') {
+        document.querySelectorAll('.pq-math').forEach(function (el) {
+          var raw = el.textContent || '';
+          if (raw.indexOf('$') !== -1 || raw.indexOf('\\') !== -1) {
+            el.innerHTML = window.CMPMath.renderToHtml(raw, true);
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -43,7 +43,9 @@
     try {
       var tbl = (typeof rawJson === 'string') ? JSON.parse(rawJson) : rawJson;
       if (!tbl || !Array.isArray(tbl.rows)) return '';
-      var headers = tbl.headers || tbl.columns || [];
+      var hideHdr = !!tbl.hide_headers || tbl.show_headers === false;
+      var headers = hideHdr ? [] : (tbl.headers || tbl.columns || []);
+      var hasHeaders = Array.isArray(headers) && headers.some(function (h) { return String(h == null ? '' : h).trim() !== ''; });
       var fmtCell = function (val) {
         var s = String(val == null ? '' : val);
         if ((mathEnabled || s.indexOf('$') !== -1) && window.CMPMath && window.CMPMath.renderToHtml) {
@@ -51,8 +53,8 @@
         }
         return esc(s);
       };
-      var html = '<div class="cbt-qtable-scroll"><table class="cbt-qtable">';
-      if (Array.isArray(headers) && headers.length) {
+      var html = '<div class="cbt-qtable-scroll"><table class="cbt-qtable' + (hasHeaders ? '' : ' cbt-qtable-headerless') + '">';
+      if (hasHeaders) {
         html += '<thead><tr>' + headers.map(function (h) { return '<th>' + fmtCell(h) + '</th>'; }).join('') + '</tr></thead>';
       }
       html += '<tbody>' + tbl.rows.map(function (row) {
@@ -160,7 +162,7 @@
       '<button type="button" class="cbt-lb-btn" id="cbtLbZoomIn" title="Zoom in">+</button>' +
       '<button type="button" class="cbt-lb-btn" id="cbtLbClose" aria-label="Close">✕</button>' +
       '</div></div>' +
-      '<div class="cbt-lightbox-stage"><img id="cbtLightboxImg" src="" alt="Expanded figure" /></div>' +
+      '<div class="cbt-lightbox-stage"><img id="cbtLightboxImg" alt="Expanded figure" /></div>' +
       '</div>';
     document.body.appendChild(el);
 

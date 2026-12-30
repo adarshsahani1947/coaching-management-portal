@@ -65,7 +65,7 @@
       <span>{{ cfg.INSTITUTE_PHONE or cfg.SUITE_NAME }}<br><small style="font-weight:600;color:#475569;">Authorized Identity Card</small></span>
       <div style="text-align:center;">
         {% if principal_signature_path %}
-        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" style="max-height:30px;max-width:110px;object-fit:contain;display:block;margin:0 auto 2px;" />
+        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" onerror="this.style.display='none';" style="max-height:30px;max-width:110px;object-fit:contain;display:block;margin:0 auto 2px;" />
         {% endif %}
         <div style="border-top:1px solid #0284c7;padding-top:2px;font-size:0.68rem;">Principal / Authorized Signatory</div>
       </div>
