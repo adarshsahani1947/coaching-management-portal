@@ -24,15 +24,20 @@ Welcome! This manual lists **every capability** of your Coaching Management Port
 - **Theme & Appearance (`/admin/appearance`)**: Switch Light/Dark mode, choose color presets (Indigo, Sky, Emerald, Teal, Violet, Slate, Amber, Rose), spacing, font scale, and optionally allow personal user theme overrides.
 - **Feature Control Center (`/admin/control-center`)**: Enable/disable individual portal features with one switch and manage optional AI settings securely.
 - **Multi-Centre Support (`/admin/centres`)**: Add coaching branches with separate admission numbering prefixes.
-- **English / Hindi Switching**: Every user can switch instantly between English and Hindi (`109/109` translated keys in sync).
+- **English / Hindi Switching**: Every user can switch instantly between English and Hindi using the shared translation catalog (verified for key parity).
+- **Responsive Sidebar & Navigation**: On desktop (`≥ 1025px`), the sidebar automatically collapses to an icon rail and expands smoothly on hover or focus (with a pin/collapse control). On mobile (`≤ 1024px`), the drawer starts hidden and always displays full **icon + text labels** when opened, closing automatically on link tap, backdrop click, or `Escape`.
+- **Unified Search & Pagination**: All major lists support 5-minute cached typo-tolerant search (including English and Hindi names where applicable) and a shared **Show 10 / 15 / 25 / 50 / 100 / page** selector that preserves active filters.
 - **Mobile-Ready Everywhere**: Every page, table, dashboard, picker, and fee form adapts cleanly to single-column phones and tablets with large touch targets.
 
 ### B. Student Admissions, Privacy & Records
-- **Online Self-Registration & Teacher Enrollment**: Shareable admission links for students and faculty.
-- **Approval Queue (`/admin/admissions`)**: Review complete applications side-by-side before approving into active roster.
-- **Search-First Directory (`/admin/students`)**: Fast typo-tolerant search (15 per page) that keeps pages snappy even with thousands of students.
+- **Bilingual Auto-Hindi Self-Registration & Enrollment**: As you type English names or addresses during registration or enrollment, a lightweight offline transliterator (`hi_transliterate.js`) automatically fills editable Hindi Devanagari fields (with a quick `↻` refresh button). Manual edits in Hindi are preserved.
+- **Privacy-First Optional Uploads (No Aadhaar Required)**: Public student and faculty registration forms do **not** ask for Aadhaar or private government ID numbers. Applicants may optionally attach a passport photo or supporting document (e.g., previous marksheet or transfer slip).
+- **Class & Batch Scoped Document Viewer (`/admin/documents` & `/teacher/documents`)**: Admins filter uploaded photos and optional documents by Class, Batch, or typo search. Authorized **Class Teachers** can view **only** their assigned Class/Batch uploads; teachers with admission-approval permission can view pending application uploads; unassigned teachers receive **HTTP 403 Access Denied**.
+- **Scalable Unique Admission Numbers (`YYNNN` → `YYNNNN`)**: New students receive atomic 5-digit numbers (`YY001`–`YY999`) and automatically roll over to 6 digits (`YY1000`–`YY9999`) once 999 admissions are issued in a year — supporting up to **9,999 unique admissions per year** with database-level uniqueness and trigger validation.
+- **Approval Queue (`/admin/admissions`)**: Review complete applications (including Hindi name/address when provided) side-by-side before approving into active roster.
+- **Search-First Directory (`/admin/students`)**: Fast typo-tolerant search (selectable `10 / 15 / 25 / 50 / 100` per page) that matches English & Hindi names, admission numbers, roll numbers, and contacts.
 - **Student Dossier (`/admin/students/<id>`)**: Full profile, attendance totals, fee history, ID card, edit, and delete controls.
-- **Female Candidate Privacy Protection**: Mobile numbers, email addresses, and Aadhaar/ID numbers for female students are **automatically masked** on screens and printouts. When an Admin genuinely needs to view/print unmasked contacts, clicking **Reveal Contact (Audited)** logs the action permanently in the **Sensitive Access Audit Log** (who, when, IP, and reason).
+- **Female Candidate Privacy Protection**: Mobile numbers, email addresses, and legacy ID numbers for female students are **automatically masked** on screens and printouts. When an Admin genuinely needs to view/print unmasked contacts, clicking **Reveal Contact (Audited)** logs the action permanently in the **Sensitive Access Audit Log** (who, when, IP, and reason).
 - **Batch Promotion (`/admin/promotion`)**: Move an entire class to the next session in one action.
 - **Digital & Batch ID Cards**: Single printable ID card or dense 2×4 (8 cards per A4 page) sheets.
 
@@ -40,7 +45,7 @@ Welcome! This manual lists **every capability** of your Coaching Management Port
 Open **Fees** (`/admin/fees` or `/teacher/fees`). It works effortlessly on both phones and desktops in a single clean column:
 
 1. **Snapshot Bar**: Shows *Collected*, *Paid Students*, and *Due Students* at a glance. Expand **Change Snapshot Scope** to switch between specific Month, Academic Session, or Whole Year.
-2. **Step 1 — Find & Select Student**: Type name, 5-digit admission number, roll number, or mobile and click **Search**. Once picked, a clear student banner shows their class, batch, admission number, monthly fee, and quick links to **Dossier** / **Print Data**.
+2. **Step 1 — Find & Select Student**: Type name, 5- or 6-digit admission number, roll number, or mobile and click **Search**. Once picked, a clear student banner shows their class, batch, admission number, monthly fee, and quick links to **Dossier** / **Print Data**.
 3. **Step 2 — Select Month(s)**: Tap large touch-friendly month pills (e.g., *Apr 26*, *May 26*) or use one-tap presets: **Current Month**, **Next 3 Months**, **Full Quarter**, **Clear**. Expand **Cross-Year Months** to include next calendar year (e.g., Dec 2026 + Jan 2027 on one receipt!).
 4. **Step 3 — Amount & Payment Mode**: Toggle **Per-Month Amount** vs **Combined Lump Sum**, verify tuition/transport fees (auto-filled from the student's profile), tap **Cash / UPI / Bank / Card**, set date/notes, check the high-contrast **Single Receipt Total**, and click **Collect Fee & Generate Receipt**.
 - **Break & Clear Unpaid Controls**: Mark leave/break months or remove accidental unpaid entries in one click.
@@ -82,8 +87,8 @@ Open **Mock Tests → Manage** (`/mocktest/manage`):
   1. Upload a JSON paper file (or paste raw JSON) and click **Load & Preview**. Nothing is written to the database yet!
   2. Review and **edit** the test title, category, duration, positive/negative marks, passing marks, UI mode, syllabus, language, and status.
   3. **Edit or delete** individual questions right in the preview table before saving.
-  4. Click **Seed Test to Database** to save the entire test + questions atomically in one transaction (if any error exists, nothing partial is saved).
-- **Edit Existing Tests & Delete Individual Questions**: Click **Edit** on any existing test to update metadata or click **Delete** next to any single question (with option to also clean up unused orphan questions). Historical submitted student attempts stay intact!
+  4. Click **Seed Test to Database** to save the entire test + questions atomically in one transaction (while loading/seeding, action buttons lock automatically and display a live spinner/status progress bar so duplicate submissions cannot happen; if any error exists, nothing partial is saved).
+- **Edit Existing Tests & Full Bilingual Question Editor**: Click **Edit** on any existing test to update metadata, click **✏️ Edit** next to any question to open the bilingual editor (English & Hindi question text, passage, subject/topic/chapter, options A–E with correct-answer checkboxes, EN/HI explanations, marks, status, and advanced figure/table JSON — recalculating linked test totals automatically), or click **🗑️ Remove** to unlink a question (with optional orphan cleanup). Historical submitted student attempts stay intact!
 - **Admin-Only Permanent Test Delete**: Only **Admins** can delete an entire mock test (teachers receive an access-denied message). Deleting clears the test and all linked sections, attempts, results, answers, and optionally orphan questions from the Exam DB.
 - **Unified Question & Route Error Reports (`/mocktest/reports`)**:
   - Students can report bad questions directly inside CBT or Solutions; portal route errors (403/404 on mocktest, 500, unhandled exceptions) are captured automatically.

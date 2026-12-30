@@ -55,7 +55,7 @@
       <tbody>
         {% for r in pending_students %}
         <tr>
-          <td><strong>{{ r.name }}</strong><br><small style="color:var(--as-muted);">{{ r.gender or '-' }} &bull; @{{ r.username }}</small></td>
+          <td><strong>{{ r.name }}</strong>{% if r.name_hi %}<br><small style="color:var(--text-secondary);">{{ r.name_hi }}</small>{% endif %}<br><small style="color:var(--as-muted);">{{ r.gender or '-' }} &bull; @{{ r.username }}</small></td>
           <td>{{ r.school_class }} / {{ r.batch }}</td>
           <td>{{ r.post_office or '-' }}</td>
           <td>{{ r.phone|priv_phone(r) or '-' }}</td>
@@ -86,7 +86,7 @@
       <tbody>
         {% for t in pending_teachers %}
         <tr>
-          <td><strong>{{ t.full_name }}</strong><br><small>@{{ t.username }}</small></td>
+          <td><strong>{{ t.full_name }}</strong>{% if t.full_name_hi %}<br><small style="color:var(--text-secondary);">{{ t.full_name_hi }}</small>{% endif %}<br><small>@{{ t.username }}</small></td>
           <td>{{ t.subject or 'General' }}<br><small>{{ t.qualification or '-' }}</small></td>
           <td>📱 {{ t.phone|format_mobile10 or '-' }}<br><small>{{ t.email or '-' }}</small></td>
           <td>

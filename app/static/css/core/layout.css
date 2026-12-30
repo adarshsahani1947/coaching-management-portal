@@ -275,55 +275,91 @@
   background: rgba(255, 255, 255, 0.26);
 }
 
-/* Collapsed Icon-Only Sidebar */
-html.cmp-sidebar-collapsed .cmp-sidebar {
-  width: var(--sidebar-collapsed);
-}
+/* Collapsed Icon-Only Sidebar (DESKTOP ONLY — never hides labels on mobile drawer) */
+@media (min-width: 1025px) {
+  html.cmp-sidebar-collapsed .cmp-sidebar {
+    width: var(--sidebar-collapsed);
+  }
 
-html.cmp-sidebar-collapsed .cmp-brand-box,
-html.cmp-sidebar-collapsed .cmp-sidebar-search,
-html.cmp-sidebar-collapsed .cmp-nav-label,
-html.cmp-sidebar-collapsed .cmp-nav-pin-btn,
-html.cmp-sidebar-collapsed .cmp-nav-section-head,
-html.cmp-sidebar-collapsed .cmp-sidebar-cta,
-html.cmp-sidebar-collapsed .cmp-sidebar-ver,
-html.cmp-sidebar-collapsed #cmpOpenCustomizeNav {
-  display: none;
-}
+  html.cmp-sidebar-collapsed .cmp-brand-box,
+  html.cmp-sidebar-collapsed .cmp-sidebar-search,
+  html.cmp-sidebar-collapsed .cmp-nav-label,
+  html.cmp-sidebar-collapsed .cmp-nav-pin-btn,
+  html.cmp-sidebar-collapsed .cmp-nav-section-head,
+  html.cmp-sidebar-collapsed .cmp-sidebar-cta,
+  html.cmp-sidebar-collapsed .cmp-sidebar-ver,
+  html.cmp-sidebar-collapsed #cmpOpenCustomizeNav {
+    display: none;
+  }
 
-html.cmp-sidebar-collapsed .cmp-sidebar-foot {
-  justify-content: center;
-  padding: 10px 8px;
-}
+  html.cmp-sidebar-collapsed .cmp-sidebar-foot {
+    justify-content: center;
+    padding: 10px 8px;
+  }
 
-html.cmp-sidebar-collapsed .cmp-sidebar-brand {
-  justify-content: center;
-  padding: 14px 8px;
-}
+  html.cmp-sidebar-collapsed .cmp-sidebar-brand {
+    justify-content: center;
+    padding: 14px 8px;
+  }
 
-html.cmp-sidebar-collapsed .cmp-nav-item {
-  justify-content: center;
-  padding: 11px 0;
-}
+  html.cmp-sidebar-collapsed .cmp-nav-item {
+    justify-content: center;
+    padding: 11px 0;
+  }
 
-html.cmp-sidebar-collapsed .cmp-nav-item:hover::after {
-  content: attr(data-tooltip);
-  position: fixed;
-  left: calc(var(--sidebar-collapsed) + 10px);
-  background: #1f2441;
-  color: #fff;
-  font-size: 0.78rem;
-  font-weight: 600;
-  padding: 6px 11px;
-  border-radius: var(--radius-xs);
-  white-space: nowrap;
-  z-index: 900;
-  box-shadow: var(--shadow-dropdown);
-  pointer-events: none;
-}
+  /* Smooth auto-expand on hover/focus without shifting main content layout */
+  html.cmp-sidebar-collapsed .cmp-sidebar:hover,
+  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within {
+    width: var(--sidebar-width);
+    box-shadow: 10px 0 36px rgba(15, 18, 34, 0.24);
+  }
 
-html.cmp-sidebar-collapsed .cmp-main-wrap {
-  margin-left: var(--sidebar-collapsed);
+  html.cmp-sidebar-collapsed .cmp-sidebar:hover .cmp-brand-box,
+  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-brand-box,
+  html.cmp-sidebar-collapsed .cmp-sidebar:hover .cmp-sidebar-search,
+  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-sidebar-search,
+  html.cmp-sidebar-collapsed .cmp-sidebar:hover .cmp-nav-label,
+  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-nav-label,
+  html.cmp-sidebar-collapsed .cmp-sidebar:hover .cmp-sidebar-cta,
+  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-sidebar-cta,
+  html.cmp-sidebar-collapsed .cmp-sidebar:hover .cmp-sidebar-ver,
+  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-sidebar-ver {
+    display: block;
+  }
+
+  html.cmp-sidebar-collapsed .cmp-sidebar:hover .cmp-nav-section-head,
+  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-nav-section-head {
+    display: flex;
+  }
+
+  html.cmp-sidebar-collapsed .cmp-sidebar:hover .cmp-nav-pin-btn,
+  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-nav-pin-btn,
+  html.cmp-sidebar-collapsed .cmp-sidebar:hover #cmpOpenCustomizeNav,
+  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within #cmpOpenCustomizeNav {
+    display: inline-flex;
+  }
+
+  html.cmp-sidebar-collapsed .cmp-sidebar:hover .cmp-sidebar-brand,
+  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-sidebar-brand {
+    justify-content: flex-start;
+    padding: 18px 18px 14px;
+  }
+
+  html.cmp-sidebar-collapsed .cmp-sidebar:hover .cmp-sidebar-foot,
+  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-sidebar-foot {
+    justify-content: space-between;
+    padding: 10px 14px;
+  }
+
+  html.cmp-sidebar-collapsed .cmp-sidebar:hover .cmp-nav-item,
+  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-nav-item {
+    justify-content: flex-start;
+    padding: 9px 12px;
+  }
+
+  html.cmp-sidebar-collapsed .cmp-main-wrap {
+    margin-left: var(--sidebar-collapsed);
+  }
 }
 
 /* ---- Main Content Wrap & Crisp White Topbar ---- */
@@ -573,6 +609,39 @@ html.cmp-sidebar-collapsed .cmp-main-wrap {
   }
   html.cmp-mobile-nav-open .cmp-sidebar-backdrop {
     display: block;
+  }
+  /* Always show full labels & controls in mobile drawer even if desktop is collapsed */
+  .cmp-sidebar .cmp-brand-box,
+  .cmp-sidebar .cmp-sidebar-search,
+  .cmp-sidebar .cmp-nav-label,
+  .cmp-sidebar .cmp-sidebar-cta,
+  .cmp-sidebar .cmp-sidebar-ver {
+    display: block !important;
+  }
+  .cmp-sidebar .cmp-nav-section-head {
+    display: flex !important;
+  }
+  .cmp-sidebar #cmpOpenCustomizeNav {
+    display: inline-flex !important;
+  }
+  .cmp-sidebar .cmp-nav-pin-btn {
+    display: inline-flex !important;
+    opacity: 0.75;
+  }
+  .cmp-sidebar .cmp-sidebar-brand {
+    justify-content: flex-start !important;
+    padding: 18px 18px 14px !important;
+  }
+  .cmp-sidebar .cmp-sidebar-foot {
+    justify-content: space-between !important;
+    padding: 10px 14px !important;
+  }
+  .cmp-sidebar .cmp-nav-item {
+    justify-content: flex-start !important;
+    padding: 10px 12px !important;
+  }
+  #cmpSidebarCollapseBtn {
+    display: none !important;
   }
   .cmp-main-wrap {
     margin-left: 0 !important;

@@ -589,7 +589,9 @@ def question_bank_view() -> Any:
     actor, deny = _require_mock_manager()
     if deny:
         return deny
+    from app.services.portal_helpers import resolve_per_page
     page = max(1, request.args.get("page", 1, type=int) or 1)
+    per_page = resolve_per_page(request.args, default=20)
     res = question_bank.list_questions(
         subject=(request.args.get("subject") or "").strip(),
         difficulty=(request.args.get("difficulty") or "").strip(),
@@ -597,7 +599,7 @@ def question_bank_view() -> Any:
         owner_role="" if actor["role"] == "admin" else "teacher",
         owner_id=None if actor["role"] == "admin" else actor["id"],
         page=page,
-        per_page=20,
+        per_page=per_page,
         include_answers=True,
     )
     manager_tests = test_manager.list_tests_for_manager(actor["role"], actor["id"])
@@ -1618,6 +1620,7 @@ def error_reports_console() -> Any:
     actor, deny = _require_report_viewer()
     if deny:
         return deny
+    from app.services.portal_helpers import resolve_per_page
     report_data = analytics.list_error_reports(
         actor["role"],
         actor["id"],
@@ -1625,7 +1628,7 @@ def error_reports_console() -> Any:
         source=(request.args.get("source") or "all").strip().lower(),
         test_id=request.args.get("test_id", type=int),
         page=max(1, request.args.get("page", 1, type=int) or 1),
-        per_page=25,
+        per_page=resolve_per_page(request.args, default=25),
         teacher_can_manage_mock_tests=bool(actor.get("can_manage_mock_tests")),
     )
     try:

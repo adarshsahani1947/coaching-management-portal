@@ -190,8 +190,12 @@
   function renderPaginationHtml(data, pageAttr) {
     if (!data || !data.total) return '';
     var attr = pageAttr || 'data-pk-page';
+    var ppAttr = 'data-pk-per-page';
     var p = parseInt(data.page, 10) || 1;
     var tp = parseInt(data.total_pages, 10) || 1;
+    var curPp = parseInt(data.per_page, 10) || 15;
+    var ppOpts = Array.isArray(data.per_page_options) && data.per_page_options.length ? data.per_page_options : [10, 15, 25, 50, 100];
+    if (ppOpts.indexOf(curPp) === -1) ppOpts = ppOpts.concat([curPp]).sort(function (a, b) { return a - b; });
     var startIdx = (data.start_index != null) ? data.start_index : 1;
     var endIdx = (data.end_index != null) ? data.end_index : data.total;
     var html = '<nav class="as-pagination-wrap as-no-print" aria-label="Pagination">';
@@ -211,8 +215,15 @@
       html += '<button type="button" class="as-pg-btn' + (p >= tp ? ' is-disabled' : '') + '" ' + (p >= tp ? 'disabled aria-disabled="true" ' : '') + attr + '="' + tp + '" title="Last page">&raquo;</button>';
       html += '</div>';
     }
-    html += '<div class="as-pagination-meta">Showing <strong>' + startIdx + '&ndash;' + endIdx + '</strong> of <strong>' + data.total + '</strong> record(s) &bull; Page ' + p + ' of ' + tp + (data.from_cache ? ' &bull; <span class="as-badge as-badge-sky">⚡ 5-Min Cached Search</span>' : '') + '</div>';
-    html += '</nav>';
+    html += '<div class="as-pagination-meta" style="display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;">';
+    html += '<span>Showing <strong>' + startIdx + '&ndash;' + endIdx + '</strong> of <strong>' + data.total + '</strong> record(s) &bull; Page ' + p + ' of ' + tp + '</span>';
+    html += '<label style="display:inline-flex;align-items:center;gap:5px;font-weight:600;color:var(--text-secondary);">Show <select class="cmp-select as-pg-size-select-js" ' + ppAttr + '="1" aria-label="Records per page" style="width:auto;min-width:62px;padding:2px 20px 2px 7px;font-size:0.78rem;height:28px;">';
+    ppOpts.forEach(function (opt) {
+      html += '<option value="' + opt + '"' + (opt === curPp ? ' selected' : '') + '>' + opt + '</option>';
+    });
+    html += '</select> / page</label>';
+    if (data.from_cache) html += '<span class="as-badge as-badge-sky">⚡ 5-Min Cached Search</span>';
+    html += '</div></nav>';
     return html;
   }
 
@@ -229,6 +240,7 @@
     var endpoint = opts.endpoint || '/api/search/students';
     var curQuery = '';
     var curSearchId = '';
+    var curPerPage = parseInt(opts.perPage || '15', 10) || 15;
 
     function clearSelection() {
       hiddenIdEl.value = '';
@@ -257,6 +269,7 @@
       var params = new URLSearchParams();
       params.set('q', q);
       params.set('page', String(page || 1));
+      params.set('per_page', String(curPerPage));
       if (q === curQuery && curSearchId) params.set('search_id', curSearchId);
       if (!isSame && q !== curQuery) curSearchId = '';
 
@@ -330,6 +343,13 @@
               if (pb.disabled || pb.classList.contains('is-disabled')) return;
               var np = parseInt(pb.getAttribute('data-pk-page'), 10) || 1;
               runSearch(np);
+            });
+          });
+          resultsEl.querySelectorAll('[data-pk-per-page]').forEach(function (sel) {
+            sel.addEventListener('change', function (e) {
+              e.stopPropagation();
+              curPerPage = parseInt(sel.value, 10) || 15;
+              runSearch(1);
             });
           });
         })
@@ -1109,10 +1129,22 @@
       });
     });
 
-    // Auto-format 5-digit admission number fields
+    // Global server-side pagination rows-per-page dropdown
+    document.addEventListener('change', function (ev) {
+      var pgSel = ev.target.closest('select.as-pg-size-select');
+      if (!pgSel) return;
+      var pageParam = pgSel.getAttribute('data-page-param') || 'page';
+      var ppParam = pgSel.getAttribute('data-per-page-param') || 'per_page';
+      var url = new URL(window.location.href);
+      url.searchParams.set(ppParam, pgSel.value);
+      url.searchParams.set(pageParam, '1');
+      window.location.href = url.toString();
+    });
+
+    // Auto-format 5-to-6-digit YYNNN/YYNNNN admission number fields
     document.querySelectorAll('input[data-adm5="1"]').forEach(function (inp) {
       inp.addEventListener('input', function () {
-        inp.value = inp.value.replace(/\D/g, '').slice(0, 5);
+        inp.value = inp.value.replace(/\D/g, '').slice(0, 6);
       });
     });
   }

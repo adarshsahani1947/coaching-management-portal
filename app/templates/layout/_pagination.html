@@ -1,4 +1,4 @@
-{# Centered << < 1 2 3 .. > >> Pagination Partial (`templates/layout/_pagination.html`)
+{# Centered << < 1 2 3 .. > >> Pagination Partial with Selectable Rows-Per-Page (`templates/layout/_pagination.html`)
    Usage:
      {% with pager=pager, page_param='page' %}
        {% include 'layout/_pagination.html' %}
@@ -6,9 +6,13 @@
 #}
 {% if pager and pager.total > 0 %}
 {% set p_param = page_param or 'page' %}
+{% set pp_param = per_page_param or 'per_page' %}
+{% set cur_pp = pager.per_page or 15 %}
+{% set pp_opts = pager.per_page_options or [10, 15, 25, 50, 100] %}
 {% set base_args = {} %}
 {% if request.view_args %}{% set _ = base_args.update(request.view_args) %}{% endif %}
 {% set _ = base_args.update(request.args.to_dict(flat=True)) %}
+{% set _ = base_args.update({pp_param: cur_pp}) %}
 {% if pager.search_id %}{% set _ = base_args.update({'search_id': pager.search_id}) %}{% endif %}
 <nav class="as-pagination-wrap as-no-print" aria-label="Pagination">
   {% if pager.total_pages > 1 %}
@@ -33,10 +37,24 @@
     <a class="as-pg-btn{{ ' is-disabled' if not pager.has_next else '' }}" href="{{ url_for(request.endpoint, **last_args) }}" title="Last page"{% if not pager.has_next %} aria-disabled="true" tabindex="-1"{% endif %}>&raquo;</a>
   </div>
   {% endif %}
-  <div class="as-pagination-meta">
-    Showing <strong>{{ pager.start_index }}&ndash;{{ pager.end_index }}</strong> of <strong>{{ pager.total }}</strong> record(s)
-    &bull; Page {{ pager.page }} of {{ pager.total_pages }}
-    {% if pager.from_cache %}&bull; <span class="as-badge as-badge-sky">⚡ 5-Min Cached Search</span>{% endif %}
+  <div class="as-pagination-meta" style="display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;">
+    <span>
+      Showing <strong>{{ pager.start_index }}&ndash;{{ pager.end_index }}</strong> of <strong>{{ pager.total }}</strong> record(s)
+      &bull; Page {{ pager.page }} of {{ pager.total_pages }}
+    </span>
+    <label style="display:inline-flex;align-items:center;gap:5px;font-weight:600;color:var(--text-secondary);">
+      Show
+      <select class="cmp-select as-pg-size-select" data-page-param="{{ p_param }}" data-per-page-param="{{ pp_param }}" aria-label="Records per page" style="width:auto;min-width:64px;padding:3px 22px 3px 8px;font-size:0.8rem;border-radius:8px;height:30px;">
+        {% for opt in pp_opts %}
+          <option value="{{ opt }}" {{ 'selected' if cur_pp == opt else '' }}>{{ opt }}</option>
+        {% endfor %}
+        {% if cur_pp not in pp_opts %}
+          <option value="{{ cur_pp }}" selected>{{ cur_pp }}</option>
+        {% endif %}
+      </select>
+      / page
+    </label>
+    {% if pager.from_cache %}<span class="as-badge as-badge-sky">⚡ 5-Min Cached Search</span>{% endif %}
   </div>
 </nav>
 {% endif %}

@@ -4,7 +4,7 @@
 <div class="as-page-head">
   <div>
     <h1>👤 My Profile, Edit Requests &amp; Security</h1>
-    <p class="as-page-sub">Mobile stored as canonical 10-digit number; Aadhaar displayed in 4-4-4 groups (XXXX XXXX XXXX).</p>
+    <p class="as-page-sub">Manage your contact details, address, and password. Core identity changes go through Admin approval.</p>
   </div>
   {% if not is_pending %}
   <a class="as-btn as-btn-secondary" href="{{ url_for('student.student_id_card') }}">🪪 Print ID Card</a>
@@ -24,10 +24,6 @@
       <label>Email</label>
       <input name="email" type="email" value="{{ student.email or '' }}" />
     </div>
-    <div class="as-field">
-      <label>Current Aadhaar / 12-Digit ID (Read-Only Here)</label>
-      <input value="{{ student.national_id|format_aadhaar if student.national_id else 'Not provided' }}" disabled />
-    </div>
   </div>
   {% set addr_obj = student %}
   {% include "layout/_address_fields.html" %}
@@ -37,7 +33,7 @@
 {% if not is_pending %}
 <div class="as-card">
   <h2>📝 Request Core Identity / Class Update (Requires Approval)</h2>
-  <p class="as-page-sub" style="margin-bottom:12px;">To correct your Name, Father/Mother Name, DOB, Aadhaar (12 digits), {{ cfg.CLASS_LABEL }}, or {{ cfg.GROUP_LABEL }}, submit a request with optional supporting proof.</p>
+  <p class="as-page-sub" style="margin-bottom:12px;">To correct your Name, Father/Mother Name, DOB, {{ cfg.CLASS_LABEL }}, or {{ cfg.GROUP_LABEL }}, submit a request with optional supporting proof.</p>
   <form method="POST" action="{{ url_for('student.student_request_edit') }}" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
     <div class="as-form-grid">
@@ -45,10 +41,6 @@
       <div class="as-field"><label>Father's Name</label><input name="father_name" placeholder="{{ student.father_name or '' }}" /></div>
       <div class="as-field"><label>Mother's Name</label><input name="mother_name" placeholder="{{ student.mother_name or '' }}" /></div>
       <div class="as-field"><label>Date of Birth</label><input name="dob" type="date" /></div>
-      <div class="as-field">
-        <label>Aadhaar / 12-Digit ID (Numbers only, XXXX XXXX XXXX)</label>
-        <input name="national_id" data-aadhaar-input placeholder="XXXX XXXX XXXX" />
-      </div>
       <div class="as-field">
         <label>{{ cfg.CLASS_LABEL }}</label>
         <select name="school_class"><option value="">No change</option>{% for c in class_options %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select>

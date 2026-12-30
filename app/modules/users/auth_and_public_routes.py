@@ -949,7 +949,8 @@ def api_cached_student_search() -> Any:
     status = (request.args.get("status") or "Active").strip()
     gender = (request.args.get("gender") or "").strip()
     page = request.args.get("page", 1, type=int) or 1
-    per_page = min(25, max(1, request.args.get("per_page", DEFAULT_PAGE_SIZE, type=int) or DEFAULT_PAGE_SIZE))
+    from app.services.portal_helpers import resolve_per_page
+    per_page = resolve_per_page(request.args, default=DEFAULT_PAGE_SIZE)
     search_id = (request.args.get("search_id") or "").strip()
     allow_all = (request.args.get("allow_all") or "").strip() == "1"
 
@@ -1086,8 +1087,11 @@ def student_register_step1() -> Any:
 
     if request.method == "POST":
         name = (request.form.get("name") or "").strip().upper()
+        name_hi = (request.form.get("name_hi") or "").strip()[:120]
         father_name = (request.form.get("father_name") or "").strip().upper()
+        father_name_hi = (request.form.get("father_name_hi") or "").strip()[:120]
         mother_name = (request.form.get("mother_name") or "").strip().upper()
+        mother_name_hi = (request.form.get("mother_name_hi") or "").strip()[:120]
         username = (request.form.get("username") or "").strip()
         password = (request.form.get("password") or "").strip()
         email = (request.form.get("email") or "").strip().lower()
@@ -1130,8 +1134,11 @@ def student_register_step1() -> Any:
 
         session["reg_step1"] = {
             "name": name,
+            "name_hi": name_hi,
             "father_name": father_name,
+            "father_name_hi": father_name_hi,
             "mother_name": mother_name,
+            "mother_name_hi": mother_name_hi,
             "username": username,
             "password_hash": hash_password(password),
             "email": email,
@@ -1177,12 +1184,13 @@ def student_register_step2() -> Any:
         from app.core.encryption_service import encrypt_sensitive
         from app.core.validators.identity import mask_identity_number, validate_optional_identity
         addr = normalize_address(request.form, default_country=cfg.get("DEFAULT_COUNTRY", "India"))
+        address_line_hi = (request.form.get("address_line_hi") or "").strip()[:200]
         addr_err = validate_address_fields(addr, require_village=True, require_pin=True)
         id_type, nat_id_plain, nid_err = validate_optional_identity(request.form.get("national_id"), request.form.get("id_type") or "none")
         nat_id = encrypt_sensitive(nat_id_plain, purpose="pii") if nat_id_plain else ""
         nat_id_masked = mask_identity_number(nat_id_plain) if nat_id_plain else ""
         photo_name, p_err = save_validated_upload(request.files.get("photo"), step1["username"], ALLOWED_PHOTO_EXTS, MAX_PHOTO_BYTES, "Photo", PHOTOS_DIR)
-        doc_name, d_err = save_validated_upload(request.files.get("id_doc"), f"{step1['username']}_doc", ALLOWED_DOC_EXTS, MAX_DOC_BYTES, "ID Document", PRIVATE_DOCS_DIR)
+        doc_name, d_err = save_validated_upload(request.files.get("id_doc"), f"{step1['username']}_doc", ALLOWED_DOC_EXTS, MAX_DOC_BYTES, "Supporting Document", PRIVATE_DOCS_DIR)
         if addr_err or nid_err or p_err or d_err:
             flash(" ".join(e for e in (addr_err, nid_err, p_err, d_err) if e), "danger")
             return render_template("student/register_step2.html", step1=step1, form_data=request.form)
@@ -1206,19 +1214,20 @@ def student_register_step2() -> Any:
                 cur = tx.execute(
                     """
                     INSERT INTO pending_registrations (
-                        name, father_name, mother_name, email, phone, username, password_hash,
+                        name, name_hi, father_name, father_name_hi, mother_name, mother_name_hi, email, phone, username, password_hash,
                         dob, is_minor, gender, roll_number, admission_number, academic_session, batch,
                         school_class, stream, admission_date,
-                        address_line, post_office, police_station, city_block, subdivision, district, state, country, postal_code,
+                        address_line, address_line_hi, post_office, police_station, city_block, subdivision, district, state, country, postal_code,
                         national_id, id_type, national_id_masked, photo, id_doc, status, submitted_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?)
                     """,
                     (
-                        step1["name"], step1["father_name"], step1["mother_name"], step1["email"], step1["phone"],
+                        step1["name"], step1.get("name_hi", ""), step1["father_name"], step1.get("father_name_hi", ""),
+                        step1["mother_name"], step1.get("mother_name_hi", ""), step1["email"], step1["phone"],
                         step1["username"], step1["password_hash"], step1["dob"], int(step1.get("is_minor") or 0), step1["gender"],
                         roll_no, adm_no, acad_sess, step1["batch"], step1["school_class"], step1["stream"],
                         now_str[:10],
-                        addr["address_line"], addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
+                        addr["address_line"], address_line_hi, addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
                         addr["district"], addr["state"], addr["country"], addr["postal_code"],
                         nat_id, id_type, nat_id_masked, photo_name, doc_name, now_str,
                     ),
@@ -1249,6 +1258,7 @@ def teacher_self_register() -> Any:
     cfg = get_institute_config()
     if request.method == "POST":
         full_name = (request.form.get("full_name") or "").strip().upper()
+        full_name_hi = (request.form.get("full_name_hi") or "").strip()[:120]
         username = (request.form.get("username") or "").strip()
         password = (request.form.get("password") or "").strip()
         email = (request.form.get("email") or "").strip().lower()
@@ -1262,6 +1272,7 @@ def teacher_self_register() -> Any:
         subject = raw_sub[:80] or "General"
         qualification = (request.form.get("qualification") or "").strip()
         addr = normalize_address(request.form, default_country=cfg.get("DEFAULT_COUNTRY", "India"))
+        address_line_hi = (request.form.get("address_line_hi") or "").strip()[:200]
         addr_err = validate_address_fields(
             addr,
             require_village=("address_line" in request.form),
@@ -1292,14 +1303,14 @@ def teacher_self_register() -> Any:
             conn.execute(
                 """
                 INSERT INTO teachers (
-                    username, password_hash, full_name, phone, email, national_id, subject, qualification,
-                    address_line, post_office, police_station, city_block, subdivision, district, state, country, postal_code,
+                    username, password_hash, full_name, full_name_hi, phone, email, national_id, subject, qualification,
+                    address_line, address_line_hi, post_office, police_station, city_block, subdivision, district, state, country, postal_code,
                     status, joining_date, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?)
                 """,
                 (
-                    username, hash_password(password), full_name, phone, email, nat_id_enc, subject, qualification,
-                    addr["address_line"], addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
+                    username, hash_password(password), full_name, full_name_hi, phone, email, nat_id_enc, subject, qualification,
+                    addr["address_line"], address_line_hi, addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
                     addr["district"], addr["state"], addr["country"], addr["postal_code"],
                     now_str[:10], now_str, now_str,
                 ),

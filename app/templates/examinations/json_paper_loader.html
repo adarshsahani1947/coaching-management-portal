@@ -360,6 +360,18 @@
   };
   const dlBtn = document.getElementById('jplDownloadHtmlBtn');
   if (dlBtn) dlBtn.addEventListener('click', window.jplDownloadStandaloneHtml);
+  const commitBtn = document.getElementById('jplCommitBtn');
+  if (commitBtn && commitBtn.form) {
+    commitBtn.form.addEventListener('submit', function(ev) {
+      if (ev.submitter === commitBtn) {
+        setTimeout(function() {
+          commitBtn.disabled = true;
+          commitBtn.classList.add('mt-btn-busy');
+          commitBtn.innerHTML = '<span class="mt-spinner"></span> Seeding to Exam DB…';
+        }, 0);
+      }
+    });
+  }
 })();
 </script>
 {% endblock %}

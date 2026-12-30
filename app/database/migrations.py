@@ -26,18 +26,18 @@ V2_TABLES_DDL: List[str] = [
         checksum TEXT NOT NULL DEFAULT ''
     )
     """,
-    # Atomic 5-Digit Admission Number Counter & Permanent Ledger (never reuses numbers)
+    # Atomic 5-to-6-digit Admission Number Counter & Permanent Ledger (never reuses numbers)
     """
     CREATE TABLE IF NOT EXISTS admission_counter (
         tenant_id INTEGER PRIMARY KEY,
-        last_seq INTEGER NOT NULL DEFAULT 0 CHECK (last_seq BETWEEN 0 AND 99999)
+        last_seq INTEGER NOT NULL DEFAULT 0 CHECK (last_seq BETWEEN 0 AND 999999)
     )
     """,
     """
     CREATE TABLE IF NOT EXISTS admission_number_ledger (
         tenant_id INTEGER NOT NULL,
         admission_number TEXT NOT NULL
-            CHECK (length(admission_number) = 5 AND admission_number NOT GLOB '*[^0-9]*' AND admission_number <> '00000'),
+            CHECK (length(admission_number) BETWEEN 5 AND 6 AND admission_number NOT GLOB '*[^0-9]*' AND admission_number NOT IN ('00000', '000000')),
         state TEXT NOT NULL CHECK (state IN ('reserved', 'assigned', 'released', 'void')),
         pending_registration_id INTEGER,
         student_id INTEGER,
@@ -342,6 +342,16 @@ V2_COLUMN_ADDITIONS: List[Tuple[str, str, str]] = [
     ("pending_registrations", "branch_id", "INTEGER NOT NULL DEFAULT 1"),
     ("students", "legacy_admission_number", "TEXT DEFAULT ''"),
     ("pending_registrations", "legacy_admission_number", "TEXT DEFAULT ''"),
+    ("students", "name_hi", "TEXT DEFAULT ''"),
+    ("students", "father_name_hi", "TEXT DEFAULT ''"),
+    ("students", "mother_name_hi", "TEXT DEFAULT ''"),
+    ("students", "address_line_hi", "TEXT DEFAULT ''"),
+    ("pending_registrations", "name_hi", "TEXT DEFAULT ''"),
+    ("pending_registrations", "father_name_hi", "TEXT DEFAULT ''"),
+    ("pending_registrations", "mother_name_hi", "TEXT DEFAULT ''"),
+    ("pending_registrations", "address_line_hi", "TEXT DEFAULT ''"),
+    ("teachers", "full_name_hi", "TEXT DEFAULT ''"),
+    ("teachers", "address_line_hi", "TEXT DEFAULT ''"),
 ]
 
 V2_INDEXES: List[str] = [
@@ -438,17 +448,66 @@ def apply_migrations(conn: sqlite3.Connection) -> Dict[str, int]:
                 import logging
                 logging.getLogger("as_app_log").warning("Index creation skipped (%s): %s", idx_sql, exc)
 
-    # DB-level 5-digit TEXT admission number validation triggers (preserves legacy non-empty values on untouched rows)
+    # Idempotently upgrade legacy 5-digit-only CHECK constraints on admission_counter / admission_number_ledger
+    # so existing live databases support YYNNN -> YYNNNN rollover (up to 9,999 admissions/year) without data loss.
+    ac_row = cur.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='admission_counter'").fetchone()
+    if ac_row and ac_row[0] and "99999)" in str(ac_row[0]) and "999999)" not in str(ac_row[0]):
+        cur.execute("CREATE TABLE admission_counter_v2 (tenant_id INTEGER PRIMARY KEY, last_seq INTEGER NOT NULL DEFAULT 0 CHECK (last_seq BETWEEN 0 AND 999999))")
+        cur.execute("INSERT INTO admission_counter_v2 (tenant_id, last_seq) SELECT tenant_id, last_seq FROM admission_counter")
+        cur.execute("DROP TABLE admission_counter")
+        cur.execute("ALTER TABLE admission_counter_v2 RENAME TO admission_counter")
+
+    anl_row = cur.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='admission_number_ledger'").fetchone()
+    if anl_row and anl_row[0] and "length(admission_number) = 5" in str(anl_row[0]):
+        cur.execute(
+            """
+            CREATE TABLE admission_number_ledger_v2 (
+                tenant_id INTEGER NOT NULL,
+                admission_number TEXT NOT NULL
+                    CHECK (length(admission_number) BETWEEN 5 AND 6 AND admission_number NOT GLOB '*[^0-9]*' AND admission_number NOT IN ('00000', '000000')),
+                state TEXT NOT NULL CHECK (state IN ('reserved', 'assigned', 'released', 'void')),
+                pending_registration_id INTEGER,
+                student_id INTEGER,
+                reserved_at_utc TEXT NOT NULL,
+                updated_at_utc TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, admission_number)
+            )
+            """
+        )
+        cur.execute(
+            """
+            INSERT INTO admission_number_ledger_v2
+                (tenant_id, admission_number, state, pending_registration_id, student_id, reserved_at_utc, updated_at_utc)
+            SELECT tenant_id, admission_number, state, pending_registration_id, student_id, reserved_at_utc, updated_at_utc
+            FROM admission_number_ledger
+            """
+        )
+        cur.execute("DROP TABLE admission_number_ledger")
+        cur.execute("ALTER TABLE admission_number_ledger_v2 RENAME TO admission_number_ledger")
+
+    # DB-level 5-to-6-digit YYNNN/YYNNNN TEXT admission number validation triggers
+    # Supports up to 999 (YY001-YY999) and auto-expands seamlessly to 9,999/year (YY1000-YY9999)
+    for _old_trg in (
+        "trg_students_adm5_insert",
+        "trg_students_adm5_update",
+        "trg_pending_adm5_insert",
+        "trg_pending_adm5_update",
+    ):
+        try:
+            cur.execute(f"DROP TRIGGER IF EXISTS {_old_trg}")
+        except sqlite3.OperationalError:
+            pass
+
     _ADM_TRIGGER_SQLS = (
         """
         CREATE TRIGGER IF NOT EXISTS trg_students_adm5_insert
         BEFORE INSERT ON students
         WHEN TRIM(COALESCE(NEW.admission_number, '')) <> ''
-         AND (length(TRIM(NEW.admission_number)) <> 5
+         AND (length(TRIM(NEW.admission_number)) NOT BETWEEN 5 AND 6
               OR TRIM(NEW.admission_number) GLOB '*[^0-9]*'
-              OR TRIM(NEW.admission_number) = '00000')
+              OR TRIM(NEW.admission_number) IN ('00000', '000000'))
         BEGIN
-            SELECT RAISE(ABORT, 'admission_number must be exactly 5 digits (00001-99999)');
+            SELECT RAISE(ABORT, 'admission_number must be 5 or 6 digits (YY001-YY999 or YY1000-YY9999)');
         END;
         """,
         """
@@ -456,22 +515,22 @@ def apply_migrations(conn: sqlite3.Connection) -> Dict[str, int]:
         BEFORE UPDATE OF admission_number ON students
         WHEN TRIM(COALESCE(NEW.admission_number, '')) <> ''
          AND NEW.admission_number <> OLD.admission_number
-         AND (length(TRIM(NEW.admission_number)) <> 5
+         AND (length(TRIM(NEW.admission_number)) NOT BETWEEN 5 AND 6
               OR TRIM(NEW.admission_number) GLOB '*[^0-9]*'
-              OR TRIM(NEW.admission_number) = '00000')
+              OR TRIM(NEW.admission_number) IN ('00000', '000000'))
         BEGIN
-            SELECT RAISE(ABORT, 'admission_number must be exactly 5 digits (00001-99999)');
+            SELECT RAISE(ABORT, 'admission_number must be 5 or 6 digits (YY001-YY999 or YY1000-YY9999)');
         END;
         """,
         """
         CREATE TRIGGER IF NOT EXISTS trg_pending_adm5_insert
         BEFORE INSERT ON pending_registrations
         WHEN TRIM(COALESCE(NEW.admission_number, '')) <> ''
-         AND (length(TRIM(NEW.admission_number)) <> 5
+         AND (length(TRIM(NEW.admission_number)) NOT BETWEEN 5 AND 6
               OR TRIM(NEW.admission_number) GLOB '*[^0-9]*'
-              OR TRIM(NEW.admission_number) = '00000')
+              OR TRIM(NEW.admission_number) IN ('00000', '000000'))
         BEGIN
-            SELECT RAISE(ABORT, 'admission_number must be exactly 5 digits (00001-99999)');
+            SELECT RAISE(ABORT, 'admission_number must be 5 or 6 digits (YY001-YY999 or YY1000-YY9999)');
         END;
         """,
         """
@@ -479,11 +538,11 @@ def apply_migrations(conn: sqlite3.Connection) -> Dict[str, int]:
         BEFORE UPDATE OF admission_number ON pending_registrations
         WHEN TRIM(COALESCE(NEW.admission_number, '')) <> ''
          AND NEW.admission_number <> OLD.admission_number
-         AND (length(TRIM(NEW.admission_number)) <> 5
+         AND (length(TRIM(NEW.admission_number)) NOT BETWEEN 5 AND 6
               OR TRIM(NEW.admission_number) GLOB '*[^0-9]*'
-              OR TRIM(NEW.admission_number) = '00000')
+              OR TRIM(NEW.admission_number) IN ('00000', '000000'))
         BEGIN
-            SELECT RAISE(ABORT, 'admission_number must be exactly 5 digits (00001-99999)');
+            SELECT RAISE(ABORT, 'admission_number must be 5 or 6 digits (YY001-YY999 or YY1000-YY9999)');
         END;
         """,
         """

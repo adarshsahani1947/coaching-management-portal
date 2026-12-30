@@ -15,16 +15,27 @@
   var PREF_URL = '/api/ui/sidebar-prefs';
   var html = document.documentElement;
   var sidebar, roleKey, storageKey;
-  var prefs = { collapsed: false, pinned: [], hidden: [], order: [], collapsedGroups: [] };
+  var prefs = { collapsed: true, pinnedExpanded: false, pinned: [], hidden: [], order: [], collapsedGroups: [] };
+  var hasStoredLocal = false;
 
   function loadLocal() {
     try {
       var raw = localStorage.getItem(storageKey);
       if (raw) {
         var parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') prefs = Object.assign(prefs, parsed);
+        if (parsed && typeof parsed === 'object') {
+          hasStoredLocal = true;
+          prefs = Object.assign(prefs, parsed);
+          if (typeof parsed.pinnedExpanded !== 'boolean') {
+            prefs.pinnedExpanded = parsed.collapsed === false;
+          }
+        }
       }
     } catch (e) {}
+  }
+
+  function isMobileViewport() {
+    return window.innerWidth <= 1024;
   }
 
   function savePrefs() {
@@ -40,11 +51,15 @@
 
   function applyCollapsed(flag) {
     prefs.collapsed = !!flag;
-    html.classList.toggle('cmp-sidebar-collapsed', prefs.collapsed);
+    if (isMobileViewport()) {
+      html.classList.remove('cmp-sidebar-collapsed');
+    } else {
+      html.classList.toggle('cmp-sidebar-collapsed', prefs.collapsed);
+    }
     var btn = document.getElementById('cmpSidebarCollapseBtn');
     if (btn) {
       btn.textContent = prefs.collapsed ? '»' : '«';
-      btn.setAttribute('title', prefs.collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+      btn.setAttribute('title', prefs.collapsed ? 'Pin sidebar expanded' : 'Auto-shrink sidebar');
     }
   }
 
@@ -210,7 +225,7 @@
   }
 
   function restoreDefaults() {
-    prefs = { collapsed: false, pinned: [], hidden: [], order: [], collapsedGroups: [] };
+    prefs = { collapsed: true, pinnedExpanded: false, pinned: [], hidden: [], order: [], collapsedGroups: [] };
     try { localStorage.removeItem(storageKey); } catch (e) {}
     applyPrefsToDom();
     savePrefs();
@@ -225,6 +240,13 @@
     storageKey = 'cmp_sidebar_prefs_' + roleKey;
 
     loadLocal();
+    if (isMobileViewport()) {
+      html.classList.remove('cmp-mobile-nav-open');
+      html.classList.remove('cmp-sidebar-collapsed');
+    } else if (!hasStoredLocal) {
+      prefs.collapsed = true;
+      prefs.pinnedExpanded = false;
+    }
     applyPrefsToDom();
 
     // Sync server prefs silently
@@ -233,26 +255,58 @@
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) {
           if (d && d.ok && d.prefs && typeof d.prefs === 'object') {
+            var serverHasCollapsed = Object.prototype.hasOwnProperty.call(d.prefs, 'collapsed');
             prefs = Object.assign(prefs, d.prefs);
+            if (!serverHasCollapsed && !hasStoredLocal) prefs.collapsed = true;
             applyPrefsToDom();
           }
         }).catch(function () {});
     }
 
-    // Collapse rail button
+    // Collapse / pin-expand rail button (desktop only)
     var colBtn = document.getElementById('cmpSidebarCollapseBtn');
     if (colBtn) {
       colBtn.addEventListener('click', function () {
-        applyCollapsed(!prefs.collapsed);
+        var nextCollapsed = !prefs.collapsed;
+        prefs.pinnedExpanded = !nextCollapsed;
+        applyCollapsed(nextCollapsed);
         savePrefs();
       });
     }
 
-    // Mobile drawer toggle & backdrop
+    // Auto-shrink on desktop when clicking inside main content (unless pinned open)
+    var mainEl = document.getElementById('mainContent');
+    if (mainEl) {
+      mainEl.addEventListener('click', function () {
+        if (!isMobileViewport() && !prefs.pinnedExpanded && !prefs.collapsed) {
+          applyCollapsed(true);
+        }
+      });
+    }
+
+    // Mobile drawer toggle, backdrop, nav link close, Escape, and resize handling
     var mobBtn = document.getElementById('cmpMobileMenuBtn');
     var bd = document.getElementById('cmpSidebarBackdrop');
     if (mobBtn) mobBtn.addEventListener('click', function () { html.classList.toggle('cmp-mobile-nav-open'); });
     if (bd) bd.addEventListener('click', function () { html.classList.remove('cmp-mobile-nav-open'); });
+    sidebar.addEventListener('click', function (ev) {
+      if (isMobileViewport() && ev.target.closest('a.cmp-nav-item') && !ev.target.closest('.cmp-nav-pin-btn')) {
+        html.classList.remove('cmp-mobile-nav-open');
+      }
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && html.classList.contains('cmp-mobile-nav-open')) {
+        html.classList.remove('cmp-mobile-nav-open');
+      }
+    });
+    window.addEventListener('resize', function () {
+      if (isMobileViewport()) {
+        html.classList.remove('cmp-sidebar-collapsed');
+      } else {
+        html.classList.remove('cmp-mobile-nav-open');
+        applyCollapsed(prefs.collapsed);
+      }
+    });
 
     // Collapsible group headers
     sidebar.querySelectorAll('.cmp-nav-section-head[data-toggle-group]').forEach(function (head) {

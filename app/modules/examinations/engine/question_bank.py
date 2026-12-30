@@ -561,6 +561,28 @@ def update_question(question_id: int, data: Dict[str, Any], actor_role: str, act
             figures=eff_figs,
             now_iso=now,
         )
+        # Keep linked mock test totals synchronized if question marks changed
+        linked_tids = conn.execute(
+            "SELECT DISTINCT test_id FROM mock_test_questions WHERE question_id = ?",
+            (int(question_id),),
+        ).fetchall()
+        for lt in linked_tids:
+            tid_val = int(lt[0])
+            sum_row = conn.execute(
+                """
+                SELECT COUNT(*), COALESCE(SUM(COALESCE(mtq.pos_marks_override, mq.pos_marks, mt.default_pos_marks)), 0)
+                FROM mock_test_questions mtq
+                JOIN mock_questions mq ON mq.id = mtq.question_id
+                JOIN mock_tests mt ON mt.id = mtq.test_id
+                WHERE mtq.test_id = ?
+                """,
+                (tid_val,),
+            ).fetchone()
+            if sum_row:
+                conn.execute(
+                    "UPDATE mock_tests SET total_questions = ?, total_marks = ?, updated_at_utc = ? WHERE id = ?",
+                    (int(sum_row[0] or 0), round(float(sum_row[1] or 0.0), 2), now, tid_val),
+                )
     return get_question(question_id, include_answers=True), None
 
 
@@ -676,6 +698,8 @@ def list_questions(
         params.extend([like, like, like, like])
 
     where_sql = " AND ".join(where)
+    from app.services.portal_helpers import ALLOWED_PER_PAGE_OPTIONS, _typo_match_score, build_page_numbers
+
     conn = get_db_connection()
     try:
         total = int(conn.execute(f"SELECT COUNT(*) FROM mock_questions q WHERE {where_sql}", params).fetchone()[0])
@@ -684,6 +708,30 @@ def list_questions(
             f"SELECT q.id FROM mock_questions q WHERE {where_sql} ORDER BY q.id DESC LIMIT ? OFFSET ?",
             (*params, per_page, offset),
         ).fetchall()
+
+        # Typo-tolerant fallback when exact SQL LIKE returns 0 hits for a search query
+        if search and total == 0:
+            base_where = " AND ".join(where[:-1]) if len(where) > 1 else "1=1"
+            base_params = params[:-4]
+            cand_rows = conn.execute(
+                f"SELECT q.id, q.question_text_en, q.question_text_hi, q.subject, q.topic, q.chapter FROM mock_questions q WHERE {base_where} ORDER BY q.id DESC LIMIT 600",
+                base_params,
+            ).fetchall()
+            q_norm = search.strip().lower()
+            q_tokens = [t for t in q_norm.split() if t]
+            scored = []
+            for cr in cand_rows:
+                sc = _typo_match_score(
+                    q_norm,
+                    q_tokens,
+                    [str(cr["question_text_en"] or ""), str(cr["question_text_hi"] or ""), str(cr["subject"] or ""), str(cr["topic"] or ""), str(cr["chapter"] or "")],
+                )
+                if sc > 0:
+                    scored.append((sc, int(cr["id"])))
+            scored.sort(key=lambda x: (-x[0], -x[1]))
+            total = len(scored)
+            page_ids = [qid for _, qid in scored[offset : offset + per_page]]
+            rows = [{"id": qid} for qid in page_ids]
     finally:
         conn.close()
 
@@ -692,7 +740,6 @@ def list_questions(
         item = get_question(int(r["id"]), include_answers=include_answers)
         if item:
             items.append(item)
-    from app.services.portal_helpers import build_page_numbers
 
     total_pages = max(1, (total + per_page - 1) // per_page)
     page = min(page, total_pages)
@@ -701,6 +748,7 @@ def list_questions(
         "total": total,
         "page": page,
         "per_page": per_page,
+        "per_page_options": list(ALLOWED_PER_PAGE_OPTIONS),
         "total_pages": total_pages,
         "has_prev": page > 1,
         "has_next": page < total_pages,

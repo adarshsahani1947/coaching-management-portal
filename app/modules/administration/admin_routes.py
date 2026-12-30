@@ -50,6 +50,7 @@ from app.services.portal_helpers import (
     ALLOWED_DOC_EXTS,
     ALLOWED_PHOTO_EXTS,
     DEFAULT_PAGE_SIZE,
+    resolve_per_page,
     MAX_DOC_BYTES,
     MAX_PHOTO_BYTES,
     MONTH_NAMES,
@@ -158,7 +159,7 @@ def admin_dashboard() -> Any:
         if q:
             page = request.args.get("page", 1, type=int) or 1
             sid_q = (request.args.get("search_id") or "").strip()
-            search_pager = search_students_cached(conn, query=q, status="", page=page, per_page=DEFAULT_PAGE_SIZE, search_id=sid_q)
+            search_pager = search_students_cached(conn, query=q, status="", page=page, per_page=resolve_per_page(request.args), search_id=sid_q)
             search_results = search_pager["items"]
     finally:
         conn.close()
@@ -189,7 +190,7 @@ def admin_api_student_search() -> Any:
         return jsonify({"ok": True, "results": [], "page": 1, "total_pages": 1, "total": 0})
     conn = get_db_connection()
     try:
-        pager = search_students_cached(conn, query=q, status="", page=page, per_page=DEFAULT_PAGE_SIZE, search_id=search_id)
+        pager = search_students_cached(conn, query=q, status="", page=page, per_page=resolve_per_page(request.args), search_id=search_id)
     finally:
         conn.close()
     out = [
@@ -399,11 +400,11 @@ def admin_students() -> Any:
                 batch=batch_filter,
                 status="" if status_filter == "All" else status_filter,
                 page=page,
-                per_page=DEFAULT_PAGE_SIZE,
+                per_page=resolve_per_page(request.args),
                 search_id=search_id,
             )
         else:
-            pager = paginate_items([], page=1, per_page=DEFAULT_PAGE_SIZE)
+            pager = paginate_items([], page=1, per_page=resolve_per_page(request.args))
     finally:
         conn.close()
 
@@ -607,9 +608,12 @@ def admin_student_form(student_id: int | None = None) -> Any:
 
         if request.method == "POST":
             name = (request.form.get("name") or "").strip().upper()
+            name_hi = (request.form.get("name_hi") or "").strip()[:120]
             username = (request.form.get("username") or "").strip()
             father_name = (request.form.get("father_name") or "").strip().upper()
+            father_name_hi = (request.form.get("father_name_hi") or "").strip()[:120]
             mother_name = (request.form.get("mother_name") or "").strip().upper()
+            mother_name_hi = (request.form.get("mother_name_hi") or "").strip()[:120]
             dob = (request.form.get("dob") or "").strip()
             gender = (request.form.get("gender") or "").strip()
             phone_raw = (request.form.get("phone") or "").strip()
@@ -640,6 +644,7 @@ def admin_student_form(student_id: int | None = None) -> Any:
             bus_stop = (request.form.get("bus_stop") or "").strip()
             bus_monthly_fee = max(0.0, safe_float(request.form.get("bus_monthly_fee"), 0.0))
             addr = normalize_address(request.form, fallback=student, default_country=cfg.get("DEFAULT_COUNTRY", "India"))
+            address_line_hi = (request.form.get("address_line_hi") if "address_line_hi" in request.form else (student.get("address_line_hi") or "")).strip()[:200]
             addr_err = validate_address_fields(
                 addr,
                 require_village=("address_line" in request.form),
@@ -657,7 +662,7 @@ def admin_student_form(student_id: int | None = None) -> Any:
                 return render_template("admin/student_form.html", student=request.form, bus_routes=bus_routes, is_edit=bool(student_id))
 
             photo_name, photo_err = save_validated_upload(request.files.get("photo"), username, ALLOWED_PHOTO_EXTS, MAX_PHOTO_BYTES, "Photo", PHOTOS_DIR)
-            doc_name, doc_err = save_validated_upload(request.files.get("id_doc"), f"{username}_doc", ALLOWED_DOC_EXTS, MAX_DOC_BYTES, "ID Document", PRIVATE_DOCS_DIR)
+            doc_name, doc_err = save_validated_upload(request.files.get("id_doc"), f"{username}_doc", ALLOWED_DOC_EXTS, MAX_DOC_BYTES, "Supporting Document", PRIVATE_DOCS_DIR)
             if photo_err or doc_err:
                 flash(" ".join(e for e in (photo_err, doc_err) if e), "danger")
                 return render_template("admin/student_form.html", student=request.form, bus_routes=bus_routes, is_edit=bool(student_id))
@@ -695,21 +700,21 @@ def admin_student_form(student_id: int | None = None) -> Any:
                 conn.execute(
                     """
                     UPDATE students SET
-                        username=?, password_hash=?, email=?, name=?, father_name=?, mother_name=?,
+                        username=?, password_hash=?, email=?, name=?, name_hi=?, father_name=?, father_name_hi=?, mother_name=?, mother_name_hi=?,
                         dob=?, gender=?, phone=?, emergency_phone=?, national_id=?,
                         roll_number=?, admission_number=?, academic_session=?, batch=?, school_class=?,
                         stream=?, monthly_fee=?, admission_date=?,
-                        address_line=?, post_office=?, police_station=?, city_block=?, subdivision=?,
+                        address_line=?, address_line_hi=?, post_office=?, police_station=?, city_block=?, subdivision=?,
                         district=?, state=?, country=?, postal_code=?,
                         photo=?, id_doc=?, status=?, bus_route_id=?, bus_stop=?, bus_monthly_fee=?, updated_at=?
                     WHERE id=?
                     """,
                     (
-                        username, pw_hash, email, name, father_name, mother_name,
+                        username, pw_hash, email, name, name_hi, father_name, father_name_hi, mother_name, mother_name_hi,
                         dob, gender, phone, emergency_phone, national_id_enc or (student.get("national_id") if not (request.form.get("national_id") or "").strip() else ""),
                         roll_no, adm_no, academic_session, batch, school_class,
                         stream, monthly_fee, admission_date,
-                        addr["address_line"], addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
+                        addr["address_line"], address_line_hi, addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
                         addr["district"], addr["state"], addr["country"], addr["postal_code"],
                         photo_name or student.get("photo", ""), doc_name or student.get("id_doc", ""),
                         status, bus_route_id, bus_stop, bus_monthly_fee, now_str, student_id,
@@ -757,22 +762,22 @@ def admin_student_form(student_id: int | None = None) -> Any:
                 cur = conn.execute(
                     """
                     INSERT INTO students (
-                        username, password_hash, email, name, father_name, mother_name,
+                        username, password_hash, email, name, name_hi, father_name, father_name_hi, mother_name, mother_name_hi,
                         dob, gender, phone, emergency_phone, national_id,
                         roll_number, admission_number, academic_session, batch, school_class,
                         stream, monthly_fee, admission_date,
-                        address_line, post_office, police_station, city_block, subdivision,
+                        address_line, address_line_hi, post_office, police_station, city_block, subdivision,
                         district, state, country, postal_code,
                         photo, id_doc, status, approved_by_name, approved_by_role,
                         bus_route_id, bus_stop, bus_monthly_fee, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Admin', ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Admin', ?, ?, ?, ?, ?)
                     """,
                     (
-                        username, hash_password(raw_pw), email, name, father_name, mother_name,
+                        username, hash_password(raw_pw), email, name, name_hi, father_name, father_name_hi, mother_name, mother_name_hi,
                         dob, gender, phone, emergency_phone, national_id_enc,
                         roll_no, adm_no, academic_session, batch, school_class,
                         stream, monthly_fee, admission_date,
-                        addr["address_line"], addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
+                        addr["address_line"], address_line_hi, addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
                         addr["district"], addr["state"], addr["country"], addr["postal_code"],
                         photo_name, doc_name, status, actor,
                         bus_route_id, bus_stop, bus_monthly_fee, now_str, now_str,
@@ -1028,17 +1033,21 @@ def _build_student_reg_preview(r: Dict[str, Any]) -> Dict[str, Any]:
         "id_doc": r.get("id_doc") or "",
         "fields": [
             {"label": "Full Name", "value": r.get("name") or "-"},
+            *([{"label": "नाम (हिन्दी)", "value": r.get("name_hi")}] if r.get("name_hi") else []),
             {"label": "Username", "value": f"@{r.get('username') or '-'}"},
             {"label": "Gender / DOB", "value": f"{r.get('gender') or '-'} / {r.get('dob') or '-'}"},
             {"label": "Father's Name", "value": r.get("father_name") or "-"},
+            *([{"label": "पिता का नाम (हिन्दी)", "value": r.get("father_name_hi")}] if r.get("father_name_hi") else []),
             {"label": "Mother's Name", "value": r.get("mother_name") or "-"},
+            *([{"label": "माता का नाम (हिन्दी)", "value": r.get("mother_name_hi")}] if r.get("mother_name_hi") else []),
             {"label": "Class / Batch / Stream", "value": f"{r.get('school_class') or '-'} / {r.get('batch') or '-'} / {r.get('stream') or '-'}"},
             {"label": "Academic Session", "value": r.get("academic_session") or "-"},
             {"label": "Mobile (10-Digit)", "value": sc["phone"] or "-"},
             {"label": "Emergency Mobile", "value": mask_phone_value(r.get("emergency_phone") or "", r.get("gender") or "") or "-"},
             {"label": "Email", "value": sc["email"] or "-"},
-            {"label": "Aadhaar / 12-Digit ID", "value": sc["national_id"] or "-"},
+            *([{"label": "Optional ID (Legacy)", "value": sc["national_id"]}] if sc.get("national_id") else []),
             {"label": "Village / Locality", "value": r.get("address_line") or "-"},
+            *([{"label": "पता / गाँव (हिन्दी)", "value": r.get("address_line_hi")}] if r.get("address_line_hi") else []),
             {"label": "Post Office", "value": r.get("post_office") or "-"},
             {"label": "Police Station", "value": r.get("police_station") or "-"},
             {"label": "Block / City", "value": r.get("city_block") or "-"},
@@ -1060,13 +1069,15 @@ def _build_teacher_reg_preview(t: Dict[str, Any]) -> Dict[str, Any]:
         "submitted_at": t.get("created_at") or "",
         "fields": [
             {"label": "Full Name", "value": t.get("full_name") or "-"},
+            *([{"label": "नाम (हिन्दी)", "value": t.get("full_name_hi")}] if t.get("full_name_hi") else []),
             {"label": "Username", "value": f"@{t.get('username') or '-'}"},
             {"label": "Applied Subject", "value": t.get("subject") or "General"},
             {"label": "Qualification", "value": t.get("qualification") or "-"},
             {"label": "Mobile (10-Digit)", "value": format_mobile_10(t.get("phone") or "") or "-"},
             {"label": "Email", "value": t.get("email") or "-"},
-            {"label": "Aadhaar / 12-Digit ID", "value": format_aadhaar_444(t.get("national_id") or "") or "-"},
+            *([{"label": "Optional ID (Legacy)", "value": format_aadhaar_444(t.get("national_id") or "")}] if t.get("national_id") else []),
             {"label": "Village / Locality", "value": t.get("address_line") or "-"},
+            *([{"label": "पता / गाँव (हिन्दी)", "value": t.get("address_line_hi")}] if t.get("address_line_hi") else []),
             {"label": "Post Office / PS", "value": f"{t.get('post_office') or '-'} / {t.get('police_station') or '-'}"},
             {"label": "Block / Subdivision", "value": f"{t.get('city_block') or '-'} / {t.get('subdivision') or '-'}"},
             {"label": "District / State / Country", "value": f"{t.get('district') or '-'}, {t.get('state') or '-'}, {t.get('country') or '-'}"},
@@ -1193,19 +1204,21 @@ def admin_admissions() -> Any:
                     cur_ins = conn.execute(
                         """
                         INSERT INTO students (
-                            username, password_hash, email, name, father_name, mother_name, dob, gender,
+                            username, password_hash, email, name, name_hi, father_name, father_name_hi, mother_name, mother_name_hi, dob, gender,
                             phone, emergency_phone, national_id, roll_number, admission_number, academic_session,
                             batch, school_class, stream, admission_date,
-                            address_line, post_office, police_station, city_block, subdivision, district, state, country, postal_code,
+                            address_line, address_line_hi, post_office, police_station, city_block, subdivision, district, state, country, postal_code,
                             photo, id_doc, status, approved_by_name, approved_by_role, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, 'Admin', ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, 'Admin', ?, ?)
                         """,
                         (
-                            reg_d["username"], reg_d["password_hash"], reg_d["email"], reg_d["name"], reg_d["father_name"],
-                            reg_d["mother_name"], reg_d["dob"], reg_d["gender"], reg_d["phone"], reg_d["emergency_phone"],
+                            reg_d["username"], reg_d["password_hash"], reg_d["email"], reg_d["name"], reg_d.get("name_hi") or "",
+                            reg_d["father_name"], reg_d.get("father_name_hi") or "",
+                            reg_d["mother_name"], reg_d.get("mother_name_hi") or "",
+                            reg_d["dob"], reg_d["gender"], reg_d["phone"], reg_d["emergency_phone"],
                             reg_d["national_id"], roll_no, adm_no, reg_d["academic_session"], reg_d["batch"],
                             reg_d["school_class"], reg_d["stream"], reg_d.get("admission_date") or now_str[:10],
-                            reg_d["address_line"], reg_d["post_office"], reg_d["police_station"], reg_d["city_block"],
+                            reg_d["address_line"], reg_d.get("address_line_hi") or "", reg_d["post_office"], reg_d["police_station"], reg_d["city_block"],
                             reg_d.get("subdivision") or "", reg_d["district"], reg_d["state"], reg_d["country"], reg_d["postal_code"],
                             reg_d["photo"], reg_d["id_doc"], actor, now_str, now_str,
                         ),
@@ -1327,6 +1340,7 @@ def admin_admissions() -> Any:
         if expand not in ("students", "faculty", "student_edits", "teacher_edits"):
             expand = ""
         page = request.args.get("page", 1, type=int) or 1
+        pp = resolve_per_page(request.args)
 
         pending_students: List[Dict[str, Any]] = []
         pending_teachers: List[Dict[str, Any]] = []
@@ -1336,13 +1350,13 @@ def admin_admissions() -> Any:
 
         if expand == "students":
             all_r = [dict(r) for r in conn.execute("SELECT * FROM pending_registrations WHERE status='Pending' ORDER BY id DESC").fetchall()]
-            pager = paginate_items(all_r, page=page, per_page=DEFAULT_PAGE_SIZE)
+            pager = search_rows_cached("adm_pend_stu", all_r, query=(request.args.get("q") or "").strip(), fields=("name", "name_hi", "username", "admission_number", "phone", "school_class", "batch"), page=page, per_page=pp)
             for item in pager["items"]:
                 item["preview"] = _build_student_reg_preview(item)
             pending_students = pager["items"]
         elif expand == "faculty":
             all_r = [dict(r) for r in conn.execute("SELECT * FROM teachers WHERE status='Pending' ORDER BY id DESC").fetchall()]
-            pager = paginate_items(all_r, page=page, per_page=DEFAULT_PAGE_SIZE)
+            pager = search_rows_cached("adm_pend_tch", all_r, query=(request.args.get("q") or "").strip(), fields=("full_name", "full_name_hi", "username", "phone", "subject"), page=page, per_page=pp)
             for item in pager["items"]:
                 item["preview"] = _build_teacher_reg_preview(item)
             pending_teachers = pager["items"]
@@ -1367,7 +1381,7 @@ def admin_admissions() -> Any:
                     """
                 ).fetchall()
             ]
-            pager = paginate_items(all_r, page=page, per_page=DEFAULT_PAGE_SIZE)
+            pager = paginate_items(all_r, page=page, per_page=pp)
             for item in pager["items"]:
                 item["preview"] = _build_student_edit_preview(item)
             pending_edits = pager["items"]
@@ -1388,7 +1402,7 @@ def admin_admissions() -> Any:
                     """
                 ).fetchall()
             ]
-            pager = paginate_items(all_r, page=page, per_page=DEFAULT_PAGE_SIZE)
+            pager = paginate_items(all_r, page=page, per_page=pp)
             for item in pager["items"]:
                 item["preview"] = _build_teacher_edit_preview(item)
             pending_teacher_edits = pager["items"]
@@ -1579,14 +1593,14 @@ def admin_faculty() -> Any:
                 f"admin_faculty:{perm_filter or 'all'}",
                 base_rows,
                 query=q,
-                fields=("full_name", "username", "subject", "phone", "email", "qualification"),
+                fields=("full_name", "full_name_hi", "username", "subject", "phone", "email", "qualification"),
                 page=page,
-                per_page=DEFAULT_PAGE_SIZE,
+                per_page=resolve_per_page(request.args),
                 search_id=search_id,
             )
             teachers = pager["items"]
         else:
-            pager = paginate_items([], page=1, per_page=DEFAULT_PAGE_SIZE)
+            pager = paginate_items([], page=1, per_page=resolve_per_page(request.args))
             teachers = []
 
         class_assignments = [
@@ -1636,7 +1650,7 @@ def admin_api_teacher_search() -> Any:
         query=q,
         fields=("full_name", "username", "subject", "phone"),
         page=page,
-        per_page=DEFAULT_PAGE_SIZE,
+        per_page=resolve_per_page(request.args),
     )
     return jsonify({
         "ok": True,
@@ -2087,7 +2101,7 @@ def admin_attendance() -> Any:
                     batch=batch_filter,
                     query=q_filter,
                 )
-                monthly_pager = paginate_items(monthly_matrix["rows"], page=page, per_page=DEFAULT_PAGE_SIZE)
+                monthly_pager = paginate_items(monthly_matrix["rows"], page=page, per_page=resolve_per_page(request.args))
                 monthly_rows = monthly_pager["items"]
     finally:
         conn.close()
@@ -2296,7 +2310,7 @@ def admin_fees_suggest() -> Any:
         return jsonify({"ok": True, "suggestions": [], "page": 1, "total_pages": 1, "total": 0})
     conn = get_db_connection()
     try:
-        pager = search_students_cached(conn, query=q, status="Active", page=page, per_page=DEFAULT_PAGE_SIZE, search_id=search_id)
+        pager = search_students_cached(conn, query=q, status="Active", page=page, per_page=resolve_per_page(request.args), search_id=search_id)
     finally:
         conn.close()
     safe_items = []
@@ -2420,7 +2434,7 @@ def admin_fees() -> Any:
                 query=q,
                 fields=("name", "username", "admission_number", "roll_number", "school_class", "batch"),
                 page=page,
-                per_page=DEFAULT_PAGE_SIZE,
+                per_page=resolve_per_page(request.args),
                 search_id=search_id,
             )
             matrix_rows = matrix_pager["items"]
@@ -2428,7 +2442,7 @@ def admin_fees() -> Any:
                 _mr["phone"] = safe_whatsapp_phone(_mr.get("phone"), _mr)
         else:
             matrix = {"year": ledger_year, "month_mode": ledger_month, "rows": [], "total_collected": 0.0, "paid_students": 0, "unpaid_students": 0}
-            matrix_pager = paginate_items([], page=1, per_page=DEFAULT_PAGE_SIZE)
+            matrix_pager = paginate_items([], page=1, per_page=resolve_per_page(request.args))
             matrix_rows = []
 
         # Recent receipts also on-demand (`show_receipts=1` or `apply=1` or search/rec_page)
@@ -2465,13 +2479,13 @@ def admin_fees() -> Any:
                 query=q,
                 fields=("name", "username", "receipt_no", "month_year", "admission_number"),
                 page=rec_page,
-                per_page=DEFAULT_PAGE_SIZE,
+                per_page=resolve_per_page(request.args),
             )
             fees_items = fees_pager["items"]
             for _fi in fees_items:
                 _fi["phone"] = safe_whatsapp_phone(_fi.get("phone"), _fi)
         else:
-            fees_pager = paginate_items([], page=1, per_page=DEFAULT_PAGE_SIZE)
+            fees_pager = paginate_items([], page=1, per_page=resolve_per_page(request.args))
             fees_items = []
         settings = get_all_settings(conn)
     finally:
@@ -3343,14 +3357,14 @@ def admin_admit_cards() -> Any:
                 query=q,
                 fields=("name", "school_class", "batch", "admission_number", "exam_roll_number", "room_no"),
                 page=page,
-                per_page=DEFAULT_PAGE_SIZE,
+                per_page=resolve_per_page(request.args),
                 search_id=search_id,
                 id_key="student_id",
             )
             for _ar in pager["items"]:
                 _ar["phone"] = safe_whatsapp_phone(_ar.get("phone"), _ar)
         else:
-            pager = paginate_items([], page=1, per_page=DEFAULT_PAGE_SIZE)
+            pager = paginate_items([], page=1, per_page=resolve_per_page(request.args))
     finally:
         conn.close()
     return render_template(
@@ -3522,11 +3536,11 @@ def admin_promotion() -> Any:
                 school_class=from_class,
                 status="Active",
                 page=page,
-                per_page=DEFAULT_PAGE_SIZE,
+                per_page=resolve_per_page(request.args),
                 search_id=search_id,
             )
         else:
-            pager = paginate_items([], page=1, per_page=DEFAULT_PAGE_SIZE)
+            pager = paginate_items([], page=1, per_page=resolve_per_page(request.args))
         history = [
             dict(r)
             for r in conn.execute(
@@ -3716,3 +3730,96 @@ def admin_profile() -> Any:
     finally:
         conn.close()
     return render_template("admin/profile.html", admin=adm)
+
+
+@admin_bp.route("/documents")
+@admin_required
+def admin_documents() -> Any:
+    """Class/Batch-scoped viewer for uploaded student photos and optional supporting documents."""
+    cls_filter = (request.args.get("school_class") or "").strip()
+    batch_filter = (request.args.get("batch") or "").strip()
+    q = (request.args.get("q") or "").strip()
+    show_all = request.args.get("show_all") == "1"
+    page = request.args.get("page", 1, type=int) or 1
+    pp = resolve_per_page(request.args)
+    list_loaded = bool(cls_filter or batch_filter or q or show_all or ("page" in request.args))
+
+    conn = get_db_connection()
+    try:
+        class_options = sorted(
+            {c["name"] for c in list_db_available_classes(conn) if c.get("name")}
+            | {
+                str(r["school_class"]).strip()
+                for r in conn.execute("SELECT DISTINCT school_class FROM students WHERE TRIM(COALESCE(school_class,'')) != ''").fetchall()
+            }
+        )
+        batch_options = sorted(
+            {
+                str(r["batch"]).strip()
+                for r in conn.execute("SELECT DISTINCT batch FROM students WHERE TRIM(COALESCE(batch,'')) != ''").fetchall()
+            }
+        )
+        if list_loaded:
+            where = ["(TRIM(COALESCE(photo,'')) != '' OR TRIM(COALESCE(id_doc,'')) != '')"]
+            params: List[Any] = []
+            if cls_filter:
+                where.append("LOWER(TRIM(COALESCE(school_class,''))) = LOWER(?)")
+                params.append(cls_filter)
+            if batch_filter:
+                where.append("LOWER(TRIM(COALESCE(batch,''))) = LOWER(?)")
+                params.append(batch_filter)
+            all_rows = [
+                dict(r)
+                for r in conn.execute(
+                    f"""
+                    SELECT id, name, name_hi, admission_number, roll_number, school_class, batch, gender, photo, id_doc, status
+                    FROM students
+                    WHERE {' AND '.join(where)}
+                    ORDER BY school_class ASC, batch ASC, name ASC
+                    """,
+                    tuple(params),
+                ).fetchall()
+            ]
+            pager = search_rows_cached(
+                f"adm_docs_{cls_filter}_{batch_filter}",
+                all_rows,
+                query=q,
+                fields=("name", "name_hi", "admission_number", "roll_number", "school_class", "batch"),
+                page=page,
+                per_page=pp,
+            )
+            docs = pager["items"]
+        else:
+            pager = paginate_items([], page=1, per_page=pp)
+            docs = []
+
+        pending_docs = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT id, name, name_hi, admission_number, school_class, batch, photo, id_doc, submitted_at
+                FROM pending_registrations
+                WHERE status='Pending' AND (TRIM(COALESCE(photo,'')) != '' OR TRIM(COALESCE(id_doc,'')) != '')
+                ORDER BY id DESC LIMIT 100
+                """
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
+
+    return render_template(
+        "admin/documents.html",
+        portal_role="admin",
+        doc_action_url=url_for("admin.admin_documents"),
+        docs=docs,
+        pending_docs=pending_docs,
+        pager=pager,
+        list_loaded=list_loaded,
+        class_options=class_options,
+        batch_options=batch_options,
+        cls_filter=cls_filter,
+        batch_filter=batch_filter,
+        search_q=q,
+        can_view_pending=True,
+        has_assigned_classes=True,
+    )

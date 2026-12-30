@@ -23,11 +23,18 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-MAX_ADMISSION_SEQ = 99999
-MAX_YEARLY_SEQ = 999
-_FIVE_DIGIT_RE = re.compile(r"^[0-9]{5}$")
+MAX_ADMISSION_SEQ = 999999
+MAX_YEARLY_SEQ = 9999
+_FIVE_DIGIT_RE = re.compile(r"^[0-9]{5,6}$")
 _SEQ_BRANCH = "DEFAULT"
 _SEQ_PREFIX = "YYNNN"
+
+
+def _format_yearly_admission_number(yy_str: str, seq: int) -> str:
+    """Format `YY001`..`YY999` (5 digits) and automatically roll over to `YY1000`..`YY9999` (6 digits)."""
+    if int(seq) <= 999:
+        return f"{yy_str}{int(seq):03d}"
+    return f"{yy_str}{int(seq):04d}"
 
 
 class AdmissionNumberExhaustedError(RuntimeError):
@@ -72,10 +79,10 @@ def _ensure_year_sequence_seeded(conn: Any, tenant_id: int, yy: int) -> str:
         try:
             r2 = conn.execute(
                 f"""
-                SELECT MAX(CAST(substr(TRIM(COALESCE(admission_number, '')), 3, 3) AS INTEGER))
+                SELECT MAX(CAST(substr(TRIM(COALESCE(admission_number, '')), 3) AS INTEGER))
                 FROM {tbl}
                 WHERE COALESCE(tenant_id, 1) = ?
-                  AND length(TRIM(COALESCE(admission_number, ''))) = 5
+                  AND length(TRIM(COALESCE(admission_number, ''))) BETWEEN 5 AND 6
                   AND TRIM(COALESCE(admission_number, '')) NOT GLOB '*[^0-9]*'
                   AND substr(TRIM(COALESCE(admission_number, '')), 1, 2) = ?
                 """,  # nosec B608
@@ -99,18 +106,18 @@ def _ensure_year_sequence_seeded(conn: Any, tenant_id: int, yy: int) -> str:
 
 def validate_admission_number(raw_value: Optional[str], *, required: bool = True) -> Tuple[str, Optional[str]]:
     """
-    Validate a 5-digit ASCII numeric admission number (`00001`..`99999`).
+    Validate a 5-to-6-digit ASCII numeric admission number (`YY001`..`YY999` or `YY1000`..`YY9999`).
     Returns `(normalized_value, error_message)`.
     """
     val = str(raw_value or "").strip()
     if not val:
         if required:
-            return "", "Admission number is required and must be exactly 5 digits (00001-99999)."
+            return "", "Admission number is required (5 or 6 digits, e.g., 26001 or 261000)."
         return "", None
     if not val.isascii() or not _FIVE_DIGIT_RE.fullmatch(val):
-        return "", "Admission number must be exactly 5 numeric digits (e.g., 00001)."
-    if val == "00000":
-        return "", "Admission number cannot be 00000. Use a value between 00001 and 99999."
+        return "", "Admission number must be 5 or 6 numeric digits (e.g., 26001 or 261000)."
+    if val in ("00000", "000000"):
+        return "", "Admission number cannot be all zeros."
     return val, None
 
 
@@ -135,9 +142,9 @@ def _ensure_ledger_seeded(conn: Any, tenant_id: int) -> None:
                 SELECT admission_number, {state_sql}, {sid_col}, {pid_col}
                 FROM {tbl}
                 WHERE COALESCE(tenant_id, 1) = ?
-                  AND length(TRIM(COALESCE(admission_number, ''))) = 5
+                  AND length(TRIM(COALESCE(admission_number, ''))) BETWEEN 5 AND 6
                   AND TRIM(COALESCE(admission_number, '')) NOT GLOB '*[^0-9]*'
-                  AND TRIM(COALESCE(admission_number, '')) <> '00000'
+                  AND TRIM(COALESCE(admission_number, '')) NOT IN ('00000', '000000')
                 """,  # nosec B608
                 (tid,),
             ).fetchall()
@@ -228,7 +235,7 @@ def allocate_admission_number(
             next_seq = int(cur_row[0] if cur_row else 0) + 1
             if next_seq > MAX_YEARLY_SEQ:
                 raise AdmissionNumberExhaustedError(
-                    f"All {MAX_YEARLY_SEQ} YYNNN admission numbers for year {yy_str} ({yy_str}001-{yy_str}999) are exhausted."
+                    f"All {MAX_YEARLY_SEQ} admission numbers for year {yy_str} ({yy_str}001-{yy_str}9999) are exhausted."
                 )
             conn.execute(
                 """
@@ -237,7 +244,7 @@ def allocate_admission_number(
                 """,
                 (next_seq, tid, _SEQ_BRANCH, yy_str, _SEQ_PREFIX),
             )
-            candidate = f"{yy_str}{next_seq:03d}"
+            candidate = _format_yearly_admission_number(yy_str, next_seq)
             if _is_occupied_anywhere(conn, tid, candidate):
                 continue
             conn.execute(
@@ -394,7 +401,7 @@ def peek_next_admission_number(conn: Any, *, tenant_id: int = 1, admission_year:
                 pass
     nxt = base + 1
     while nxt <= MAX_YEARLY_SEQ:
-        cand = f"{yy_str}{nxt:03d}"
+        cand = _format_yearly_admission_number(yy_str, nxt)
         if not _is_occupied_anywhere(conn, tid, cand):
             return cand
         nxt += 1
@@ -402,7 +409,7 @@ def peek_next_admission_number(conn: Any, *, tenant_id: int = 1, admission_year:
 
 
 def audit_legacy_admission_numbers(conn: Any) -> Dict[str, Any]:
-    """Dry-run report identifying any non-5-digit or zero admission numbers."""
+    """Dry-run report identifying any non-5/6-digit or zero admission numbers."""
     non_conforming: List[Dict[str, Any]] = []
     for tbl in ("students", "pending_registrations"):
         try:
@@ -411,9 +418,9 @@ def audit_legacy_admission_numbers(conn: Any) -> Dict[str, Any]:
                 SELECT id, admission_number, COALESCE(tenant_id, 1) AS tenant_id
                 FROM {tbl}
                 WHERE TRIM(COALESCE(admission_number, '')) <> ''
-                  AND (length(TRIM(admission_number)) <> 5
+                  AND (length(TRIM(admission_number)) NOT BETWEEN 5 AND 6
                        OR TRIM(admission_number) GLOB '*[^0-9]*'
-                       OR TRIM(admission_number) = '00000')
+                       OR TRIM(admission_number) IN ('00000', '000000'))
                 ORDER BY id ASC
                 """  # nosec B608
             ).fetchall()

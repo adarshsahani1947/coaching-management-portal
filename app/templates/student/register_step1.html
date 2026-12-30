@@ -11,9 +11,30 @@
 <form method="POST" class="as-card" data-autosave-key="student_register_step1">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
   <div class="as-form-grid">
-    <div class="as-field"><label>Student Full Name *</label><input name="name" required value="{{ form_data.get('name', '') }}" /></div>
-    <div class="as-field"><label>Father's / Guardian's Name</label><input name="father_name" value="{{ form_data.get('father_name', '') }}" /></div>
-    <div class="as-field"><label>Mother's Name</label><input name="mother_name" value="{{ form_data.get('mother_name', '') }}" /></div>
+    <div class="as-field">
+      <label for="regStuNameEn">Student Full Name (English) *</label>
+      <input id="regStuNameEn" name="name" required value="{{ form_data.get('name', '') }}" data-auto-hi-target="regStuNameHi" placeholder="e.g., Aarav Kumar" />
+    </div>
+    <div class="as-field">
+      <label for="regStuNameHi" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>छात्र का पूरा नाम (हिन्दी — Auto, Editable)</span><button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;flex-shrink:0;" data-auto-hi-refresh="regStuNameEn:regStuNameHi" title="Auto-translate from English">↻</button></label>
+      <input id="regStuNameHi" name="name_hi" value="{{ form_data.get('name_hi', '') }}" placeholder="जैसे: आरव कुमार" />
+    </div>
+    <div class="as-field">
+      <label for="regStuFatherEn">Father's / Guardian's Name (English)</label>
+      <input id="regStuFatherEn" name="father_name" value="{{ form_data.get('father_name', '') }}" data-auto-hi-target="regStuFatherHi" />
+    </div>
+    <div class="as-field">
+      <label for="regStuFatherHi" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>पिता / अभिभावक का नाम (हिन्दी — Editable)</span><button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;flex-shrink:0;" data-auto-hi-refresh="regStuFatherEn:regStuFatherHi" title="Auto-translate from English">↻</button></label>
+      <input id="regStuFatherHi" name="father_name_hi" value="{{ form_data.get('father_name_hi', '') }}" placeholder="हिन्दी में नाम" />
+    </div>
+    <div class="as-field">
+      <label for="regStuMotherEn">Mother's Name (English)</label>
+      <input id="regStuMotherEn" name="mother_name" value="{{ form_data.get('mother_name', '') }}" data-auto-hi-target="regStuMotherHi" />
+    </div>
+    <div class="as-field">
+      <label for="regStuMotherHi" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>माता का नाम (हिन्दी — Editable)</span><button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;flex-shrink:0;" data-auto-hi-refresh="regStuMotherEn:regStuMotherHi" title="Auto-translate from English">↻</button></label>
+      <input id="regStuMotherHi" name="mother_name_hi" value="{{ form_data.get('mother_name_hi', '') }}" placeholder="हिन्दी में नाम" />
+    </div>
     <div class="as-field"><label>Username *</label><input name="username" required value="{{ form_data.get('username', '') }}" /></div>
     <div class="as-field">
       <label>Password (min 6 chars) *</label>
@@ -70,7 +91,7 @@
     class="as-btn {{ 'as-btn-otp-locked' if otp_required else 'as-btn-primary' }}"
     style="margin-top:14px;"
     {{ 'disabled' if otp_required else '' }}
-  >{{ '🔒 Verify OTP to Continue →' if otp_required else 'Next: Postal Address & Aadhaar →' }}</button>
+  >{{ '🔒 Verify OTP to Continue →' if otp_required else 'Next: Postal Address & Optional Upload →' }}</button>
 </form>
 
 <script nonce="{{ csp_nonce }}">
@@ -110,7 +131,7 @@
       submitBtn.disabled = false;
       submitBtn.classList.remove("as-btn-otp-locked");
       submitBtn.classList.add("as-btn-primary");
-      submitBtn.textContent = "Next: Postal Address & Aadhaar →";
+      submitBtn.textContent = "Next: Postal Address & Optional Upload →";
     }
   }
 

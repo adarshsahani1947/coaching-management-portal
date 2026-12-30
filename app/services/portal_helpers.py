@@ -392,6 +392,25 @@ def save_validated_upload(
 # ------------------------------------------------------------------------------
 SEARCH_CACHE_TTL_SEC = 300.0  # 5 minutes
 DEFAULT_PAGE_SIZE = 15
+ALLOWED_PER_PAGE_OPTIONS: Tuple[int, ...] = (10, 15, 25, 50, 100)
+
+
+def resolve_per_page(args: Any, default: int = DEFAULT_PAGE_SIZE) -> int:
+    """Safely parse `per_page` / `limit` from request args against allowed bounds (1..100)."""
+    raw = None
+    if args is not None and hasattr(args, "get"):
+        raw = args.get("per_page")
+        if raw in (None, ""):
+            raw = args.get("limit")
+    if raw in (None, ""):
+        return int(default)
+    try:
+        val = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return int(default)
+    if val in ALLOWED_PER_PAGE_OPTIONS:
+        return val
+    return max(5, min(100, val))
 _SEARCH_CACHE_MAX_ENTRIES = 500
 _SEARCH_CACHE_LOCK = threading.Lock()
 _SEARCH_SNAPSHOTS: Dict[str, Dict[str, Any]] = {}
@@ -542,7 +561,7 @@ def _load_student_index_cached(conn: Any, db_key: str) -> List[Dict[str, Any]]:
         dict(r)
         for r in conn.execute(
             """
-            SELECT id, name, username, admission_number, roll_number, father_name,
+            SELECT id, name, name_hi, username, admission_number, roll_number, father_name, father_name_hi,
                    phone, email, school_class, batch, gender, status
             FROM students
             ORDER BY school_class ASC, CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC, id ASC
@@ -624,6 +643,7 @@ def search_students_cached(
             "items": items,
             "page": cur,
             "per_page": per,
+            "per_page_options": list(ALLOWED_PER_PAGE_OPTIONS),
             "total": total,
             "total_pages": total_pages,
             "has_prev": cur > 1,
@@ -689,10 +709,12 @@ def search_students_cached(
                     q_tokens,
                     (
                         str(r.get("name") or ""),
+                        str(r.get("name_hi") or ""),
                         str(r.get("username") or ""),
                         str(r.get("admission_number") or ""),
                         str(r.get("roll_number") or ""),
                         str(r.get("father_name") or ""),
+                        str(r.get("father_name_hi") or ""),
                         str(r.get("phone") or ""),
                         str(r.get("email") or ""),
                         str(r.get("school_class") or ""),
@@ -737,6 +759,7 @@ def search_students_cached(
         "items": items,
         "page": cur,
         "per_page": per,
+        "per_page_options": list(ALLOWED_PER_PAGE_OPTIONS),
         "total": total,
         "total_pages": total_pages,
         "has_prev": cur > 1,
@@ -880,6 +903,7 @@ def paginate_items(items: Sequence[Any], page: int = 1, per_page: int = DEFAULT_
         "items": sliced,
         "page": cur,
         "per_page": per,
+        "per_page_options": list(ALLOWED_PER_PAGE_OPTIONS),
         "total": total,
         "total_pages": total_pages,
         "has_prev": cur > 1,

@@ -13,7 +13,8 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
   <h2>1. Identity &amp; Account</h2>
   <div class="as-form-grid">
-    <div class="as-field"><label>Full Name *</label><input name="name" required value="{{ student.get('name', '') }}" /></div>
+    <div class="as-field"><label for="admStuNameEn">Full Name (English) *</label><input id="admStuNameEn" name="name" required value="{{ student.get('name', '') }}" data-auto-hi-target="admStuNameHi" /></div>
+    <div class="as-field"><label for="admStuNameHi">पूरा नाम (हिन्दी — Auto, Editable) <button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;" data-auto-hi-refresh="admStuNameEn:admStuNameHi">↻</button></label><input id="admStuNameHi" name="name_hi" value="{{ student.get('name_hi', '') }}" placeholder="हिन्दी में नाम" /></div>
     <div class="as-field"><label>Username *</label><input name="username" required value="{{ student.get('username', '') }}" /></div>
     <div class="as-field">
       <label>Password {{ '(leave blank to keep)' if is_edit else '*' }}</label>
@@ -22,8 +23,10 @@
         <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asAdmStuPw', this)" title="Show/Hide">👁️</button>
       </div>
     </div>
-    <div class="as-field"><label>Father's / Guardian's Name</label><input name="father_name" value="{{ student.get('father_name', '') }}" /></div>
-    <div class="as-field"><label>Mother's Name</label><input name="mother_name" value="{{ student.get('mother_name', '') }}" /></div>
+    <div class="as-field"><label for="admStuFatherEn">Father's / Guardian's Name (English)</label><input id="admStuFatherEn" name="father_name" value="{{ student.get('father_name', '') }}" data-auto-hi-target="admStuFatherHi" /></div>
+    <div class="as-field"><label for="admStuFatherHi">पिता / अभिभावक का नाम (हिन्दी)</label><input id="admStuFatherHi" name="father_name_hi" value="{{ student.get('father_name_hi', '') }}" /></div>
+    <div class="as-field"><label for="admStuMotherEn">Mother's Name (English)</label><input id="admStuMotherEn" name="mother_name" value="{{ student.get('mother_name', '') }}" data-auto-hi-target="admStuMotherHi" /></div>
+    <div class="as-field"><label for="admStuMotherHi">माता का नाम (हिन्दी)</label><input id="admStuMotherHi" name="mother_name_hi" value="{{ student.get('mother_name_hi', '') }}" /></div>
     <div class="as-field">
       <label>Date of Birth <span id="asDobAgeBadge" class="as-badge as-badge-info" style="display:none;margin-left:6px;"></span></label>
       <input name="dob" type="date" data-age-target="asDobAgeBadge" value="{{ student.get('dob', '') }}" />
@@ -45,15 +48,6 @@
       {% endif %}
     </div>
     <div class="as-field"><label>Email</label><input name="email" type="email" value="{{ student.get('email', '') }}" /></div>
-    <div class="as-field">
-      <label>Identity Document Type (Optional — Aadhaar NOT Mandatory)</label>
-      <select name="id_type">
-        {% for opt in id_types %}
-        <option value="{{ opt.value }}" {{ 'selected' if student.get('id_type','none') == opt.value else '' }}>{{ opt.label }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="as-field"><label>Optional ID Number (Masked &amp; Encrypted if Provided)</label><input name="national_id" value="{{ student.get('national_id_masked') or '' }}" placeholder="Optional — leave blank to skip" /></div>
   </div>
 
   <h2 style="margin-top:18px;">2. Academics, Transport &amp; Fees</h2>
@@ -76,7 +70,7 @@
     <div class="as-field">
       <label>Admission No {{ '(Admin editable if available)' if is_edit else '(Auto-generated uniquely)' }}</label>
       {% if is_edit %}
-      <input id="asStuFormAdmNo" name="admission_number" maxlength="5" pattern="\d{5}" inputmode="numeric" data-adm5="1" value="{{ student.get('admission_number', '') }}" placeholder="Unique Admission No" />
+      <input id="asStuFormAdmNo" name="admission_number" maxlength="6" pattern="\d{5,6}" inputmode="numeric" data-adm5="1" value="{{ student.get('admission_number', '') }}" placeholder="e.g. 26001 or 261000" />
       {% else %}
       <input id="asStuFormAdmNo" value="" placeholder="Auto-fetching next unique Admission No..." readonly style="background:var(--bg-surface-alt);color:#0369a1;font-weight:700;" />
       {% endif %}
@@ -115,15 +109,21 @@
   <h2 style="margin-top:18px;">3. Global Postal Address</h2>
   {% set addr_obj = student %}
   {% include "layout/_address_fields.html" %}
+  <div class="as-form-grid" style="margin-top:10px;">
+    <div class="as-field">
+      <label for="admStuAddrHi">पता / गाँव (हिन्दी — Editable)</label>
+      <input id="admStuAddrHi" name="address_line_hi" value="{{ student.get('address_line_hi', '') }}" placeholder="जैसे: ग्राम बनवारीपुर" />
+    </div>
+  </div>
 
-  <h2 style="margin-top:18px;">4. Photo &amp; Document (Optional)</h2>
+  <h2 style="margin-top:18px;">4. Photo &amp; Optional Supporting Document</h2>
   <div class="as-form-grid">
     <div class="as-field">
       <label>Student Photo (max 1 MB)</label>
       <input name="photo" type="file" accept=".jpg,.jpeg,.png,.webp" />
     </div>
     <div class="as-field">
-      <label>Identity Document (max 1.5 MB)</label>
+      <label>Optional Supporting Document (Marksheet / TC — viewable only by Admin &amp; authorized Teacher, max 1.5 MB)</label>
       <input name="id_doc" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" />
     </div>
   </div>

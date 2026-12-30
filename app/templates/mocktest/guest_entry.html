@@ -34,10 +34,10 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
       <input type="hidden" name="entry_mode" value="registered" />
       <div class="cmp-field">
-        <label for="guestAdmNo">5-Digit Admission Number *</label>
+        <label for="guestAdmNo">Admission Number (5 or 6 Digits) *</label>
         <input id="guestAdmNo" name="admission_number" type="text" class="cmp-input"
-               inputmode="numeric" pattern="\d{5}" maxlength="5" data-adm5="1"
-               placeholder="e.g., 26351" required value="{{ form_data.get('admission_number', '') }}"
+               inputmode="numeric" pattern="\d{5,6}" maxlength="6" data-adm5="1"
+               placeholder="e.g., 26351 or 261000" required value="{{ form_data.get('admission_number', '') }}"
                style="font-size:1.15rem;font-weight:700;letter-spacing:0.18em;text-align:center;" />
       </div>
       <div class="cmp-field">

@@ -7,7 +7,7 @@ This guide walks you step by step through installing, starting, and launching th
 ## Part 1 — Running on Your Own Computer (Windows / Mac / Linux)
 
 ### Step 1: Install Python
-- Install **Python 3.11 or 3.12** from [python.org](https://www.python.org/downloads/).
+- Install **Python 3.10, 3.11, or 3.12** from [python.org](https://www.python.org/downloads/).
 - On Windows, be sure to tick **"Add Python to PATH"** during installation.
 
 ### Step 2: Open a Terminal in the Portal Folder
@@ -64,7 +64,7 @@ Follow the 4 guided steps right inside your browser:
    python3 install.py
    ```
 3. In the **Web** tab:
-   - Click **Add a new web app → Manual configuration → Python 3.12** (or 3.11).
+   - Click **Add a new web app → Manual configuration → Python 3.10** (or 3.11 / 3.12 — no virtualenv is required).
    - Set **Source code** and **Working directory** to your portal folder (e.g., `/home/<your-username>/coaching-management-portal`).
    - Click the **WSGI configuration file** link, delete its sample lines, and paste:
      ```python

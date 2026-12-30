@@ -142,6 +142,19 @@
         '<div class="cmp-field"><label>Positive Marks</label><input class="cmp-input" type="number" step="0.25" data-qe-field="pos_marks" data-qe-idx="' + idx + '" value="' + esc(q.pos_marks != null ? q.pos_marks : defPos) + '" /></div>' +
         '</div>' +
         '<div class="cmp-field"><label>Explanation (EN)</label><textarea class="cmp-textarea" rows="2" data-qe-field="explanation_en" data-qe-idx="' + idx + '">' + esc(q.explanation_en || '') + '</textarea></div>' +
+        '<div class="cmp-field" style="margin-top:6px;"><label>Explanation (HI)</label><textarea class="cmp-textarea" rows="2" data-qe-field="explanation_hi" data-qe-idx="' + idx + '">' + esc(q.explanation_hi || '') + '</textarea></div>' +
+        (Array.isArray(q.options) && q.options.length ? (
+          '<div style="margin-top:8px;"><div style="font-size:0.78rem;font-weight:700;margin-bottom:4px;">Options (EN / HI)</div>' +
+          q.options.map(function (o, oi) {
+            var ok = String(o.option_key || o.key || String.fromCharCode(65 + oi)).toUpperCase();
+            return '<div class="mt-opt-edit-grid">' +
+              '<span class="cmp-badge">' + esc(ok) + '</span>' +
+              '<input class="cmp-input" placeholder="Option ' + esc(ok) + ' (EN)" data-qe-opt-en="' + idx + ':' + oi + '" value="' + esc(o.option_text_en || o.text_en || '') + '" />' +
+              '<input class="cmp-input" placeholder="Option ' + esc(ok) + ' (HI)" data-qe-opt-hi="' + idx + ':' + oi + '" value="' + esc(o.option_text_hi || o.text_hi || '') + '" />' +
+              '<label style="font-size:0.78rem;white-space:nowrap;"><input type="checkbox" data-qe-opt-ok="' + idx + ':' + oi + '"' + (o.is_correct ? ' checked' : '') + ' /> ✓</label>' +
+              '</div>';
+          }).join('') + '</div>'
+        ) : '') +
         '</div>';
       list.appendChild(card);
     });
@@ -180,6 +193,46 @@
         }
       });
     });
+    list.querySelectorAll('[data-qe-opt-en]').forEach(function (inp) {
+      inp.addEventListener('change', function () {
+        var parts = inp.getAttribute('data-qe-opt-en').split(':');
+        var qi = Number(parts[0]), oi = Number(parts[1]);
+        if (stagedQuestions[qi] && stagedQuestions[qi].options && stagedQuestions[qi].options[oi]) {
+          stagedQuestions[qi].options[oi].option_text_en = inp.value;
+        }
+      });
+    });
+    list.querySelectorAll('[data-qe-opt-hi]').forEach(function (inp) {
+      inp.addEventListener('change', function () {
+        var parts = inp.getAttribute('data-qe-opt-hi').split(':');
+        var qi = Number(parts[0]), oi = Number(parts[1]);
+        if (stagedQuestions[qi] && stagedQuestions[qi].options && stagedQuestions[qi].options[oi]) {
+          stagedQuestions[qi].options[oi].option_text_hi = inp.value;
+        }
+      });
+    });
+    list.querySelectorAll('[data-qe-opt-ok]').forEach(function (cb) {
+      cb.addEventListener('change', function () {
+        var parts = cb.getAttribute('data-qe-opt-ok').split(':');
+        var qi = Number(parts[0]), oi = Number(parts[1]);
+        if (!stagedQuestions[qi] || !stagedQuestions[qi].options || !stagedQuestions[qi].options[oi]) return;
+        stagedQuestions[qi].options[oi].is_correct = cb.checked;
+        var keys = stagedQuestions[qi].options.filter(function (o) { return o.is_correct; }).map(function (o) { return String(o.option_key || o.key || '').toUpperCase(); });
+        stagedQuestions[qi].correct_key = keys.join(',');
+      });
+    });
+  }
+
+  function setSeedProgress(pct, text, stateCls) {
+    var wrap = document.getElementById('mtSeedProgressWrap');
+    var bar = document.getElementById('mtSeedProgressBar');
+    var txt = document.getElementById('mtSeedProgressText');
+    if (!wrap) return;
+    wrap.style.display = 'block';
+    wrap.classList.remove('is-success', 'is-error');
+    if (stateCls) wrap.classList.add(stateCls);
+    if (bar) bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
+    if (txt) txt.textContent = text;
   }
 
   function handleParsedResponse(d, fallbackName) {
@@ -208,12 +261,20 @@
   }
 
   bind('mtLoadPreviewBtn', 'click', function () {
+    var loadBtn = document.getElementById('mtLoadPreviewBtn');
     var fileInp = document.getElementById('mtPaperFile');
     var st = document.getElementById('mtParseStatus');
     if (!fileInp || !fileInp.files || !fileInp.files.length) {
       if (st) st.textContent = '⚠ Please select a .json, .html, .csv, or .xlsx file first.';
       return;
     }
+    var origLbl = loadBtn ? loadBtn.innerHTML : '';
+    if (loadBtn) {
+      loadBtn.disabled = true;
+      loadBtn.classList.add('mt-btn-busy');
+      loadBtn.innerHTML = '<span class="mt-spinner"></span> Loading Preview…';
+    }
+    setSeedProgress(35, 'Parsing question paper into staging preview (zero DB writes yet)…');
     if (st) st.textContent = '⏳ Parsing file into preview (no database changes)…';
     var fd = new FormData();
     fd.append('file', fileInp.files[0]);
@@ -222,22 +283,60 @@
       headers: { 'X-CSRFToken': csrf() },
       body: fd
     }).then(function (r) { return r.json(); })
-      .then(function (d) { handleParsedResponse(d, fileInp.files[0].name); })
-      .catch(function () { if (st) st.textContent = '❌ Network error parsing file.'; });
+      .then(function (d) {
+        handleParsedResponse(d, fileInp.files[0].name);
+        if (d && d.ok) {
+          setSeedProgress(100, '✅ Loaded ' + (d.questions ? d.questions.length : 0) + ' question(s) into preview. Review/edit below, then click Seed.', 'is-success');
+          if (loadBtn) {
+            loadBtn.classList.remove('mt-btn-busy');
+            loadBtn.classList.add('mt-btn-done');
+            loadBtn.innerHTML = '✓ Preview Loaded';
+          }
+        } else {
+          setSeedProgress(100, '❌ ' + ((d && d.error) || 'Failed to parse file.'), 'is-error');
+          if (loadBtn) { loadBtn.disabled = false; loadBtn.classList.remove('mt-btn-busy'); loadBtn.innerHTML = origLbl; }
+        }
+      })
+      .catch(function () {
+        if (st) st.textContent = '❌ Network error parsing file.';
+        setSeedProgress(100, '❌ Network error parsing file.', 'is-error');
+        if (loadBtn) { loadBtn.disabled = false; loadBtn.classList.remove('mt-btn-busy'); loadBtn.innerHTML = origLbl; }
+      });
   });
 
   bind('mtParseRawJsonBtn', 'click', function () {
+    var parseBtn = document.getElementById('mtParseRawJsonBtn');
     var raw = (document.getElementById('mtRawJsonInput') || {}).value || '';
     var st = document.getElementById('mtParseStatus');
     if (!raw.trim()) { if (st) st.textContent = '⚠ Paste JSON text first.'; return; }
+    var origLbl = parseBtn ? parseBtn.innerHTML : '';
+    if (parseBtn) {
+      parseBtn.disabled = true;
+      parseBtn.classList.add('mt-btn-busy');
+      parseBtn.innerHTML = '<span class="mt-spinner"></span> Parsing JSON…';
+    }
+    setSeedProgress(35, 'Parsing pasted JSON text into staging preview…');
     if (st) st.textContent = '⏳ Parsing JSON text…';
     fetch('/mocktest/api/tests/parse-preview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
       body: JSON.stringify({ json_text: raw, filename: 'pasted.json' })
     }).then(function (r) { return r.json(); })
-      .then(function (d) { handleParsedResponse(d, 'pasted.json'); })
-      .catch(function () { if (st) st.textContent = '❌ Network error parsing JSON.'; });
+      .then(function (d) {
+        handleParsedResponse(d, 'pasted.json');
+        if (d && d.ok) {
+          setSeedProgress(100, '✅ Loaded ' + (d.questions ? d.questions.length : 0) + ' question(s) from pasted JSON.', 'is-success');
+          if (parseBtn) { parseBtn.classList.remove('mt-btn-busy'); parseBtn.classList.add('mt-btn-done'); parseBtn.innerHTML = '✓ JSON Loaded'; }
+        } else {
+          setSeedProgress(100, '❌ ' + ((d && d.error) || 'Failed to parse JSON.'), 'is-error');
+          if (parseBtn) { parseBtn.disabled = false; parseBtn.classList.remove('mt-btn-busy'); parseBtn.innerHTML = origLbl; }
+        }
+      })
+      .catch(function () {
+        if (st) st.textContent = '❌ Network error parsing JSON.';
+        setSeedProgress(100, '❌ Network error parsing JSON.', 'is-error');
+        if (parseBtn) { parseBtn.disabled = false; parseBtn.classList.remove('mt-btn-busy'); parseBtn.innerHTML = origLbl; }
+      });
   });
 
   bind('mtClearStageBtn', 'click', function () {
@@ -246,6 +345,12 @@
     stagedSections = [];
     var st = document.getElementById('mtParseStatus');
     if (st) st.textContent = '';
+    var wrap = document.getElementById('mtSeedProgressWrap');
+    if (wrap) wrap.style.display = 'none';
+    var loadBtn = document.getElementById('mtLoadPreviewBtn');
+    if (loadBtn) { loadBtn.disabled = false; loadBtn.classList.remove('mt-btn-busy', 'mt-btn-done'); loadBtn.innerHTML = '👁️ Load &amp; Preview'; }
+    var parseBtn = document.getElementById('mtParseRawJsonBtn');
+    if (parseBtn) { parseBtn.disabled = false; parseBtn.classList.remove('mt-btn-busy', 'mt-btn-done'); parseBtn.innerHTML = 'Parse Pasted JSON'; }
     renderStagedQuestions();
   });
 
@@ -285,13 +390,22 @@
       sections: stagedSections
     };
 
+    var origBtnTxt = btn ? btn.innerHTML : '';
+    var succeeded = false;
     var req;
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.add('mt-btn-busy');
+      btn.innerHTML = '<span class="mt-spinner"></span> Seeding Database…';
+    }
     if (stagedFilename || stagedQuestions.length > 0) {
       if (!stagedQuestions.length) {
         if (msg) msg.textContent = '❌ Cannot seed a test with 0 questions.';
-        if (btn) btn.disabled = false;
+        setSeedProgress(100, '❌ Cannot seed a test with 0 questions.', 'is-error');
+        if (btn) { btn.disabled = false; btn.classList.remove('mt-btn-busy'); btn.innerHTML = origBtnTxt; }
         return;
       }
+      setSeedProgress(60, '⏳ Seeding ' + stagedQuestions.length + ' question(s), options, tables & figures into Exam DB…');
       if (msg) msg.textContent = '⏳ Seeding edited test & ' + stagedQuestions.length + ' question(s) atomically into Exam DB…';
       req = fetch('/mocktest/api/tests/seed-from-preview', {
         method: 'POST',
@@ -302,6 +416,7 @@
       var qids = (f.question_ids.value || '').split(',').map(function (x) { return parseInt(x.trim(), 10); }).filter(function (n) { return !isNaN(n) && n > 0; });
       config.question_ids = qids;
       if (config.status === 'published' && !qids.length) config.status = 'draft';
+      setSeedProgress(55, '⏳ Creating mock test in Exam DB…');
       if (msg) msg.textContent = '⏳ Creating mock test…';
       req = fetch('/mocktest/api/tests', {
         method: 'POST',
@@ -313,16 +428,30 @@
     req.then(function (r) { return r.json(); })
       .then(function (d) {
         if (d && d.ok) {
+          succeeded = true;
           toast('Mock test saved to database!', 'success');
+          setSeedProgress(100, '✅ Seeded successfully! Refreshing test list…', 'is-success');
           if (msg) msg.textContent = '✅ Saved! Reloading…';
-          setTimeout(function () { window.location.reload(); }, 500);
+          if (btn) {
+            btn.classList.remove('mt-btn-busy');
+            btn.classList.add('mt-btn-done');
+            btn.innerHTML = '✓ Seeded to Database';
+            btn.disabled = true;
+          }
+          setTimeout(function () { window.location.reload(); }, 650);
         } else {
+          setSeedProgress(100, '❌ ' + ((d && d.error) || 'Failed to save test.'), 'is-error');
           if (msg) msg.textContent = '❌ ' + ((d && d.error) || 'Failed to save test.');
         }
       }).catch(function () {
+        setSeedProgress(100, '❌ Network error saving test.', 'is-error');
         if (msg) msg.textContent = '❌ Network error saving test.';
       }).finally(function () {
-        if (btn) btn.disabled = false;
+        if (btn && !succeeded) {
+          btn.disabled = false;
+          btn.classList.remove('mt-btn-busy');
+          btn.innerHTML = origBtnTxt;
+        }
       });
   });
 
@@ -370,12 +499,22 @@
     }
     list.innerHTML = qs.map(function (q, idx) {
       var stem = q.question_text_en || q.question_text_hi || '';
-      return '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:8px 10px;border:1px solid var(--border-subtle);border-radius:8px;margin-bottom:6px;background:var(--bg-surface);">' +
+      var hiPrev = (q.question_text_hi && q.question_text_hi !== q.question_text_en) ? ('<div style="font-size:0.8rem;color:var(--text-secondary);margin-top:2px;">' + esc(q.question_text_hi.slice(0, 140)) + '</div>') : '';
+      return '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:9px 11px;border:1px solid var(--border-subtle);border-radius:8px;margin-bottom:6px;background:var(--bg-surface);">' +
         '<div style="flex:1;min-width:0;font-size:0.86rem;"><strong>Q' + (idx + 1) + '</strong> <span class="cmp-badge">#' + q.id + '</span> ' +
-        esc(stem.slice(0, 180)) + '</div>' +
+        '<span class="cmp-badge">+' + esc(q.pos_marks != null ? q.pos_marks : 4) + ' / -' + esc(q.neg_marks != null ? q.neg_marks : 0) + '</span> ' +
+        esc(stem.slice(0, 180)) + hiPrev + '</div>' +
+        '<div style="display:flex;gap:6px;flex-shrink:0;">' +
+        '<button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" data-edit-existing-q="' + q.id + '" data-test-id="' + testData.id + '">✏️ Edit</button>' +
         '<button type="button" class="cmp-btn cmp-btn-danger cmp-btn-sm" data-remove-existing-q="' + q.id + '" data-test-id="' + testData.id + '">🗑️ Remove</button>' +
-        '</div>';
+        '</div></div>';
     }).join('');
+
+    list.querySelectorAll('[data-edit-existing-q]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        openSingleQuestionEditor(btn.getAttribute('data-edit-existing-q'), btn.getAttribute('data-test-id'));
+      });
+    });
 
     list.querySelectorAll('[data-remove-existing-q]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -396,6 +535,137 @@
       });
     });
   }
+
+  // ── Full Bilingual Question Editor (GET / PUT /mocktest/api/questions/<id>) ──
+  var EQ_KEYS = ['A', 'B', 'C', 'D', 'E'];
+
+  function renderEqOptions(opts) {
+    var wrap = document.getElementById('mtEqOptionsWrap');
+    if (!wrap) return;
+    var byKey = {};
+    (opts || []).forEach(function (o) {
+      var k = String(o.option_key || o.key || '').toUpperCase();
+      if (k) byKey[k] = o;
+    });
+    wrap.innerHTML = EQ_KEYS.map(function (k) {
+      var o = byKey[k] || {};
+      var isCor = !!o.is_correct;
+      return '<div class="mt-opt-edit-grid" data-eq-opt-row="' + k + '">' +
+        '<span class="cmp-badge' + (isCor ? ' cmp-badge-success' : '') + '" style="justify-content:center;">' + k + '</span>' +
+        '<input class="cmp-input" data-eq-opt-en="' + k + '" placeholder="Option ' + k + ' (English)' + (k === 'E' ? ' — optional' : '') + '" value="' + esc(o.option_text_en || '') + '" />' +
+        '<input class="cmp-input" data-eq-opt-hi="' + k + '" placeholder="विकल्प ' + k + ' (हिन्दी)" value="' + esc(o.option_text_hi || '') + '" />' +
+        '<label style="font-size:0.8rem;font-weight:700;white-space:nowrap;cursor:pointer;"><input type="checkbox" data-eq-opt-ok="' + k + '"' + (isCor ? ' checked' : '') + ' /> Correct</label>' +
+        '</div>';
+    }).join('');
+  }
+
+  function openSingleQuestionEditor(qid, parentTestId) {
+    var msgEl = document.getElementById('mtEqMsg');
+    if (msgEl) msgEl.textContent = '';
+    fetch('/mocktest/api/questions/' + qid).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d || !d.ok || !d.data) {
+        toast((d && d.error) || 'Could not load question details.', 'danger');
+        return;
+      }
+      var q = d.data;
+      document.getElementById('mtEqId').value = q.id;
+      document.getElementById('mtEqParentTestId').value = parentTestId || '';
+      document.getElementById('mtEditQModalTitle').textContent = '✏️ Edit Question #' + q.id + ' (EN / हिन्दी)';
+      document.getElementById('mtEqTextEn').value = q.question_text_en || '';
+      document.getElementById('mtEqTextHi').value = q.question_text_hi || '';
+      document.getElementById('mtEqPassage').value = q.passage_text || '';
+      document.getElementById('mtEqSubject').value = q.subject || '';
+      document.getElementById('mtEqTopic').value = q.topic || '';
+      document.getElementById('mtEqChapter').value = q.chapter || '';
+      document.getElementById('mtEqType').value = q.question_type || 'single_mcq';
+      document.getElementById('mtEqDiff').value = q.difficulty || 'medium';
+      document.getElementById('mtEqPos').value = q.pos_marks != null ? q.pos_marks : 4;
+      document.getElementById('mtEqNeg').value = q.neg_marks != null ? q.neg_marks : 0;
+      document.getElementById('mtEqStatus').value = q.status || 'published';
+      document.getElementById('mtEqMath').checked = !!q.math_enabled;
+      document.getElementById('mtEqExpEn').value = q.explanation_en || '';
+      document.getElementById('mtEqExpHi').value = q.explanation_hi || '';
+      document.getElementById('mtEqImg').value = q.image_url || '';
+      document.getElementById('mtEqSolImg').value = q.solution_image_url || '';
+      document.getElementById('mtEqTblEn').value = q.table_en_json || '';
+      document.getElementById('mtEqTblHi').value = q.table_hi_json || '';
+      renderEqOptions(q.options || []);
+      if (window.CMPUI) window.CMPUI.openModal('mtEditSingleQModal');
+    }).catch(function () { toast('Network error loading question.', 'danger'); });
+  }
+
+  bind('mtEditSingleQForm', 'submit', function (e) {
+    e.preventDefault();
+    var qid = document.getElementById('mtEqId').value;
+    var parentTid = document.getElementById('mtEqParentTestId').value;
+    var msgEl = document.getElementById('mtEqMsg');
+    var saveBtn = document.getElementById('mtEqSaveBtn');
+    var origLbl = saveBtn ? saveBtn.innerHTML : '';
+
+    var options = [];
+    EQ_KEYS.forEach(function (k, idx) {
+      var enEl = document.querySelector('[data-eq-opt-en="' + k + '"]');
+      var hiEl = document.querySelector('[data-eq-opt-hi="' + k + '"]');
+      var okEl = document.querySelector('[data-eq-opt-ok="' + k + '"]');
+      var ten = enEl ? enEl.value.trim() : '';
+      var thi = hiEl ? hiEl.value.trim() : '';
+      var isOk = okEl ? okEl.checked : false;
+      if (ten || thi || isOk || idx < 4) {
+        options.push({ option_key: k, option_text_en: ten, option_text_hi: thi, is_correct: isOk, display_order: idx + 1 });
+      }
+    });
+
+    var payload = {
+      question_text_en: document.getElementById('mtEqTextEn').value,
+      question_text_hi: document.getElementById('mtEqTextHi').value,
+      passage_text: document.getElementById('mtEqPassage').value,
+      subject: document.getElementById('mtEqSubject').value,
+      topic: document.getElementById('mtEqTopic').value,
+      chapter: document.getElementById('mtEqChapter').value,
+      question_type: document.getElementById('mtEqType').value,
+      difficulty: document.getElementById('mtEqDiff').value,
+      pos_marks: parseFloat(document.getElementById('mtEqPos').value || '4'),
+      neg_marks: parseFloat(document.getElementById('mtEqNeg').value || '0'),
+      status: document.getElementById('mtEqStatus').value,
+      math_enabled: document.getElementById('mtEqMath').checked,
+      explanation_en: document.getElementById('mtEqExpEn').value,
+      explanation_hi: document.getElementById('mtEqExpHi').value,
+      image_url: document.getElementById('mtEqImg').value,
+      solution_image_url: document.getElementById('mtEqSolImg').value,
+      table_en_json: document.getElementById('mtEqTblEn').value,
+      table_hi_json: document.getElementById('mtEqTblHi').value,
+      options: options
+    };
+
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.classList.add('mt-btn-busy');
+      saveBtn.innerHTML = '<span class="mt-spinner"></span> Saving…';
+    }
+    if (msgEl) msgEl.textContent = '⏳ Saving question changes…';
+
+    fetch('/mocktest/api/questions/' + qid, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
+      body: JSON.stringify(payload)
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (d && d.ok) {
+        toast('Question #' + qid + ' updated successfully!', 'success');
+        if (window.CMPUI) window.CMPUI.closeModal('mtEditSingleQModal');
+        if (parentTid) openEditModal(parentTid);
+      } else {
+        if (msgEl) msgEl.textContent = '❌ ' + ((d && d.error) || 'Failed to update question.');
+      }
+    }).catch(function () {
+      if (msgEl) msgEl.textContent = '❌ Network error updating question.';
+    }).finally(function () {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.classList.remove('mt-btn-busy');
+        saveBtn.innerHTML = origLbl;
+      }
+    });
+  });
 
   function openEditModal(testId) {
     fetch('/mocktest/api/tests/' + testId).then(function (r) { return r.json(); }).then(function (d) {

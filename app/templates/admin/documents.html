@@ -1,0 +1,164 @@
+{% extends "layout/base.html" %}
+{% block title %}Student Uploaded Documents — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🗂️ Student Uploaded Documents &amp; Photos</h1>
+    <p class="as-page-sub">
+      Privacy-first viewer scoped by {{ cfg.CLASS_LABEL }} &amp; {{ cfg.GROUP_LABEL }}.
+      {% if portal_role == 'teacher' %}
+        You can only view uploads for your assigned {{ cfg.CLASS_LABEL }}/{{ cfg.GROUP_LABEL }} (or pending admissions if authorized).
+      {% else %}
+        Filter by {{ cfg.CLASS_LABEL }} and {{ cfg.GROUP_LABEL }} to inspect optional supporting documents and photos. No Aadhaar or private government ID numbers are collected during registration.
+      {% endif %}
+    </p>
+  </div>
+</div>
+
+{% if access_denied_msg %}
+<div class="as-card" style="border-left:4px solid var(--danger, #dc2626);padding:20px;">
+  <h2 style="margin:0 0 6px;">🔒 Access Denied</h2>
+  <p style="margin:0;color:var(--text-secondary);">{{ access_denied_msg }}</p>
+</div>
+{% elif portal_role == 'admin' or has_assigned_classes %}
+<form method="GET" action="{{ doc_action_url }}" class="as-card" style="margin-bottom:16px;">
+  <div class="as-form-grid">
+    <div class="as-field">
+      <label for="docClassFilter">{{ cfg.CLASS_LABEL }}</label>
+      <select id="docClassFilter" name="school_class">
+        <option value="">All Authorized {{ cfg.CLASS_LABEL }}es</option>
+        {% for c in class_options %}
+          <option value="{{ c }}" {{ 'selected' if cls_filter == c else '' }}>{{ c }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label for="docBatchFilter">{{ cfg.GROUP_LABEL }}</label>
+      <select id="docBatchFilter" name="batch">
+        <option value="">All Authorized {{ cfg.GROUP_LABEL }}es</option>
+        {% for b in batch_options %}
+          <option value="{{ b }}" {{ 'selected' if batch_filter == b else '' }}>{{ b }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label for="docSearchQ">Typo Search (Name / Hindi / Adm No / Roll)</label>
+      <input id="docSearchQ" name="q" type="search" value="{{ search_q }}" placeholder="e.g., Aarav, आरव, 26001..." />
+    </div>
+    <div class="as-field">
+      <label for="docPerPage">Rows Per Page</label>
+      <select id="docPerPage" name="per_page">
+        {% for n in (pager.per_page_options if pager and pager.per_page_options else [10, 15, 25, 50, 100]) %}
+          <option value="{{ n }}" {{ 'selected' if (pager and pager.per_page == n) else '' }}>{{ n }} / page</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+    <button type="submit" class="as-btn as-btn-primary">🔎 Filter Documents</button>
+    <a class="as-btn as-btn-outline" href="{{ doc_action_url }}?show_all=1">Show All Authorized</a>
+    {% if list_loaded %}
+      <a class="as-btn as-btn-outline" href="{{ doc_action_url }}">Reset</a>
+    {% endif %}
+  </div>
+</form>
+
+{% if not list_loaded %}
+  <div class="as-card" style="text-align:center;padding:28px 16px;border:1px dashed var(--border-subtle);">
+    <div style="font-size:1.02rem;font-weight:800;margin-bottom:4px;">Select a {{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }} or search to view uploaded documents</div>
+    <div style="font-size:0.84rem;color:var(--text-secondary);">Only students who have uploaded a passport photo or optional supporting document appear in results.</div>
+  </div>
+{% else %}
+  <div class="as-card">
+    <h2 style="margin-top:0;">Enrolled Student Uploads ({{ pager.total }})</h2>
+    <div class="as-table-wrap">
+      <table class="as-table">
+        <thead>
+          <tr>
+            <th>Student</th>
+            <th>Adm No</th>
+            <th>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</th>
+            <th>Photo</th>
+            <th>Supporting Document</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in docs %}
+          <tr>
+            <td>
+              <strong>{{ r.name }}</strong>
+              {% if r.name_hi %}<div style="font-size:0.82rem;color:var(--text-secondary);">{{ r.name_hi }}</div>{% endif %}
+            </td>
+            <td><code>{{ r.admission_number or '-' }}</code></td>
+            <td>{{ r.school_class or '-' }} / {{ r.batch or '-' }}</td>
+            <td>
+              {% if r.photo %}
+                <a href="{{ url_for('public.serve_private_media', filename=r.photo) }}" target="_blank" rel="noopener" class="as-btn as-btn-outline as-btn-sm">🖼️ View Photo</a>
+              {% else %}
+                <span style="color:var(--text-secondary);font-size:0.82rem;">None</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.id_doc %}
+                <a href="{{ url_for('public.serve_private_media', filename=r.id_doc) }}" target="_blank" rel="noopener" class="as-btn as-btn-secondary as-btn-sm">📄 Open Document</a>
+              {% else %}
+                <span style="color:var(--text-secondary);font-size:0.82rem;">None</span>
+              {% endif %}
+            </td>
+            <td><span class="as-badge as-badge-{{ 'success' if (r.status or 'Active') == 'Active' else 'warning' }}">{{ r.status or 'Active' }}</span></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" style="text-align:center;color:var(--text-secondary);">No uploaded photos or optional documents match this filter.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% include "layout/_pagination.html" %}
+  </div>
+{% endif %}
+{% endif %}
+
+{% if can_view_pending and pending_docs %}
+<div class="as-card" style="margin-top:16px;">
+  <h2 style="margin-top:0;">Pending Admission Uploads ({{ pending_docs|length }})</h2>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead>
+        <tr>
+          <th>Applicant</th>
+          <th>Adm No</th>
+          <th>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</th>
+          <th>Photo</th>
+          <th>Supporting Document</th>
+          <th>Submitted</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in pending_docs %}
+        <tr>
+          <td>
+            <strong>{{ p.name }}</strong>
+            {% if p.name_hi %}<div style="font-size:0.82rem;color:var(--text-secondary);">{{ p.name_hi }}</div>{% endif %}
+          </td>
+          <td><code>{{ p.admission_number or '-' }}</code></td>
+          <td>{{ p.school_class or '-' }} / {{ p.batch or '-' }}</td>
+          <td>
+            {% if p.photo %}
+              <a href="{{ url_for('public.serve_private_media', filename=p.photo) }}" target="_blank" rel="noopener" class="as-btn as-btn-outline as-btn-sm">🖼️ View Photo</a>
+            {% else %}<span style="color:var(--text-secondary);font-size:0.82rem;">None</span>{% endif %}
+          </td>
+          <td>
+            {% if p.id_doc %}
+              <a href="{{ url_for('public.serve_private_media', filename=p.id_doc) }}" target="_blank" rel="noopener" class="as-btn as-btn-secondary as-btn-sm">📄 Open Document</a>
+            {% else %}<span style="color:var(--text-secondary);font-size:0.82rem;">None</span>{% endif %}
+          </td>
+          <td><small>{{ p.submitted_at or '-' }}</small></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

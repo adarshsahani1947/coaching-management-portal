@@ -59,7 +59,7 @@
       <tbody>
         {% for r in pending_students %}
         <tr>
-          <td><strong>{{ r.name }}</strong><br><small>{{ r.gender or '-' }} &bull; @{{ r.username }}</small></td>
+          <td><strong>{{ r.name }}</strong>{% if r.name_hi %}<br><small style="color:var(--text-secondary);">{{ r.name_hi }}</small>{% endif %}<br><small>{{ r.gender or '-' }} &bull; @{{ r.username }}</small></td>
           <td>{{ r.school_class }} / {{ r.batch }}</td>
           <td>{{ r.post_office or '-' }}</td>
           <td>{{ r.phone|priv_phone(r) or '-' }}</td>

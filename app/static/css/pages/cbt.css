@@ -2378,3 +2378,79 @@ html[data-theme="dark"] body.cbt-dark-shell {
   .cbt-bottombar-modern .cmp-btn { padding: 9px 10px; font-size: 0.8rem; }
 }
 
+/* ---- CBT Seeding Transition & Bilingual Single-Question Editor ---- */
+.mt-btn-busy,
+.mt-btn-busy:disabled {
+  opacity: 0.78 !important;
+  cursor: wait !important;
+  pointer-events: none;
+  position: relative;
+  transition: opacity 0.2s ease, background-color 0.25s ease, transform 0.15s ease;
+}
+.mt-btn-done,
+.mt-btn-done:disabled {
+  opacity: 0.92 !important;
+  background: #059669 !important;
+  border-color: #047857 !important;
+  color: #fff !important;
+  cursor: default !important;
+}
+.mt-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: mtSpin 0.7s linear infinite;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+@keyframes mtSpin { to { transform: rotate(360deg); } }
+
+.mt-seed-status-card {
+  margin-top: 10px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-alt);
+  transition: all 0.28s ease;
+}
+.mt-seed-status-card.is-success {
+  border-color: #10b981;
+  background: rgba(16, 185, 129, 0.1);
+}
+.mt-seed-status-card.is-error {
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.1);
+}
+.mt-seed-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border-subtle);
+  overflow: hidden;
+  margin-top: 8px;
+}
+.mt-seed-progress-bar {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--primary), #10b981);
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+.mt-opt-edit-grid {
+  display: grid;
+  grid-template-columns: 44px 1fr 1fr auto;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+@media (max-width: 640px) {
+  .mt-opt-edit-grid {
+    grid-template-columns: 1fr;
+    padding: 8px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+  }
+}
+

@@ -178,6 +178,10 @@
       <button type="submit" id="mtCreateBtn" class="cmp-btn cmp-btn-primary">🚀 Create Mock Test</button>
       <span id="mtCreateMsg" style="font-size:0.88rem;font-weight:600;"></span>
     </div>
+    <div id="mtSeedProgressWrap" class="mt-seed-status-card" style="display:none;" role="status" aria-live="polite">
+      <div id="mtSeedProgressText" style="font-size:0.85rem;font-weight:700;">Preparing…</div>
+      <div class="mt-seed-progress-track"><div class="mt-seed-progress-bar" id="mtSeedProgressBar"></div></div>
+    </div>
   </form>
 </div>
 
@@ -286,6 +290,116 @@
       </div>
       <div id="mtEditQuestionsList" class="mt-staged-list"></div>
     </div>
+  </div>
+</div>
+
+<!-- Full Bilingual Question Editor Modal (Opens cleanly over Edit Test Modal) -->
+<div id="mtEditSingleQModal" class="cmp-modal-backdrop" style="z-index:1200;" aria-hidden="true">
+  <div class="cmp-modal-box" style="max-width:920px;max-height:92vh;overflow-y:auto;" role="dialog" aria-modal="true" aria-labelledby="mtEditQModalTitle">
+    <button type="button" class="cmp-modal-close" data-close-modal="mtEditSingleQModal">✕ Close</button>
+    <h3 id="mtEditQModalTitle" style="margin:0 0 12px;">✏️ Edit Question (Bilingual EN / हिन्दी)</h3>
+    <form id="mtEditSingleQForm">
+      <input type="hidden" id="mtEqId" />
+      <input type="hidden" id="mtEqParentTestId" />
+
+      <div class="cmp-form-grid" style="margin-bottom:10px;">
+        <div class="cmp-field">
+          <label for="mtEqTextEn">Question Text (English) *</label>
+          <textarea class="cmp-textarea" id="mtEqTextEn" rows="3" placeholder="English question text…"></textarea>
+        </div>
+        <div class="cmp-field">
+          <label for="mtEqTextHi">Question Text (हिन्दी)</label>
+          <textarea class="cmp-textarea" id="mtEqTextHi" rows="3" placeholder="हिन्दी प्रश्न पाठ…"></textarea>
+        </div>
+      </div>
+
+      <div class="cmp-form-grid" style="margin-bottom:10px;">
+        <div class="cmp-field">
+          <label for="mtEqPassage">Directions / Passage (Optional — EN ||| HI)</label>
+          <textarea class="cmp-textarea" id="mtEqPassage" rows="2"></textarea>
+        </div>
+        <div class="cmp-field">
+          <label for="mtEqSubject">Subject</label>
+          <input class="cmp-input" id="mtEqSubject" />
+        </div>
+        <div class="cmp-field">
+          <label for="mtEqTopic">Topic</label>
+          <input class="cmp-input" id="mtEqTopic" />
+        </div>
+        <div class="cmp-field">
+          <label for="mtEqChapter">Chapter</label>
+          <input class="cmp-input" id="mtEqChapter" />
+        </div>
+        <div class="cmp-field">
+          <label for="mtEqType">Question Type</label>
+          <select class="cmp-select" id="mtEqType">
+            <option value="single_mcq">Single Choice MCQ</option>
+            <option value="multi_mcq">Multiple Choice MCQ</option>
+          </select>
+        </div>
+        <div class="cmp-field">
+          <label for="mtEqDiff">Difficulty</label>
+          <select class="cmp-select" id="mtEqDiff">
+            <option value="easy">Easy</option>
+            <option value="medium">Medium</option>
+            <option value="hard">Hard</option>
+          </select>
+        </div>
+        <div class="cmp-field">
+          <label for="mtEqPos">Positive Marks</label>
+          <input class="cmp-input" type="number" step="0.25" min="0" id="mtEqPos" />
+        </div>
+        <div class="cmp-field">
+          <label for="mtEqNeg">Negative Marks</label>
+          <input class="cmp-input" type="number" step="0.25" min="0" id="mtEqNeg" />
+        </div>
+        <div class="cmp-field">
+          <label for="mtEqStatus">Status</label>
+          <select class="cmp-select" id="mtEqStatus">
+            <option value="published">Published</option>
+            <option value="draft">Draft</option>
+            <option value="archived">Archived</option>
+          </select>
+        </div>
+        <div class="cmp-field" style="justify-content:center;">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-top:18px;">
+            <input type="checkbox" id="mtEqMath" /> Math / LaTeX Enabled
+          </label>
+        </div>
+      </div>
+
+      <div style="border-top:1px solid var(--border-subtle);padding-top:10px;margin-bottom:10px;">
+        <h4 style="margin:0 0 8px;">Options (English &amp; हिन्दी — Tick Correct Answer)</h4>
+        <div id="mtEqOptionsWrap"></div>
+      </div>
+
+      <div class="cmp-form-grid" style="margin-bottom:10px;">
+        <div class="cmp-field">
+          <label for="mtEqExpEn">Explanation / Solution (English)</label>
+          <textarea class="cmp-textarea" id="mtEqExpEn" rows="3"></textarea>
+        </div>
+        <div class="cmp-field">
+          <label for="mtEqExpHi">Explanation / Solution (हिन्दी)</label>
+          <textarea class="cmp-textarea" id="mtEqExpHi" rows="3"></textarea>
+        </div>
+      </div>
+
+      <details style="margin-bottom:12px;">
+        <summary style="cursor:pointer;font-size:0.84rem;font-weight:700;color:var(--primary);">Advanced: Diagram URLs &amp; Bilingual Match-the-Following Tables (JSON)</summary>
+        <div class="cmp-form-grid" style="margin-top:8px;">
+          <div class="cmp-field"><label for="mtEqImg">Question Figure URL / Data URI</label><input class="cmp-input" id="mtEqImg" /></div>
+          <div class="cmp-field"><label for="mtEqSolImg">Solution Figure URL / Data URI</label><input class="cmp-input" id="mtEqSolImg" /></div>
+          <div class="cmp-field"><label for="mtEqTblEn">Table EN (JSON)</label><textarea class="cmp-textarea" id="mtEqTblEn" rows="3"></textarea></div>
+          <div class="cmp-field"><label for="mtEqTblHi">Table HI (JSON)</label><textarea class="cmp-textarea" id="mtEqTblHi" rows="3"></textarea></div>
+        </div>
+      </details>
+
+      <div style="display:flex;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border-subtle);">
+        <span id="mtEqMsg" style="font-size:0.85rem;font-weight:600;margin-right:auto;"></span>
+        <button type="button" class="cmp-btn cmp-btn-secondary" data-close-modal="mtEditSingleQModal">Cancel</button>
+        <button type="submit" class="cmp-btn cmp-btn-primary" id="mtEqSaveBtn">💾 Save Question Changes</button>
+      </div>
+    </form>
   </div>
 </div>
 

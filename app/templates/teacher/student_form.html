@@ -2,10 +2,11 @@
 {% block title %}Enroll Student — {{ cfg.INSTITUTE_NAME }}{% endblock %}
 {% block content %}
 <div class="as-page-head"><div><h1>➕ Enroll New Student</h1></div></div>
-<form method="POST" class="as-card" data-autosave-key="teacher_enroll_student">
+<form method="POST" enctype="multipart/form-data" class="as-card" data-autosave-key="teacher_enroll_student">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
   <div class="as-form-grid">
-    <div class="as-field"><label>Full Name *</label><input name="name" required value="{{ form_data.get('name', '') }}" /></div>
+    <div class="as-field"><label for="tchrStuNameEn">Full Name (English) *</label><input id="tchrStuNameEn" name="name" required value="{{ form_data.get('name', '') }}" data-auto-hi-target="tchrStuNameHi" /></div>
+    <div class="as-field"><label for="tchrStuNameHi">पूरा नाम (हिन्दी — Auto, Editable)</label><input id="tchrStuNameHi" name="name_hi" value="{{ form_data.get('name_hi', '') }}" placeholder="हिन्दी में नाम" /></div>
     <div class="as-field"><label>Username *</label><input name="username" required value="{{ form_data.get('username', '') }}" /></div>
     <div class="as-field">
       <label>Password *</label>
@@ -14,7 +15,8 @@
         <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asTchrEnrollPw', this)">👁️</button>
       </div>
     </div>
-    <div class="as-field"><label>Father's Name</label><input name="father_name" value="{{ form_data.get('father_name', '') }}" /></div>
+    <div class="as-field"><label for="tchrStuFatherEn">Father's Name (English)</label><input id="tchrStuFatherEn" name="father_name" value="{{ form_data.get('father_name', '') }}" data-auto-hi-target="tchrStuFatherHi" /></div>
+    <div class="as-field"><label for="tchrStuFatherHi">पिता का नाम (हिन्दी)</label><input id="tchrStuFatherHi" name="father_name_hi" value="{{ form_data.get('father_name_hi', '') }}" /></div>
     <div class="as-field"><label>{{ cfg.CLASS_LABEL }}</label><select id="asTchrCls" name="school_class">{% for c in class_options %}<option value="{{ c }}" {{ 'selected' if form_data.get('school_class') == c else '' }}>{{ c }}</option>{% endfor %}</select></div>
     <div class="as-field"><label>{{ cfg.GROUP_LABEL }}</label><select id="asTchrBch" name="batch">{% for b in batch_options %}<option value="{{ b }}" {{ 'selected' if form_data.get('batch') == b else '' }}>{{ b }}</option>{% endfor %}</select></div>
     <div class="as-field">
@@ -32,23 +34,25 @@
     </div>
     <div class="as-field"><label>Mobile Number (Accepts +91 / 0 / 10 digits)</label><input name="phone" data-mobile-input value="{{ form_data.get('phone', '') }}" /></div>
     <div class="as-field"><label>Email</label><input name="email" type="email" value="{{ form_data.get('email', '') }}" /></div>
-    <div class="as-field">
-      <label>Identity Document Type (Optional — Aadhaar NOT Mandatory)</label>
-      <select name="id_type">
-        {% for opt in id_types %}
-        <option value="{{ opt.value }}" {{ 'selected' if form_data.get('id_type','none') == opt.value else '' }}>{{ opt.label }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="as-field"><label>Optional ID Number (Leave Blank to Skip)</label><input name="national_id" value="{{ form_data.get('national_id', '') }}" placeholder="Optional — leave blank to skip" /></div>
   </div>
   <div style="margin:6px 0 10px;">
     <button type="button" class="as-btn as-btn-outline as-btn-sm" id="asTchrPreviewNumsBtn">🔢 Preview Next Admission &amp; Roll No</button>
     <span id="asTchrNextHint" style="margin-left:8px;font-size:0.82rem;color:#0f766e;font-weight:700;"></span>
   </div>
-  <h2 style="margin-top:16px;">Postal Address</h2>
+  <h2 style="margin-top:16px;">Postal Address &amp; Optional Upload</h2>
   {% set addr_obj = form_data %}
   {% include "layout/_address_fields.html" %}
+  <div class="as-form-grid" style="margin-top:10px;">
+    <div class="as-field">
+      <label for="tchrStuAddrHi">पता / गाँव (हिन्दी — Editable)</label>
+      <input id="tchrStuAddrHi" name="address_line_hi" value="{{ form_data.get('address_line_hi', '') }}" placeholder="जैसे: ग्राम बनवारीपुर" />
+    </div>
+    <div class="as-field">
+      <label>Optional Supporting Document (Marksheet / TC, max 1.5 MB)</label>
+      <input name="id_doc" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" />
+      <small style="color:var(--text-secondary);font-size:0.78rem;">No Aadhaar or private government ID numbers are collected.</small>
+    </div>
+  </div>
   <button type="submit" class="as-btn as-btn-primary" style="margin-top:12px;">💾 Enroll Student</button>
 </form>
 <script nonce="{{ csp_nonce }}">

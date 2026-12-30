@@ -62,6 +62,7 @@
             {{ nav_item('adm_approvals', url_for('admin.admin_admissions'), '📥', 'Approvals', ep == 'admin.admin_admissions') }}
           {% endif %}
           {{ nav_item('adm_faculty', url_for('admin.admin_faculty'), '👨‍🏫', 'Faculty', ep == 'admin.admin_faculty') }}
+          {{ nav_item('adm_docs', url_for('admin.admin_documents'), '🗂️', 'Student Documents', ep == 'admin.admin_documents') }}
           {{ nav_item('adm_idcards', url_for('admin.admin_id_cards_batch_print'), '🪪', 'Batch ID Cards', ep == 'admin.admin_id_cards_batch_print') }}
         </div>
       </div>
@@ -130,6 +131,7 @@
           {% if modules.module_admissions %}
             {{ nav_item('tch_adm', url_for('teacher.teacher_admissions'), '📥', 'Admissions', ep == 'teacher.teacher_admissions') }}
           {% endif %}
+          {{ nav_item('tch_docs', url_for('teacher.teacher_documents'), '🗂️', 'Student Documents', ep == 'teacher.teacher_documents') }}
           {% if modules.module_fees %}
             {{ nav_item('tch_fees', url_for('teacher.teacher_fees'), '💳', 'Fees & Receipts', ep == 'teacher.teacher_fees') }}
           {% endif %}

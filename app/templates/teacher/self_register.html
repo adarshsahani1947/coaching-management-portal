@@ -10,7 +10,14 @@
 <form method="POST" class="as-card" data-autosave-key="teacher_self_register">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
   <div class="as-form-grid">
-    <div class="as-field"><label>Full Name *</label><input name="full_name" required value="{{ form_data.get('full_name', '') }}" /></div>
+    <div class="as-field">
+      <label for="regTchrNameEn">Full Name (English) *</label>
+      <input id="regTchrNameEn" name="full_name" required value="{{ form_data.get('full_name', '') }}" data-auto-hi-target="regTchrNameHi" placeholder="e.g., Manoj Kumar" />
+    </div>
+    <div class="as-field">
+      <label for="regTchrNameHi">पूरा नाम (हिन्दी — Auto, Editable) <button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;" data-auto-hi-refresh="regTchrNameEn:regTchrNameHi" title="Auto-translate from English">↻</button></label>
+      <input id="regTchrNameHi" name="full_name_hi" value="{{ form_data.get('full_name_hi', '') }}" placeholder="जैसे: मनोज कुमार" />
+    </div>
     <div class="as-field"><label>Username *</label><input name="username" required value="{{ form_data.get('username', '') }}" /></div>
     <div class="as-field">
       <label>Password (min 6 chars) *</label>
@@ -24,18 +31,6 @@
       <input id="asRegTchrPhone" name="phone" data-mobile-input required value="{{ form_data.get('phone', '') }}" />
     </div>
     <div class="as-field"><label>Email</label><input id="asRegTchrEmail" name="email" type="email" value="{{ form_data.get('email', '') }}" /></div>
-    <div class="as-field">
-      <label>Identity Document Type (Optional — Aadhaar NOT Mandatory)</label>
-      <select name="id_type">
-        {% for opt in id_types %}
-        <option value="{{ opt.value }}" {{ 'selected' if form_data.get('id_type','none') == opt.value else '' }}>{{ opt.label }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="as-field">
-      <label>ID Reference Number (Optional — Leave Blank to Skip)</label>
-      <input name="national_id" value="{{ form_data.get('national_id', '') }}" placeholder="Optional — masked &amp; encrypted if provided" />
-    </div>
     <div class="as-field">
       <label>Primary Subject</label>
       {% with sp_name='subject', sp_id='asRegTchrSubWrap', sp_value=form_data.get('subject', ''), sp_required=false, sp_empty_label='-- Select Subject --', sp_can_add_api=false %}
@@ -64,6 +59,12 @@
   <h2 style="margin-top:16px;">Postal Address</h2>
   {% set addr_obj = form_data %}
   {% include "layout/_address_fields.html" %}
+  <div class="as-form-grid" style="margin-top:10px;">
+    <div class="as-field">
+      <label for="regTchrAddrHi">पता / गाँव (हिन्दी — Editable)</label>
+      <input id="regTchrAddrHi" name="address_line_hi" value="{{ form_data.get('address_line_hi', '') }}" placeholder="जैसे: ग्राम बनवारीपुर" />
+    </div>
+  </div>
   <button
     type="submit"
     id="asTchrRegSubmitBtn"
