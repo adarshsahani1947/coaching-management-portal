@@ -111,4 +111,81 @@
 
   <button type="submit" class="as-btn as-btn-primary">💾 Save Module &amp; Service Settings</button>
 </form>
+
+<!-- Configured Classes, Batches & Bilingual Coaching Info (Single Source of Truth) -->
+<form method="POST" class="as-card" style="margin-top:18px;">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="save_academic_branding" />
+  <h2 style="margin-top:0;">🎓 Configured Classes, Batches &amp; Bilingual Coaching Info</h2>
+  <p class="as-page-sub" style="margin-bottom:14px;">
+    <strong>Strict Class &amp; Batch Control:</strong> Only the Classes and Batches listed below will appear on Student Registration, Teacher Enrollment, Admin Enrollment, and Edit Request forms — enforced on both frontend and server. Leave Hindi/Hinglish fields blank to show English text.
+  </p>
+  <div class="as-form-grid">
+    <div class="as-field" style="grid-column:1 / -1;">
+      <label for="modClassOpts">Allowed Classes (comma separated) *</label>
+      <input id="modClassOpts" name="class_options" required value="{{ configured_classes_str }}" placeholder="e.g., Class 9, Class 10" />
+    </div>
+    <div class="as-field" style="grid-column:1 / -1;">
+      <label for="modBatchOpts">Allowed Batches (comma separated) *</label>
+      <input id="modBatchOpts" name="batch_options" required value="{{ configured_batches_str }}" placeholder="e.g., Morning, Evening" />
+    </div>
+    <div class="as-field">
+      <label for="modInstNameEn">Institute Short Name (English)</label>
+      <input id="modInstNameEn" name="institute_name" value="{{ cfg_en.INSTITUTE_NAME_EN }}" data-auto-hi-target="modInstNameHi" />
+    </div>
+    <div class="as-field">
+      <label for="modInstNameHi">संस्थान संक्षिप्त नाम (हिन्दी / Hinglish)</label>
+      <input id="modInstNameHi" name="institute_name_hi" value="{{ cfg_en.INSTITUTE_NAME_HI }}" placeholder="जैसे: केएम कैंपस" />
+    </div>
+    <div class="as-field">
+      <label for="modInstFullEn">Institute Full Name (English)</label>
+      <input id="modInstFullEn" name="institute_full_name" value="{{ cfg_en.INSTITUTE_FULL_NAME_EN }}" data-auto-hi-target="modInstFullHi" />
+    </div>
+    <div class="as-field">
+      <label for="modInstFullHi">संस्थान पूरा नाम (हिन्दी / Hinglish)</label>
+      <input id="modInstFullHi" name="institute_full_name_hi" value="{{ cfg_en.INSTITUTE_FULL_NAME_HI }}" placeholder="जैसे: केएम कैंपस, बनवारीपुर" />
+    </div>
+    <div class="as-field">
+      <label for="modTagEn">Tagline (English)</label>
+      <input id="modTagEn" name="institute_tagline" value="{{ cfg_en.INSTITUTE_TAGLINE_EN }}" />
+    </div>
+    <div class="as-field">
+      <label for="modTagHi">टैगलाइन (हिन्दी / Hinglish)</label>
+      <input id="modTagHi" name="institute_tagline_hi" value="{{ cfg_en.INSTITUTE_TAGLINE_HI }}" />
+    </div>
+    <div class="as-field">
+      <label for="modAddrEn">Campus Address (English)</label>
+      <input id="modAddrEn" name="institute_address" value="{{ cfg_en.INSTITUTE_ADDRESS_EN }}" />
+    </div>
+    <div class="as-field">
+      <label for="modAddrHi">कैंपस पता (हिन्दी / Hinglish)</label>
+      <input id="modAddrHi" name="institute_address_hi" value="{{ cfg_en.INSTITUTE_ADDRESS_HI }}" />
+    </div>
+    <div class="as-field">
+      <label for="modAboutEn">About Coaching (English)</label>
+      <textarea id="modAboutEn" name="about_text" rows="2">{{ cfg_en.ABOUT_TEXT_EN }}</textarea>
+    </div>
+    <div class="as-field">
+      <label for="modAboutHi">कोचिंग परिचय (हिन्दी / Hinglish)</label>
+      <textarea id="modAboutHi" name="about_text_hi" rows="2">{{ cfg_en.ABOUT_TEXT_HI }}</textarea>
+    </div>
+    <div class="as-field">
+      <label for="modCoursesEn">Courses / Exams List (comma separated — English)</label>
+      <input id="modCoursesEn" name="courses_and_exams" value="{{ cfg_en.COURSES_AND_EXAMS_EN }}" />
+    </div>
+    <div class="as-field">
+      <label for="modCoursesHi">कोर्स व परीक्षाएँ (कॉमा से अलग — हिन्दी / Hinglish)</label>
+      <input id="modCoursesHi" name="courses_and_exams_hi" value="{{ cfg_en.COURSES_AND_EXAMS_HI }}" />
+    </div>
+    <div class="as-field">
+      <label for="modHlEn">Highlights (`|` separated — English)</label>
+      <input id="modHlEn" name="portal_highlights" value="{{ cfg_en.PORTAL_HIGHLIGHTS_EN }}" placeholder="Daily Practice | Bilingual CBT | Weekly Mock Tests" />
+    </div>
+    <div class="as-field">
+      <label for="modHlHi">मुख्य विशेषताएँ (`|` से अलग — हिन्दी / Hinglish)</label>
+      <input id="modHlHi" name="portal_highlights_hi" value="{{ cfg_en.PORTAL_HIGHLIGHTS_HI }}" placeholder="रोज़ाना प्रैक्टिस | द्विभाषी CBT | साप्ताहिक मॉक टेस्ट" />
+    </div>
+  </div>
+  <button type="submit" class="as-btn as-btn-secondary" style="margin-top:12px;">💾 Save Classes, Batches &amp; Bilingual Info</button>
+</form>
 {% endblock %}

@@ -57,6 +57,9 @@
       <select name="school_class" id="asStuFormClass">
         <option value="">Select</option>
         {% for c in class_options %}<option value="{{ c }}" {{ 'selected' if student.get('school_class') == c else '' }}>{{ c }}</option>{% endfor %}
+        {% if is_edit and student.get('school_class') and student.get('school_class') not in class_options %}
+          <option value="{{ student.get('school_class') }}" selected>{{ student.get('school_class') }} (Legacy — Current)</option>
+        {% endif %}
       </select>
     </div>
     <div class="as-field">
@@ -64,6 +67,9 @@
       <select name="batch" id="asStuFormBatch">
         <option value="">Select</option>
         {% for b in batch_options %}<option value="{{ b }}" {{ 'selected' if student.get('batch') == b else '' }}>{{ b }}</option>{% endfor %}
+        {% if is_edit and student.get('batch') and student.get('batch') not in batch_options %}
+          <option value="{{ student.get('batch') }}" selected>{{ student.get('batch') }} (Legacy — Current)</option>
+        {% endif %}
       </select>
     </div>
     <div class="as-field"><label>Academic Session</label><input id="asStuFormSess" name="academic_session" value="{{ student.get('academic_session') or default_academic_session }}" /></div>

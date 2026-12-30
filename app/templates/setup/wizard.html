@@ -74,20 +74,60 @@
       <h2>🏫 Step 2: Institute Identity &amp; Academic Defaults</h2>
       <div class="cmp-form-grid">
         <div class="cmp-field">
-          <label for="suInstShort">Institute Short Name *</label>
-          <input class="cmp-input" id="suInstShort" name="institute_name" required value="{{ cfg_data.INSTITUTE_NAME or '' }}" placeholder="e.g. Bright Academy" />
+          <label for="suInstShort">Institute Short Name (English) *</label>
+          <input class="cmp-input" id="suInstShort" name="institute_name" required value="{{ cfg_data.INSTITUTE_NAME_EN or cfg_data.INSTITUTE_NAME or '' }}" data-auto-hi-target="suInstShortHi" placeholder="e.g. Bright Academy" />
         </div>
         <div class="cmp-field">
-          <label for="suInstFull">Institute Full Name *</label>
-          <input class="cmp-input" id="suInstFull" name="institute_full_name" required value="{{ cfg_data.INSTITUTE_FULL_NAME or '' }}" placeholder="e.g. Bright Future Coaching Academy" />
+          <label for="suInstShortHi" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>संस्थान का संक्षिप्त नाम (हिन्दी / Hinglish)</span><button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;flex-shrink:0;" data-auto-hi-refresh="suInstShort:suInstShortHi">↻</button></label>
+          <input class="cmp-input" id="suInstShortHi" name="institute_name_hi" value="{{ cfg_data.INSTITUTE_NAME_HI or '' }}" placeholder="जैसे: केएम कैंपस" />
         </div>
-        <div class="cmp-field" style="grid-column:1 / -1;">
-          <label for="suTagline">Tagline / Motto</label>
-          <input class="cmp-input" id="suTagline" name="institute_tagline" value="{{ cfg_data.INSTITUTE_TAGLINE or '' }}" placeholder="Excellence in Education" />
+        <div class="cmp-field">
+          <label for="suInstFull">Institute Full Name (English) *</label>
+          <input class="cmp-input" id="suInstFull" name="institute_full_name" required value="{{ cfg_data.INSTITUTE_FULL_NAME_EN or cfg_data.INSTITUTE_FULL_NAME or '' }}" data-auto-hi-target="suInstFullHi" placeholder="e.g. Bright Future Coaching Academy" />
         </div>
-        <div class="cmp-field" style="grid-column:1 / -1;">
-          <label for="suAddr">Address</label>
-          <input class="cmp-input" id="suAddr" name="institute_address" value="{{ cfg_data.INSTITUTE_ADDRESS or '' }}" placeholder="Street, Town, District, State" />
+        <div class="cmp-field">
+          <label for="suInstFullHi" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>संस्थान का पूरा नाम (हिन्दी / Hinglish)</span><button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;flex-shrink:0;" data-auto-hi-refresh="suInstFull:suInstFullHi">↻</button></label>
+          <input class="cmp-input" id="suInstFullHi" name="institute_full_name_hi" value="{{ cfg_data.INSTITUTE_FULL_NAME_HI or '' }}" placeholder="जैसे: केएम कैंपस, बनवारीपुर" />
+        </div>
+        <div class="cmp-field">
+          <label for="suTagline">Tagline / Motto (English)</label>
+          <input class="cmp-input" id="suTagline" name="institute_tagline" value="{{ cfg_data.INSTITUTE_TAGLINE_EN or cfg_data.INSTITUTE_TAGLINE or '' }}" placeholder="Excellence in Education" />
+        </div>
+        <div class="cmp-field">
+          <label for="suTaglineHi">टैगलाइन / आदर्श वाक्य (हिन्दी / Hinglish)</label>
+          <input class="cmp-input" id="suTaglineHi" name="institute_tagline_hi" value="{{ cfg_data.INSTITUTE_TAGLINE_HI or '' }}" placeholder="शिक्षा में उत्कृष्टता, प्रबंधन में पारदर्शिता" />
+        </div>
+        <div class="cmp-field">
+          <label for="suAddr">Address (English)</label>
+          <input class="cmp-input" id="suAddr" name="institute_address" value="{{ cfg_data.INSTITUTE_ADDRESS_EN or cfg_data.INSTITUTE_ADDRESS or '' }}" placeholder="Street, Town, District, State" />
+        </div>
+        <div class="cmp-field">
+          <label for="suAddrHi">पता (हिन्दी / Hinglish)</label>
+          <input class="cmp-input" id="suAddrHi" name="institute_address_hi" value="{{ cfg_data.INSTITUTE_ADDRESS_HI or '' }}" placeholder="बनवारीपुर, तेघड़ा, बेगूसराय" />
+        </div>
+        <div class="cmp-field">
+          <label for="suAbout">About Institute (English)</label>
+          <textarea class="cmp-input" id="suAbout" name="about_text" rows="2" placeholder="Short intro shown on the landing page...">{{ cfg_data.ABOUT_TEXT_EN or cfg_data.ABOUT_TEXT or '' }}</textarea>
+        </div>
+        <div class="cmp-field">
+          <label for="suAboutHi">संस्थान परिचय (हिन्दी / Hinglish)</label>
+          <textarea class="cmp-input" id="suAboutHi" name="about_text_hi" rows="2" placeholder="होम पेज पर दिखने वाला हिन्दी परिचय...">{{ cfg_data.ABOUT_TEXT_HI or '' }}</textarea>
+        </div>
+        <div class="cmp-field">
+          <label for="suCourses">Courses &amp; Exams (comma separated — English)</label>
+          <input class="cmp-input" id="suCourses" name="courses_and_exams" value="{{ cfg_data.COURSES_AND_EXAMS_EN or cfg_data.COURSES_AND_EXAMS or '' }}" placeholder="Class 9, Class 10, BSSC, BPSC" />
+        </div>
+        <div class="cmp-field">
+          <label for="suCoursesHi">कोर्स व परीक्षाएँ (कॉमा से अलग — हिन्दी / Hinglish)</label>
+          <input class="cmp-input" id="suCoursesHi" name="courses_and_exams_hi" value="{{ cfg_data.COURSES_AND_EXAMS_HI or '' }}" placeholder="कक्षा 9, कक्षा 10, BSSC, BPSC" />
+        </div>
+        <div class="cmp-field">
+          <label for="suHighlights">Highlights (`|` separated — English)</label>
+          <input class="cmp-input" id="suHighlights" name="portal_highlights" value="{{ cfg_data.PORTAL_HIGHLIGHTS_EN or cfg_data.PORTAL_HIGHLIGHTS or '' }}" placeholder="Weekly CBT Tests | Bilingual Notes | QR Admit Cards" />
+        </div>
+        <div class="cmp-field">
+          <label for="suHighlightsHi">मुख्य विशेषताएँ (`|` से अलग — हिन्दी / Hinglish)</label>
+          <input class="cmp-input" id="suHighlightsHi" name="portal_highlights_hi" value="{{ cfg_data.PORTAL_HIGHLIGHTS_HI or '' }}" placeholder="साप्ताहिक CBT टेस्ट | हिन्दी/English नोट्स | QR एडमिट कार्ड" />
         </div>
         <div class="cmp-field">
           <label for="suPhone">Office Phone</label>
@@ -117,12 +157,12 @@
           <input class="cmp-input" id="suLogo" name="institute_logo" type="file" accept="image/*" />
         </div>
         <div class="cmp-field" style="grid-column:1 / -1;">
-          <label for="suClasses">Classes / Courses (comma separated)</label>
-          <input class="cmp-input" id="suClasses" name="class_options" value="{{ cfg_data.CLASS_OPTIONS_LIST|join(', ') }}" placeholder="Class 9, Class 10, BSSC, BPSC" />
+          <label for="suClasses">Allowed Classes / Courses (comma separated — ONLY these appear in registration &amp; enrollment dropdowns)</label>
+          <input class="cmp-input" id="suClasses" name="class_options" value="{{ cfg_data.CLASS_OPTIONS_LIST|join(', ') }}" placeholder="Class 9, Class 10" />
         </div>
         <div class="cmp-field" style="grid-column:1 / -1;">
-          <label for="suBatches">Batches / Sections (comma separated)</label>
-          <input class="cmp-input" id="suBatches" name="batch_options" value="{{ cfg_data.BATCH_OPTIONS_LIST|join(', ') }}" placeholder="Morning A, Evening B" />
+          <label for="suBatches">Allowed Batches / Sections (comma separated — ONLY these appear in registration &amp; enrollment dropdowns)</label>
+          <input class="cmp-input" id="suBatches" name="batch_options" value="{{ cfg_data.BATCH_OPTIONS_LIST|join(', ') }}" placeholder="Morning, Evening" />
         </div>
       </div>
     </section>

@@ -157,23 +157,46 @@
       });
     }
 
-    var rstConfirm = document.getElementById("rstConfirmBtn");
-    if (rstConfirm && endpoints.resetConfirm) {
-      rstConfirm.addEventListener("click", function () {
-        var out = document.getElementById("rstResult");
-        postJson(endpoints.resetConfirm, {
-          new_password: document.getElementById("rstNewPw").value,
-          confirm_password: document.getElementById("rstConfirmPw").value
-        }).then(function (d) {
-          if (!d.ok) {
-            if (out) out.innerHTML = '<div class="as-alert as-alert-danger">' + esc(d.error) + "</div>";
-            return;
-          }
-          if (out) out.innerHTML = '<div class="as-alert as-alert-success">' + esc(d.message) + "</div>";
-          document.getElementById("rstStep2").style.display = "none";
-          document.getElementById("rstStep3").style.display = "none";
-        });
-      });
-    }
+        var rstConfirm = document.getElementById("rstConfirmBtn");
+        if (rstConfirm && endpoints.resetConfirm) {
+          rstConfirm.addEventListener("click", function () {
+            var out = document.getElementById("rstResult");
+            postJson(endpoints.resetConfirm, {
+              new_password: document.getElementById("rstNewPw").value,
+              confirm_password: document.getElementById("rstConfirmPw").value
+            }).then(function (d) {
+              if (!d.ok) {
+                if (out) out.innerHTML = '<div class="as-alert as-alert-danger">' + esc(d.error) + "</div>";
+                return;
+              }
+              if (out) out.innerHTML = '<div class="as-alert as-alert-success">' + esc(d.message) + "</div>";
+              document.getElementById("rstStep2").style.display = "none";
+              document.getElementById("rstStep3").style.display = "none";
+            });
+          });
+        }
+
+        // Quick QR / Token Verification form on versatile landing page
+        var qvForm = document.getElementById("quickVerifyForm");
+        if (qvForm) {
+          qvForm.addEventListener("submit", function (ev) {
+            ev.preventDefault();
+            var kindEl = document.getElementById("quickVerifyKind");
+            var tokEl = document.getElementById("quickVerifyToken");
+            var errEl = document.getElementById("quickVerifyErr");
+            var kind = kindEl ? kindEl.value : "receipt";
+            var tok = tokEl ? tokEl.value.trim() : "";
+            if (!tok || tok.length < 4 || !/^[A-Za-z0-9._-]+$/.test(tok)) {
+              if (errEl) {
+                errEl.style.display = "block";
+                errEl.textContent = "Please enter a valid verification token (letters, digits, -, _).";
+              }
+              return;
+            }
+            if (errEl) errEl.style.display = "none";
+            var base = kind === "admit" ? "/verify/admit/" : "/verify/receipt/";
+            window.location.href = base + encodeURIComponent(tok);
+          });
+        }
   });
 })();

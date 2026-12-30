@@ -17,6 +17,10 @@
   <h2>Contact &amp; Postal Address (Instant Update)</h2>
   <div class="as-form-grid">
     <div class="as-field">
+      <label>Full Name (English / हिन्दी)</label>
+      <input value="{{ student.name }}{% if student.get('name_hi') %} ({{ student.name_hi }}){% endif %}" disabled />
+    </div>
+    <div class="as-field">
       <label>Mobile Number (Accepts +91 / 0 / 10 digits)</label>
       <input name="phone" data-mobile-input value="{{ student.phone|format_mobile10 if student.phone else '' }}" />
     </div>
@@ -27,6 +31,12 @@
   </div>
   {% set addr_obj = student %}
   {% include "layout/_address_fields.html" %}
+  <div class="as-form-grid" style="margin-top:10px;">
+    <div class="as-field">
+      <label for="stuProfAddrHi">पता / गाँव (हिन्दी — Editable)</label>
+      <input id="stuProfAddrHi" name="address_line_hi" value="{{ student.get('address_line_hi', '') }}" placeholder="जैसे: ग्राम बनवारीपुर" />
+    </div>
+  </div>
   <button type="submit" class="as-btn as-btn-primary" style="margin-top:12px;">💾 Save Contact &amp; Address</button>
 </form>
 

@@ -221,6 +221,21 @@ def student_request_edit() -> Any:
         school_class = (request.form.get("school_class") or "").strip()
         batch = (request.form.get("batch") or "").strip()
         stream = (request.form.get("stream") or "").strip()
+        if school_class or batch:
+            from app.config.settings import validate_configured_class_batch
+            from app.database.schema import get_all_settings
+            school_class, batch, cb_err = validate_configured_class_batch(
+                school_class,
+                batch,
+                settings=get_all_settings(conn),
+                require_class=False,
+                require_batch=False,
+                existing_class=str(stu["school_class"] or ""),
+                existing_batch=str(stu["batch"] or ""),
+            )
+            if cb_err:
+                flash(cb_err, "danger")
+                return redirect(url_for("student.student_profile"))
         national_id, nid_err = validate_aadhaar_12(request.form.get("national_id"), required=False)
         if nid_err:
             flash(nid_err, "danger")
@@ -631,16 +646,17 @@ def student_profile() -> Any:
                 flash(p_err or addr_err, "danger")
                 return redirect(url_for("student.student_profile"))
             tbl = "pending_registrations" if is_pending else "students"
+            address_line_hi = (request.form.get("address_line_hi") if "address_line_hi" in request.form else (stu.get("address_line_hi") or "")).strip()[:200]
             conn.execute(
                 f"""
                 UPDATE {tbl} SET
-                    phone=?, email=?, address_line=?, post_office=?, police_station=?,
+                    phone=?, email=?, address_line=?, address_line_hi=?, post_office=?, police_station=?,
                     city_block=?, subdivision=?, district=?, state=?, country=?, postal_code=?
                 WHERE id=?
                 """,
                 (
                     phone or stu.get("phone", ""), email,
-                    addr["address_line"], addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
+                    addr["address_line"], address_line_hi, addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
                     addr["district"], addr["state"], addr["country"], addr["postal_code"], sid,
                 ),
             )

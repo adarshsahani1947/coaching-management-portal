@@ -314,6 +314,41 @@ def admin_modules() -> Any:
                 flash("All institute modules enabled.", "success")
                 return redirect(url_for("admin.admin_modules"))
 
+            if action == "save_academic_branding":
+                from app.config.settings import parse_csv_options
+                norm_classes = ", ".join(parse_csv_options(request.form.get("class_options") or ""))
+                norm_batches = ", ".join(parse_csv_options(request.form.get("batch_options") or ""))
+                if not norm_classes:
+                    flash("Please keep at least one configured Class (e.g., Class 9, Class 10).", "danger")
+                    return redirect(url_for("admin.admin_modules"))
+                if not norm_batches:
+                    flash("Please keep at least one configured Batch (e.g., Morning, Evening).", "danger")
+                    return redirect(url_for("admin.admin_modules"))
+                set_setting("class_options", norm_classes, updated_by=actor, conn=conn)
+                set_setting("batch_options", norm_batches, updated_by=actor, conn=conn)
+                for sk in (
+                    "institute_name",
+                    "institute_name_hi",
+                    "institute_full_name",
+                    "institute_full_name_hi",
+                    "institute_tagline",
+                    "institute_tagline_hi",
+                    "institute_address",
+                    "institute_address_hi",
+                    "about_text",
+                    "about_text_hi",
+                    "courses_and_exams",
+                    "courses_and_exams_hi",
+                    "portal_highlights",
+                    "portal_highlights_hi",
+                ):
+                    if sk in request.form:
+                        set_setting(sk, (request.form.get(sk) or "").strip(), updated_by=actor, conn=conn)
+                conn.commit()
+                log_app(f"Admin {actor} updated configured classes/batches and bilingual institute info.")
+                flash("Configured Classes, Batches & Bilingual Coaching Info saved and applied across the entire portal!", "success")
+                return redirect(url_for("admin.admin_modules"))
+
             for m in MODULE_DEFINITIONS:
                 val = "1" if request.form.get(m["key"]) == "1" else "0"
                 set_setting(m["key"], val, updated_by=actor, conn=conn)
@@ -337,7 +372,15 @@ def admin_modules() -> Any:
     finally:
         conn.close()
 
-    return render_template("admin/modules.html", settings=settings)
+    from app.config.settings import build_effective_cfg
+    eff_cfg_en, eff_cls, eff_bch = build_effective_cfg(get_institute_config(), settings, "en")
+    return render_template(
+        "admin/modules.html",
+        settings=settings,
+        cfg_en=eff_cfg_en,
+        configured_classes_str=", ".join(eff_cls),
+        configured_batches_str=", ".join(eff_bch),
+    )
 
 
 # ------------------------------------------------------------------------------
@@ -636,6 +679,20 @@ def admin_student_form(student_id: int | None = None) -> Any:
             school_class = (request.form.get("school_class") or "").strip()
             batch = (request.form.get("batch") or "").strip()
             stream = (request.form.get("stream") or "").strip()
+            from app.config.settings import validate_configured_class_batch
+            school_class, batch, cb_err = validate_configured_class_batch(
+                school_class,
+                batch,
+                settings=get_all_settings(conn),
+                cfg=cfg,
+                require_class=False,
+                require_batch=False,
+                existing_class=str(student.get("school_class") or "") if student_id else "",
+                existing_batch=str(student.get("batch") or "") if student_id else "",
+            )
+            if cb_err:
+                flash(cb_err, "danger")
+                return render_template("admin/student_form.html", student=request.form, bus_routes=bus_routes, is_edit=bool(student_id)), 400
             academic_session = (request.form.get("academic_session") or get_default_academic_session()).strip()
             admission_date = (request.form.get("admission_date") or now_in_timezone().strftime("%Y-%m-%d")).strip()
             monthly_fee = max(0.0, safe_float(request.form.get("monthly_fee"), 0.0))
@@ -1436,6 +1493,7 @@ def admin_faculty() -> Any:
             now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
             if action == "add_teacher":
                 full_name = (request.form.get("full_name") or "").strip().upper()
+                full_name_hi = (request.form.get("full_name_hi") or "").strip()[:120]
                 username = (request.form.get("username") or "").strip()
                 raw_pw = (request.form.get("password") or "").strip()
                 generated_pw = False
@@ -1460,6 +1518,7 @@ def admin_faculty() -> Any:
                 if salary < 0:
                     salary = 0.0
                 addr = normalize_address(request.form, default_country=cfg.get("DEFAULT_COUNTRY", "India"))
+                address_line_hi = (request.form.get("address_line_hi") or "").strip()[:200]
                 perms = {
                     k: (1 if request.form.get(k, "1") == "1" else 0)
                     for k, _ in TEACHER_PERMISSION_FIELDS
@@ -1472,15 +1531,15 @@ def admin_faculty() -> Any:
                     cur = conn.execute(
                         """
                         INSERT INTO teachers (
-                            username, password_hash, full_name, phone, email, national_id, subject, qualification, salary_amount,
-                            address_line, post_office, police_station, city_block, subdivision, district, state, country, postal_code,
+                            username, password_hash, full_name, full_name_hi, phone, email, national_id, subject, qualification, salary_amount,
+                            address_line, address_line_hi, post_office, police_station, city_block, subdivision, district, state, country, postal_code,
                             can_add_student, can_edit_student, can_approve_admissions, can_update_fees, can_manage_exams, can_post_notices,
                             status, approved_by, approved_at, joining_date, profile_completed, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, ?, ?, 1, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, ?, ?, 1, ?, ?)
                         """,
                         (
-                            username, hash_password(password), full_name, phone, email, national_id_enc, subject, qualification, salary,
-                            addr["address_line"], addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
+                            username, hash_password(password), full_name, full_name_hi, phone, email, national_id_enc, subject, qualification, salary,
+                            addr["address_line"], address_line_hi, addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
                             addr["district"], addr["state"], addr["country"], addr["postal_code"],
                             perms["can_add_student"], perms["can_edit_student"], perms["can_approve_admissions"],
                             perms["can_update_fees"], perms["can_manage_exams"], perms["can_post_notices"],

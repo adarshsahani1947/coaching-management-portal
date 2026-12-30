@@ -1,8 +1,8 @@
 {% extends "layout/base.html" %}
-{% block title %}{{ cfg.INSTITUTE_FULL_NAME }} — Portal Login{% endblock %}
+{% block title %}{{ cfg.INSTITUTE_FULL_NAME }} — Portal Home &amp; Login{% endblock %}
 
 {% block content %}
-<div id="portalHomeRoot" class="auth-hero-grid"
+<div id="portalHomeRoot"
      data-recover-search="{{ url_for('public.recover_id_search') }}"
      data-recover-resend="{{ url_for('public.recover_id_resend') }}"
      data-recover-verify="{{ url_for('public.recover_id_verify') }}"
@@ -10,121 +10,287 @@
      data-reset-resend="{{ url_for('public.reset_password_resend') }}"
      data-reset-verify="{{ url_for('public.reset_password_verify_otp') }}"
      data-reset-confirm="{{ url_for('public.reset_password_confirm') }}">
-  <!-- Left Hero Showcase -->
-  <section class="auth-hero-card">
-    <div style="display:flex;align-items:center;gap:14px;margin-bottom:18px;">
-      <div class="cmp-brand-badge" style="width:62px;height:62px;font-size:1.4rem;">
-        {% if cfg.LOGO_PATH %}
-          <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.remove();" />
-        {% else %}
-          {{ (cfg.INSTITUTE_NAME or 'C')[:1]|upper }}
+
+  <!-- 1. Hero Showcase + Role Sign-In Split -->
+  <div class="auth-hero-grid">
+    <section class="auth-hero-card">
+      <div class="landing-brand-row">
+        <div class="cmp-brand-badge landing-logo">
+          {% if cfg.LOGO_PATH %}
+            <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.remove();" />
+          {% else %}
+            {{ (cfg.INSTITUTE_NAME or 'C')[:1]|upper }}
+          {% endif %}
+        </div>
+        <div>
+          <div class="landing-eyebrow">
+            {{ cfg.INSTITUTE_TYPE }} &bull; {{ t('session_label', 'Session') }} {{ default_academic_session }}
+          </div>
+          <h1>{{ cfg.INSTITUTE_FULL_NAME }}</h1>
+          <div class="landing-tagline">{{ cfg.INSTITUTE_TAGLINE }}</div>
+        </div>
+      </div>
+
+      {% if cfg.ABOUT_TEXT %}
+        <p class="landing-about">{{ cfg.ABOUT_TEXT }}</p>
+      {% endif %}
+
+      {% if cfg.HIGHLIGHTS_LIST %}
+      <div class="auth-feature-list">
+        {% for hl in cfg.HIGHLIGHTS_LIST[:4] %}
+        <div class="auth-feature-chip">✦ {{ hl }}</div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="auth-feature-list">
+        <div class="auth-feature-chip">🎯 {{ t('bilingual_cbt', 'Bilingual CBT Exams') }}</div>
+        <div class="auth-feature-chip">🪪 {{ t('unique_adm_id', 'Unique 5/6-Digit Adm IDs') }}</div>
+        <div class="auth-feature-chip">📷 {{ t('qr_admit', 'QR Verified Admit Cards') }}</div>
+        <div class="auth-feature-chip">🔒 {{ t('privacy_first', 'Privacy-First Portal') }}</div>
+      </div>
+      {% endif %}
+
+      <!-- Live Configured Classes & Batches Strip -->
+      {% if class_options %}
+      <div class="landing-pill-strip">
+        <span class="landing-pill-lbl">Active {{ cfg.CLASS_LABEL }}es:</span>
+        {% for c in class_options[:8] %}
+          <span class="landing-pill">{{ c }}</span>
+        {% endfor %}
+        {% if class_options|length > 8 %}
+          <span class="landing-pill">+{{ class_options|length - 8 }} more</span>
         {% endif %}
       </div>
-      <div>
-        <div style="font-size:0.74rem;text-transform:uppercase;letter-spacing:0.08em;color:rgba(255,255,255,0.78);font-weight:700;">
-          {{ cfg.INSTITUTE_TYPE }} &bull; Session {{ default_academic_session }}
+      {% endif %}
+
+      <!-- Prominent Guest Examination Portal CTA -->
+      <div class="auth-guest-banner">
+        <div>
+          <div style="font-weight:800;font-size:0.98rem;">📝 Guest Examination Portal</div>
+          <div style="font-size:0.82rem;color:rgba(255,255,255,0.88);">Attempt CBT mock tests using your 5- or 6-digit Admission No &amp; DOB — or as a Walk-In Guest!</div>
         </div>
-        <h1 style="margin:2px 0 0;font-size:1.65rem;">{{ cfg.INSTITUTE_FULL_NAME }}</h1>
-        <div style="color:rgba(255,255,255,0.88);font-size:0.88rem;font-weight:600;">{{ cfg.INSTITUTE_TAGLINE }}</div>
+        <a class="cmp-btn cmp-btn-mint" href="{{ url_for('mocktest.guest_exam_entry') }}">Enter Exam Portal →</a>
       </div>
-    </div>
 
-    {% if cfg.ABOUT_TEXT %}
-      <p style="margin:0 0 16px;">{{ cfg.ABOUT_TEXT }}</p>
-    {% endif %}
-
-    <div class="auth-feature-list">
-      <div class="auth-feature-chip">🎯 Bilingual CBT Exams</div>
-      <div class="auth-feature-chip">🪪 5-Digit Admission IDs</div>
-      <div class="auth-feature-chip">📷 QR Verified Admit Cards</div>
-      <div class="auth-feature-chip">🔒 Role-Isolated Security</div>
-    </div>
-
-    <!-- Prominent Guest Examination Portal CTA -->
-    <div class="auth-guest-banner">
-      <div>
-        <div style="font-weight:800;font-size:0.98rem;">📝 Guest Examination Portal</div>
-        <div style="font-size:0.82rem;color:rgba(255,255,255,0.85);">Attempt CBT mock tests using your 5-digit Admission No &amp; DOB — or as a Walk-In Guest!</div>
+      <div class="landing-cta-row">
+        {% if modules.module_admissions and settings.student_registration_open %}
+          <a class="cmp-btn landing-cta-white" href="{{ url_for('public.student_register_step1') }}">🎓 New Student Admission</a>
+        {% endif %}
+        {% if modules.module_admissions and settings.teacher_registration_open %}
+          <a class="cmp-btn landing-cta-glass" href="{{ url_for('public.teacher_self_register') }}">👨‍🏫 Faculty Registration</a>
+        {% endif %}
+        <a class="cmp-btn landing-cta-glass" href="{{ url_for('mocktest.public_catalog') }}">Browse Mock Tests</a>
       </div>
-      <a class="cmp-btn cmp-btn-mint" href="{{ url_for('mocktest.guest_exam_entry') }}">Enter Exam Portal →</a>
-    </div>
+    </section>
 
-    <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:18px;">
-      {% if modules.module_admissions and settings.student_registration_open %}
-        <a class="cmp-btn" style="background:#ffffff;color:#4722c9;" href="{{ url_for('public.student_register_step1') }}">🎓 New Student Admission</a>
+    <!-- Right Sign-In Card -->
+    <section class="auth-login-card" id="loginCard">
+      <h2 style="margin:0 0 4px;font-size:1.35rem;">Sign In to {{ cfg.INSTITUTE_NAME }}</h2>
+      <p style="margin:0 0 16px;color:var(--text-secondary);font-size:0.85rem;">
+        Select your workspace role. Sessions auto-sign-out after {{ inactivity_timeout_sec // 60 }} mins of inactivity.
+      </p>
+
+      <div class="as-role-tabs" role="tablist">
+        <button type="button" class="as-role-tab {{ 'is-active' if selected_role == 'student' else '' }}" data-role-tab="student">Student</button>
+        <button type="button" class="as-role-tab {{ 'is-active' if selected_role == 'teacher' else '' }}" data-role-tab="teacher">Faculty</button>
+        <button type="button" class="as-role-tab {{ 'is-active' if selected_role == 'admin' else '' }}" data-role-tab="admin">Admin</button>
+      </div>
+
+      {% if lockout_remaining_sec and lockout_remaining_sec > 0 %}
+      <div class="as-alert as-alert-warning"
+           data-lockout-seconds="{{ lockout_remaining_sec }}"
+           data-lockout-form="asLoginForm"
+           style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <span>⏳ Too many attempts. Please wait:</span>
+        <strong class="tabular-nums" data-lockout-timer style="font-size:1.05rem;">{{ "%02d:%02d"|format(lockout_remaining_sec // 60, lockout_remaining_sec % 60) }}</strong>
+      </div>
       {% endif %}
-      {% if modules.module_admissions and settings.teacher_registration_open %}
-        <a class="cmp-btn" style="background:rgba(255,255,255,0.18);color:#fff;border-color:rgba(255,255,255,0.35);" href="{{ url_for('public.teacher_self_register') }}">👨‍🏫 Faculty Registration</a>
-      {% endif %}
-      <a class="cmp-btn" style="background:rgba(255,255,255,0.18);color:#fff;border-color:rgba(255,255,255,0.35);" href="{{ url_for('mocktest.public_catalog') }}">Browse Mock Tests</a>
-    </div>
 
-    {% if public_notices %}
-    <div style="margin-top:22px;padding-top:16px;border-top:1px solid rgba(255,255,255,0.18);">
-      <div style="font-size:0.78rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:8px;color:rgba(255,255,255,0.82);">📢 Latest Announcements</div>
-      {% for n in public_notices[:3] %}
-      <div style="padding:10px 12px;border-radius:var(--radius-sm);background:rgba(255,255,255,0.12);margin-bottom:8px;">
-        <div style="font-weight:700;font-size:0.87rem;">{{ n.title }}</div>
-        <div style="font-size:0.8rem;color:rgba(255,255,255,0.82);">{{ n.message }}</div>
-      </div>
-      {% endfor %}
-    </div>
-    {% endif %}
-  </section>
+      <form method="POST" action="{{ url_for('public.portal_home') }}" id="asLoginForm">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="role" id="asLoginRole" value="{{ selected_role }}" />
+        {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}" />{% endif %}
 
-  <!-- Right Sign-In Card -->
-  <section class="auth-login-card">
-    <h2 style="margin:0 0 4px;font-size:1.35rem;">Sign In to {{ cfg.INSTITUTE_NAME }}</h2>
-    <p style="margin:0 0 16px;color:var(--text-secondary);font-size:0.85rem;">
-      Select your workspace role. Sessions auto-sign-out after {{ inactivity_timeout_sec // 60 }} mins of inactivity.
-    </p>
+        <div class="cmp-field">
+          <label for="loginUsername">Username / Email / Mobile / Admission No</label>
+          <input id="loginUsername" name="username" type="text" class="cmp-input" required autocomplete="username" placeholder="e.g., 26351 or 261000" />
+        </div>
 
-    <div class="as-role-tabs" role="tablist">
-      <button type="button" class="as-role-tab {{ 'is-active' if selected_role == 'student' else '' }}" data-role-tab="student">Student</button>
-      <button type="button" class="as-role-tab {{ 'is-active' if selected_role == 'teacher' else '' }}" data-role-tab="teacher">Faculty</button>
-      <button type="button" class="as-role-tab {{ 'is-active' if selected_role == 'admin' else '' }}" data-role-tab="admin">Admin</button>
-    </div>
+        <div class="cmp-field">
+          <label for="loginPassword">Password</label>
+          <div class="as-pw-wrap">
+            <input id="loginPassword" name="password" type="password" class="cmp-input" required autocomplete="current-password" placeholder="Enter your password" />
+            <button type="button" class="as-pw-eye" onclick="CMPUI.togglePassword('loginPassword', this)" aria-label="Toggle password visibility">👁</button>
+          </div>
+        </div>
 
-    {% if lockout_remaining_sec and lockout_remaining_sec > 0 %}
-    <div class="as-alert as-alert-warning"
-         data-lockout-seconds="{{ lockout_remaining_sec }}"
-         data-lockout-form="asLoginForm"
-         style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
-      <span>⏳ Too many attempts. Please wait:</span>
-      <strong class="tabular-nums" data-lockout-timer style="font-size:1.05rem;">{{ "%02d:%02d"|format(lockout_remaining_sec // 60, lockout_remaining_sec % 60) }}</strong>
-    </div>
-    {% endif %}
+        <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-lg" style="width:100%;margin-top:8px;">Sign In →</button>
+      </form>
 
-    <form method="POST" action="{{ url_for('public.portal_home') }}" id="asLoginForm">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-      <input type="hidden" name="role" id="asLoginRole" value="{{ selected_role }}" />
-      {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}" />{% endif %}
-
-      <div class="cmp-field">
-        <label for="loginUsername">Username / Email / Mobile / Admission No</label>
-        <input id="loginUsername" name="username" type="text" class="cmp-input" required autocomplete="username" placeholder="e.g., 26351 or username" />
-      </div>
-
-      <div class="cmp-field">
-        <label for="loginPassword">Password</label>
-        <div class="as-pw-wrap">
-          <input id="loginPassword" name="password" type="password" class="cmp-input" required autocomplete="current-password" placeholder="Enter your password" />
-          <button type="button" class="as-pw-eye" onclick="CMPUI.togglePassword('loginPassword', this)" aria-label="Toggle password visibility">👁</button>
+      <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border-subtle);">
+        <div style="font-size:0.76rem;font-weight:700;color:var(--text-muted);margin-bottom:10px;">Account Recovery &amp; Tools</div>
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" data-open-modal="asRecoverIdModal">Recover User ID</button>
+          <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" data-open-modal="asResetPwModal">Reset Password</button>
+          <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ url_for('developer.developer_login') }}">Developer</a>
         </div>
       </div>
+    </section>
+  </div>
 
-      <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-lg" style="width:100%;margin-top:8px;">Sign In →</button>
-    </form>
+  <!-- 2. Versatile Quick Portal Services Grid (DB-driven) -->
+  <section class="landing-section">
+    <div class="landing-services-grid">
+      <div class="landing-service-card">
+        <div class="landing-service-icon">🎯</div>
+        <h3>Online CBT Practice</h3>
+        <p>
+          {% if public_cbt_count > 0 %}
+            <strong>{{ public_cbt_count }}</strong> published mock test{{ '' if public_cbt_count == 1 else 's' }} ready in English &amp; Hindi with timer, palette &amp; solutions.
+          {% else %}
+            Attempt bilingual mock tests with server-synced timers, question palette &amp; instant score analysis.
+          {% endif %}
+        </p>
+        <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.public_catalog') }}">Explore Tests →</a>
+      </div>
 
-    <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border-subtle);">
-      <div style="font-size:0.76rem;font-weight:700;color:var(--text-muted);margin-bottom:10px;">Account Recovery &amp; Tools</div>
-      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-        <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" data-open-modal="asRecoverIdModal">Recover User ID</button>
-        <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" data-open-modal="asResetPwModal">Reset Password</button>
-        <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ url_for('developer.developer_login') }}">Developer</a>
+      <div class="landing-service-card">
+        <div class="landing-service-icon">🎓</div>
+        <h3>Online Admissions</h3>
+        <p>
+          Register online with automatic Hindi name transliteration — zero Aadhaar required.
+          {% if class_options %}
+            Open for: <strong>{{ class_options[:4]|join(', ') }}</strong>{% if class_options|length > 4 %}…{% endif %}.
+          {% endif %}
+        </p>
+        {% if modules.module_admissions and settings.student_registration_open %}
+          <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('public.student_register_step1') }}">Apply Now →</a>
+        {% else %}
+          <span class="as-badge as-badge-warning">Admissions Closed</span>
+        {% endif %}
+      </div>
+
+      <div class="landing-service-card">
+        <div class="landing-service-icon">📷</div>
+        <h3>Instant QR / Token Verifier</h3>
+        <form id="quickVerifyForm" class="landing-qv-form" autocomplete="off">
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <select id="quickVerifyKind" class="cmp-select" aria-label="Document type" style="width:100%;">
+              <option value="receipt">Fee Receipt</option>
+              <option value="admit">Admit Card</option>
+            </select>
+            <input id="quickVerifyToken" type="text" class="cmp-input" placeholder="Paste verification token" aria-label="Verification token" style="width:100%;" />
+          </div>
+          <div id="quickVerifyErr" style="display:none;color:var(--danger, #dc2626);font-size:0.75rem;margin-top:4px;"></div>
+          <button type="submit" class="cmp-btn cmp-btn-secondary cmp-btn-sm" style="margin-top:8px;width:100%;">Verify Receipt / Admit Card</button>
+        </form>
+      </div>
+
+      <div class="landing-service-card">
+        <div class="landing-service-icon">🌐</div>
+        <h3>Hindi / Hinglish &amp; Theme</h3>
+        <p>Switch the entire portal between English and natural Hindi/Hinglish anytime — Light &amp; Dark modes included.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          {% set _cur_home = request.full_path.rstrip('?') %}
+          <a class="cmp-btn {{ 'cmp-btn-primary' if lang != 'hi' else 'cmp-btn-outline' }} cmp-btn-sm" href="{{ url_for('switch_language', lang_code='en', next=_cur_home) }}">English</a>
+          <a class="cmp-btn {{ 'cmp-btn-primary' if lang == 'hi' else 'cmp-btn-outline' }} cmp-btn-sm" href="{{ url_for('switch_language', lang_code='hi', next=_cur_home) }}">हिन्दी / Hinglish</a>
+        </div>
       </div>
     </div>
   </section>
+
+  <!-- 3. Programs, Featured Public Mock Tests & Announcements -->
+  <section class="landing-section landing-split-2">
+    <div class="cmp-card landing-panel">
+      <div class="landing-panel-head">
+        <h2>📚 Programs &amp; Featured Mock Tests</h2>
+        <a href="{{ url_for('mocktest.public_catalog') }}" class="landing-more-link">All Tests →</a>
+      </div>
+
+      {% if class_options or batch_options or cfg.COURSES_LIST %}
+      <div style="margin-bottom:14px;">
+        {% if class_options %}
+        <div class="landing-meta-row">
+          <strong>{{ cfg.CLASS_LABEL }}es:</strong>
+          <div class="landing-chip-wrap">
+            {% for c in class_options %}<span class="as-badge as-badge-info">{{ c }}</span>{% endfor %}
+          </div>
+        </div>
+        {% endif %}
+        {% if batch_options %}
+        <div class="landing-meta-row" style="margin-top:8px;">
+          <strong>{{ cfg.GROUP_LABEL }}es:</strong>
+          <div class="landing-chip-wrap">
+            {% for b in batch_options %}<span class="as-badge as-badge-sky">{{ b }}</span>{% endfor %}
+          </div>
+        </div>
+        {% endif %}
+        {% if cfg.COURSES_LIST %}
+        <div class="landing-meta-row" style="margin-top:8px;">
+          <strong>{{ t('courses_and_exams', 'Courses & Exams') }}:</strong>
+          <div class="landing-chip-wrap">
+            {% for cr in cfg.COURSES_LIST %}<span class="as-badge as-badge-success">{{ cr }}</span>{% endfor %}
+          </div>
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
+
+      {% if featured_tests %}
+      <div class="landing-test-list">
+        {% for ft in featured_tests %}
+        <div class="landing-test-item">
+          <div>
+            <strong>{{ ft.title }}</strong>
+            <div style="font-size:0.78rem;color:var(--text-secondary);">
+              {{ ft.subject or 'General' }} &bull; {{ ft.total_questions or 0 }} Qs &bull; {{ ft.total_marks or 0 }} Marks &bull; {{ ((ft.duration_sec or 3600) // 60) }} min
+            </div>
+          </div>
+          <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('mocktest.guest_exam_entry') }}">Start →</a>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p style="margin:0;color:var(--text-secondary);font-size:0.86rem;">No public mock tests published yet. Check back soon or contact the institute desk.</p>
+      {% endif %}
+    </div>
+
+    <div class="cmp-card landing-panel">
+      <div class="landing-panel-head">
+        <h2>📢 Latest Announcements</h2>
+      </div>
+      {% if public_notices %}
+      <div class="landing-notice-list">
+        {% for n in public_notices[:4] %}
+        <article class="landing-notice-item">
+          <div style="font-weight:700;font-size:0.9rem;">{{ n.title }}</div>
+          <div style="font-size:0.83rem;color:var(--text-secondary);margin-top:2px;">{{ n.message }}</div>
+        </article>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p style="margin:0;color:var(--text-secondary);font-size:0.86rem;">No public notices right now. Enrolled students &amp; faculty can sign in to view internal updates.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <!-- 4. Campus Contact & Information Strip -->
+  {% if cfg.INSTITUTE_ADDRESS or cfg.INSTITUTE_PHONE or cfg.INSTITUTE_EMAIL or cfg.INSTITUTE_WEBSITE %}
+  <section class="landing-contact-strip">
+    {% if cfg.INSTITUTE_ADDRESS %}
+      <div><strong>📍 Campus Address:</strong> {{ cfg.INSTITUTE_ADDRESS }}</div>
+    {% endif %}
+    {% if cfg.INSTITUTE_PHONE %}
+      <div><strong>📞 Phone:</strong> {{ cfg.INSTITUTE_PHONE }}</div>
+    {% endif %}
+    {% if cfg.INSTITUTE_EMAIL %}
+      <div><strong>✉️ Email:</strong> {{ cfg.INSTITUTE_EMAIL }}</div>
+    {% endif %}
+    {% if cfg.INSTITUTE_WEBSITE %}
+      <div><strong>🌐 Website:</strong> {{ cfg.INSTITUTE_WEBSITE }}</div>
+    {% endif %}
+  </section>
+  {% endif %}
 </div>
 
 <!-- 1. Recover Login ID Modal -->
@@ -143,7 +309,7 @@
     </div>
     <div class="cmp-field">
       <label for="recQuery">Registered Email, 10-Digit Mobile, or Admission No</label>
-      <input id="recQuery" type="text" class="cmp-input" placeholder="e.g., email@example.com or 00001" />
+      <input id="recQuery" type="text" class="cmp-input" placeholder="e.g., email@example.com or 26001" />
     </div>
     <div class="cmp-field">
       <label for="recChannel">OTP Channel</label>

@@ -94,11 +94,15 @@ DEFAULT_INSTITUTE_CONFIG: Dict[str, Any] = {
     "SUITE_NAME": "Coaching Management Portal",
     "AUTHOR_NAME": "Adarsh Sahani",
     "INSTITUTE_NAME": "My Institute",
+    "INSTITUTE_NAME_HI": "",
     "INSTITUTE_FULL_NAME": "Your Institute Full Name",
+    "INSTITUTE_FULL_NAME_HI": "",
     "INSTITUTE_SHORT_TAG": "Global Multi-Role Academic Management Portal",
     "INSTITUTE_TYPE": "Academic & Competitive Institute",
     "INSTITUTE_TAGLINE": "Excellence in Education, Transparency in Management",
+    "INSTITUTE_TAGLINE_HI": "",
     "INSTITUTE_ADDRESS": "",
+    "INSTITUTE_ADDRESS_HI": "",
     "INSTITUTE_LOCATION": "",
     "INSTITUTE_PHONE": "",
     "INSTITUTE_EMAIL": "",
@@ -115,8 +119,11 @@ DEFAULT_INSTITUTE_CONFIG: Dict[str, Any] = {
     "THEME_BANNER_TEXT": "#0c4a6e",
     "ABOUT_TITLE": "About Institute",
     "ABOUT_TEXT": "Powered by Coaching Management Portal.",
+    "ABOUT_TEXT_HI": "",
     "COURSES_AND_EXAMS": "",
+    "COURSES_AND_EXAMS_HI": "",
     "PORTAL_HIGHLIGHTS": "",
+    "PORTAL_HIGHLIGHTS_HI": "",
     "CURRENCY_SYMBOL": "₹",
     "CURRENCY_CODE": "INR",
     "CURRENCY_PDF_PREFIX": "INR",
@@ -452,3 +459,177 @@ def get_default_module_flags() -> Dict[str, bool]:
     """Return default module flags from `config/institute.cfg`."""
     cfg = get_institute_config()
     return {m["key"]: bool(cfg.get(m["cfg_key"], True)) for m in MODULE_DEFINITIONS}
+
+
+def parse_csv_options(raw: Any) -> List[str]:
+    """Split comma/newline-separated options, trim, and deduplicate case-insensitively."""
+    if isinstance(raw, (list, tuple)):
+        parts = [str(x).strip() for x in raw]
+    else:
+        txt = str(raw or "").replace("\r", ",").replace("\n", ",")
+        parts = [p.strip() for p in txt.split(",")]
+    seen = set()
+    out: List[str] = []
+    for p in parts:
+        if not p:
+            continue
+        k = p.lower()
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(p)
+    return out
+
+
+def get_configured_class_options(
+    settings: Optional[Dict[str, Any]] = None,
+    cfg: Optional[Dict[str, Any]] = None,
+) -> List[str]:
+    """Return ONLY the Admin-configured class options (DB `institute_settings` overrides `institute.cfg`)."""
+    st = settings or {}
+    if "class_options" in st and str(st.get("class_options") or "").strip():
+        return parse_csv_options(st.get("class_options"))
+    c = cfg or get_institute_config()
+    return parse_csv_options(c.get("CLASS_OPTIONS_LIST") or c.get("CLASS_OPTIONS") or "")
+
+
+def get_configured_batch_options(
+    settings: Optional[Dict[str, Any]] = None,
+    cfg: Optional[Dict[str, Any]] = None,
+) -> List[str]:
+    """Return ONLY the Admin-configured batch options (DB `institute_settings` overrides `institute.cfg`)."""
+    st = settings or {}
+    if "batch_options" in st and str(st.get("batch_options") or "").strip():
+        return parse_csv_options(st.get("batch_options"))
+    c = cfg or get_institute_config()
+    return parse_csv_options(c.get("BATCH_OPTIONS_LIST") or c.get("BATCH_OPTIONS") or "")
+
+
+def validate_configured_class_batch(
+    school_class: str,
+    batch: str,
+    *,
+    settings: Optional[Dict[str, Any]] = None,
+    cfg: Optional[Dict[str, Any]] = None,
+    require_class: bool = False,
+    require_batch: bool = False,
+    existing_class: str = "",
+    existing_batch: str = "",
+) -> Tuple[str, str, Optional[str]]:
+    """
+    Validate submitted class & batch strictly against Admin's configured lists.
+    Returns `(canonical_class, canonical_batch, error_message)`.
+    Preserves an unchanged `existing_class`/`existing_batch` when editing legacy records.
+    """
+    st = settings or {}
+    c = cfg or get_institute_config()
+    allowed_classes = get_configured_class_options(st, c)
+    allowed_batches = get_configured_batch_options(st, c)
+    cls_map = {x.lower(): x for x in allowed_classes}
+    bch_map = {x.lower(): x for x in allowed_batches}
+    cls_lbl = str(c.get("CLASS_LABEL") or "Class")
+    grp_lbl = str(c.get("GROUP_LABEL") or "Batch")
+
+    sc = (school_class or "").strip()
+    sb = (batch or "").strip()
+
+    if sc:
+        if sc.lower() in cls_map:
+            sc = cls_map[sc.lower()]
+        elif existing_class and sc.lower() == existing_class.strip().lower():
+            sc = existing_class.strip()
+        elif allowed_classes:
+            return sc, sb, f"Invalid {cls_lbl} '{sc}'. Allowed {cls_lbl} options: {', '.join(allowed_classes)}."
+    elif require_class and allowed_classes:
+        return sc, sb, f"Please select a configured {cls_lbl} ({', '.join(allowed_classes)})."
+
+    if sb:
+        if sb.lower() in bch_map:
+            sb = bch_map[sb.lower()]
+        elif existing_batch and sb.lower() == existing_batch.strip().lower():
+            sb = existing_batch.strip()
+        elif allowed_batches:
+            return sc, sb, f"Invalid {grp_lbl} '{sb}'. Allowed {grp_lbl} options: {', '.join(allowed_batches)}."
+    elif require_batch and allowed_batches:
+        return sc, sb, f"Please select a configured {grp_lbl} ({', '.join(allowed_batches)})."
+
+    return sc, sb, None
+
+
+def build_effective_cfg(
+    cfg: Optional[Dict[str, Any]],
+    settings: Optional[Dict[str, Any]],
+    lang: str = "en",
+) -> Tuple[Dict[str, Any], List[str], List[str]]:
+    """
+    Merge DB `institute_settings` over `config/institute.cfg` and optionally overlay
+    bilingual Hindi/Hinglish coaching details when `lang == 'hi'`.
+    """
+    eff = dict(cfg or get_institute_config())
+    st = settings or {}
+    overlay_map = (
+        ("institute_name", "INSTITUTE_NAME"),
+        ("institute_name_hi", "INSTITUTE_NAME_HI"),
+        ("institute_full_name", "INSTITUTE_FULL_NAME"),
+        ("institute_full_name_hi", "INSTITUTE_FULL_NAME_HI"),
+        ("institute_tagline", "INSTITUTE_TAGLINE"),
+        ("institute_tagline_hi", "INSTITUTE_TAGLINE_HI"),
+        ("institute_address", "INSTITUTE_ADDRESS"),
+        ("institute_address_hi", "INSTITUTE_ADDRESS_HI"),
+        ("institute_phone", "INSTITUTE_PHONE"),
+        ("institute_email", "INSTITUTE_EMAIL"),
+        ("institute_website", "INSTITUTE_WEBSITE"),
+        ("about_text", "ABOUT_TEXT"),
+        ("about_text_hi", "ABOUT_TEXT_HI"),
+        ("courses_and_exams", "COURSES_AND_EXAMS"),
+        ("courses_and_exams_hi", "COURSES_AND_EXAMS_HI"),
+        ("portal_highlights", "PORTAL_HIGHLIGHTS"),
+        ("portal_highlights_hi", "PORTAL_HIGHLIGHTS_HI"),
+        ("currency_symbol", "CURRENCY_SYMBOL"),
+    )
+    for db_k, cfg_k in overlay_map:
+        val = st.get(db_k)
+        if val is not None and str(val).strip() != "":
+            eff[cfg_k] = str(val).strip()
+
+    eff_classes = get_configured_class_options(st, eff)
+    eff_batches = get_configured_batch_options(st, eff)
+    eff["CLASS_OPTIONS_LIST"] = eff_classes
+    eff["BATCH_OPTIONS_LIST"] = eff_batches
+    eff["CLASS_OPTIONS"] = ", ".join(eff_classes)
+    eff["BATCH_OPTIONS"] = ", ".join(eff_batches)
+    eff["COURSES_LIST"] = parse_csv_options(eff.get("COURSES_AND_EXAMS", ""))
+    eff["HIGHLIGHTS_LIST"] = [h.strip() for h in str(eff.get("PORTAL_HIGHLIGHTS", "")).split("|") if h.strip()]
+
+    # Preserve English originals for Admin editing forms
+    for base_k in (
+        "INSTITUTE_NAME",
+        "INSTITUTE_FULL_NAME",
+        "INSTITUTE_TAGLINE",
+        "INSTITUTE_ADDRESS",
+        "ABOUT_TEXT",
+        "COURSES_AND_EXAMS",
+        "PORTAL_HIGHLIGHTS",
+    ):
+        eff[f"{base_k}_EN"] = str(eff.get(base_k) or "")
+
+    # Overlay Hindi/Hinglish text when active language is `hi`
+    if str(lang or "en").strip().lower()[:2] == "hi":
+        for base_k in (
+            "INSTITUTE_NAME",
+            "INSTITUTE_FULL_NAME",
+            "INSTITUTE_TAGLINE",
+            "INSTITUTE_ADDRESS",
+            "ABOUT_TEXT",
+            "COURSES_AND_EXAMS",
+            "PORTAL_HIGHLIGHTS",
+        ):
+            hi_val = str(eff.get(f"{base_k}_HI") or "").strip()
+            if hi_val:
+                eff[base_k] = hi_val
+        if str(eff.get("COURSES_AND_EXAMS_HI") or "").strip():
+            eff["COURSES_LIST"] = parse_csv_options(eff["COURSES_AND_EXAMS_HI"])
+        if str(eff.get("PORTAL_HIGHLIGHTS_HI") or "").strip():
+            eff["HIGHLIGHTS_LIST"] = [h.strip() for h in str(eff["PORTAL_HIGHLIGHTS_HI"]).split("|") if h.strip()]
+
+    return eff, eff_classes, eff_batches

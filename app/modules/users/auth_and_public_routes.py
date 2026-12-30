@@ -350,12 +350,41 @@ def portal_home() -> Any:
         next_url = ""
     lock_until = float(session.pop("login_lockout_until", 0) or 0)
     lock_rem = max(0, min(120, int(lock_until - time.time()))) if lock_until > time.time() else 0
+
+    # Real DB-driven landing page stats & featured public mock tests (safe fallbacks)
+    public_cbt_count = 0
+    featured_tests: List[Dict[str, Any]] = []
+    try:
+        from exam_system.database.connection import get_exam_db_connection
+        ec = get_exam_db_connection()
+        try:
+            row_cnt = ec.execute(
+                "SELECT COUNT(*) FROM mock_tests WHERE LOWER(COALESCE(status,'')) = 'published' AND COALESCE(allow_guest, 1) = 1"
+            ).fetchone()
+            public_cbt_count = int(row_cnt[0] if row_cnt else 0)
+            ft_rows = ec.execute(
+                """
+                SELECT id, title, subject, test_type, total_questions, total_marks, duration_sec
+                FROM mock_tests
+                WHERE LOWER(COALESCE(status,'')) = 'published' AND COALESCE(allow_guest, 1) = 1
+                ORDER BY id DESC LIMIT 3
+                """
+            ).fetchall()
+            featured_tests = [dict(r) for r in ft_rows]
+        finally:
+            ec.close()
+    except Exception:
+        public_cbt_count = 0
+        featured_tests = []
+
     return render_template(
         "public/portal_home.html",
         selected_role=role,
         pending_takeover=pending_takeover,
         next_url=next_url,
         lockout_remaining_sec=lock_rem,
+        public_cbt_count=public_cbt_count,
+        featured_tests=featured_tests,
     )
 
 
@@ -1106,6 +1135,18 @@ def student_register_step1() -> Any:
         school_class = (request.form.get("school_class") or "").strip()
         batch = (request.form.get("batch") or "").strip()
         stream = (request.form.get("stream") or "").strip()
+
+        from app.config.settings import validate_configured_class_batch
+        school_class, batch, cb_err = validate_configured_class_batch(
+            school_class,
+            batch,
+            settings=settings,
+            require_class=True,
+            require_batch=True,
+        )
+        if cb_err:
+            flash(cb_err, "danger")
+            return render_template("student/register_step1.html", form_data=request.form), 400
 
         if not name or not username or len(password) < 6 or p_err:
             flash(p_err or "Name, username, and password (min 6 characters) are required.", "danger")

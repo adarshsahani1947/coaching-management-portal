@@ -803,6 +803,18 @@ def teacher_student_enroll() -> Any:
             father_name_hi = (request.form.get("father_name_hi") or "").strip()[:120]
             school_class = (request.form.get("school_class") or "").strip()
             batch = (request.form.get("batch") or "").strip()
+            from app.config.settings import validate_configured_class_batch
+            school_class, batch, cb_err = validate_configured_class_batch(
+                school_class,
+                batch,
+                settings=get_all_settings(conn),
+                cfg=cfg,
+                require_class=True,
+                require_batch=True,
+            )
+            if cb_err:
+                flash(cb_err, "danger")
+                return render_template("teacher/student_form.html", form_data=request.form), 400
             gender = (request.form.get("gender") or "").strip()
             phone, p_err = validate_phone(request.form.get("phone"), required=False)
             national_id, nid_err = validate_aadhaar_12(request.form.get("national_id"), required=False)

@@ -97,11 +97,21 @@ def _write_institute_cfg_atomic(values: Dict[str, Any]) -> Tuple[bool, str]:
     ]
     ordered_keys = [
         "INSTITUTE_NAME",
+        "INSTITUTE_NAME_HI",
         "INSTITUTE_FULL_NAME",
+        "INSTITUTE_FULL_NAME_HI",
         "INSTITUTE_TAGLINE",
+        "INSTITUTE_TAGLINE_HI",
         "INSTITUTE_ADDRESS",
+        "INSTITUTE_ADDRESS_HI",
         "INSTITUTE_PHONE",
         "INSTITUTE_EMAIL",
+        "ABOUT_TEXT",
+        "ABOUT_TEXT_HI",
+        "COURSES_AND_EXAMS",
+        "COURSES_AND_EXAMS_HI",
+        "PORTAL_HIGHLIGHTS",
+        "PORTAL_HIGHLIGHTS_HI",
         "DEFAULT_ACADEMIC_SESSION",
         "DEFAULT_LANGUAGE",
         "CURRENCY_SYMBOL",
@@ -167,9 +177,19 @@ def _apply_setup_submission(*, is_authenticated_admin: bool) -> Tuple[bool, str,
         return False, "Missing setup form data.", 400
 
     inst_name = " ".join(str(data.get("institute_name") or data.get("short_name") or "").strip().split())[:80]
+    inst_name_hi = " ".join(str(data.get("institute_name_hi") or "").strip().split())[:100]
     inst_full = " ".join(str(data.get("institute_full_name") or data.get("full_name") or inst_name).strip().split())[:140]
+    inst_full_hi = " ".join(str(data.get("institute_full_name_hi") or "").strip().split())[:180]
     tagline = " ".join(str(data.get("institute_tagline") or data.get("tagline") or "").strip().split())[:180]
+    tagline_hi = " ".join(str(data.get("institute_tagline_hi") or "").strip().split())[:220]
     inst_addr = " ".join(str(data.get("institute_address") or data.get("address") or "").strip().split())[:240]
+    inst_addr_hi = " ".join(str(data.get("institute_address_hi") or "").strip().split())[:280]
+    about_text = str(data.get("about_text") or "").strip()[:600]
+    about_text_hi = str(data.get("about_text_hi") or "").strip()[:800]
+    courses_en = str(data.get("courses_and_exams") or "").strip()[:400]
+    courses_hi = str(data.get("courses_and_exams_hi") or "").strip()[:500]
+    highlights_en = str(data.get("portal_highlights") or "").strip()[:500]
+    highlights_hi = str(data.get("portal_highlights_hi") or "").strip()[:600]
     inst_phone = str(data.get("institute_phone") or "").strip()[:30]
     inst_email = str(data.get("institute_email") or "").strip().lower()[:120]
     acad_session = str(data.get("academic_session") or "2026-27").strip()[:24]
@@ -278,21 +298,34 @@ def _apply_setup_submission(*, is_authenticated_admin: bool) -> Tuple[bool, str,
         # Persist institute & appearance settings in Main DB
         db_settings = {
             "institute_name": inst_name,
+            "institute_name_hi": inst_name_hi,
             "institute_full_name": inst_full,
+            "institute_full_name_hi": inst_full_hi,
             "institute_tagline": tagline,
+            "institute_tagline_hi": tagline_hi,
             "institute_address": inst_addr,
+            "institute_address_hi": inst_addr_hi,
             "institute_phone": inst_phone,
             "institute_email": inst_email,
+            "about_text": about_text,
+            "about_text_hi": about_text_hi,
+            "courses_and_exams": courses_en,
+            "courses_and_exams_hi": courses_hi,
+            "portal_highlights": highlights_en,
+            "portal_highlights_hi": highlights_hi,
             "default_academic_session": acad_session,
             "default_language": default_lang,
             "currency_symbol": currency_sym,
             "theme_mode": theme_mode,
             "theme_preset": theme_preset,
         }
-        if class_opts:
-            db_settings["class_options"] = class_opts
-        if batch_opts:
-            db_settings["batch_options"] = batch_opts
+        from app.config.settings import parse_csv_options
+        norm_classes = ", ".join(parse_csv_options(class_opts))
+        norm_batches = ", ".join(parse_csv_options(batch_opts))
+        if norm_classes:
+            db_settings["class_options"] = norm_classes
+        if norm_batches:
+            db_settings["batch_options"] = norm_batches
         if stream_opts:
             db_settings["stream_options"] = stream_opts
         for k, v in db_settings.items():
@@ -329,16 +362,26 @@ def _apply_setup_submission(*, is_authenticated_admin: bool) -> Tuple[bool, str,
 
     _write_institute_cfg_atomic({
         "INSTITUTE_NAME": inst_name,
+        "INSTITUTE_NAME_HI": inst_name_hi,
         "INSTITUTE_FULL_NAME": inst_full,
+        "INSTITUTE_FULL_NAME_HI": inst_full_hi,
         "INSTITUTE_TAGLINE": tagline,
+        "INSTITUTE_TAGLINE_HI": tagline_hi,
         "INSTITUTE_ADDRESS": inst_addr,
+        "INSTITUTE_ADDRESS_HI": inst_addr_hi,
         "INSTITUTE_PHONE": inst_phone,
         "INSTITUTE_EMAIL": inst_email,
+        "ABOUT_TEXT": about_text,
+        "ABOUT_TEXT_HI": about_text_hi,
+        "COURSES_AND_EXAMS": courses_en,
+        "COURSES_AND_EXAMS_HI": courses_hi,
+        "PORTAL_HIGHLIGHTS": highlights_en,
+        "PORTAL_HIGHLIGHTS_HI": highlights_hi,
         "DEFAULT_ACADEMIC_SESSION": acad_session,
         "DEFAULT_LANGUAGE": default_lang,
         "CURRENCY_SYMBOL": currency_sym,
-        "CLASS_OPTIONS": class_opts,
-        "BATCH_OPTIONS": batch_opts,
+        "CLASS_OPTIONS": norm_classes or class_opts,
+        "BATCH_OPTIONS": norm_batches or batch_opts,
         "STREAM_OPTIONS": stream_opts,
         "THEME_MODE": theme_mode,
         "THEME_PRESET": theme_preset,
@@ -378,12 +421,15 @@ def public_setup_wizard() -> Any:
         if ok:
             return redirect(url_for("public.portal_home", role="admin"))
 
+    from app.config.settings import build_effective_cfg
+    from app.database.schema import get_all_settings
+    eff_cfg_data, _, _ = build_effective_cfg(get_institute_config(), get_all_settings(), "en")
     return render_template(
         "setup/wizard.html",
         is_admin_mode=False,
         setup_status=status,
         admin={},
-        cfg_data=get_institute_config(),
+        cfg_data=eff_cfg_data,
         module_flags=get_module_flags(),
         module_defs=MODULE_DEFINITIONS,
     )
@@ -407,12 +453,15 @@ def admin_setup_wizard() -> Any:
     finally:
         conn.close()
 
+    from app.config.settings import build_effective_cfg
+    from app.database.schema import get_all_settings
+    eff_cfg_data, _, _ = build_effective_cfg(get_institute_config(), get_all_settings(), "en")
     return render_template(
         "setup/wizard.html",
         is_admin_mode=True,
         setup_status=get_setup_status(),
         admin=dict(adm) if adm else {},
-        cfg_data=get_institute_config(),
+        cfg_data=eff_cfg_data,
         module_flags=get_module_flags(),
         module_defs=MODULE_DEFINITIONS,
     )

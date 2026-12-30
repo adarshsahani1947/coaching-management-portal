@@ -107,5 +107,11 @@
   "invalid_credentials": "अमान्य उपयोगकर्ता नाम या पासवर्ड।",
   "validation_error": "कृपया हाइलाइट किए गए फ़ील्ड की जाँच करें।",
   "version": "संस्करण",
-  "installer_title": "प्रथम-बार प्लेटफ़ॉर्म स्थापना"
+  "installer_title": "प्रथम-बार प्लेटफ़ॉर्म स्थापना",
+  "session_label": "सत्र",
+  "bilingual_cbt": "द्विभाषी CBT परीक्षाएँ",
+  "unique_adm_id": "यूनिक 5/6-अंक प्रवेश संख्या",
+  "qr_admit": "QR सत्यापित एडमिट कार्ड",
+  "privacy_first": "गोपनीयता-सुरक्षित पोर्टल",
+  "courses_and_exams": "कोर्स व परीक्षाएँ"
 }

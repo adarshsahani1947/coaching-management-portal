@@ -28,7 +28,7 @@
     vinay: 'विनय', vinod: 'विनोद', vivek: 'विवेक', vishal: 'विशाल', mohammad: 'मोहम्मद',
     md: 'मो.', ali: 'अली', khan: 'खान', ansari: 'अंसारी', alam: 'आलम',
     banwaripur: 'बनवारीपुर', begusarai: 'बेगूसराय', teghra: 'तेघड़ा', patna: 'पटना',
-    gaya: 'गया', bihar: 'बिहार', india: 'इंडिया', bharat: 'भारत', bachhwara: 'बछवाड़ा',
+    gaya: 'गया', bihar: 'बिहार', india: 'भारत', bharat: 'भारत', bachhwara: 'बछवाड़ा',
     bhagwanpur: 'भगवानपुर', mansoorchak: 'मंसूरचक', muzaffarpur: 'मुजफ्फरपुर',
     darbhanga: 'दरभंगा', samastipur: 'समस्तीपुर', barauni: 'बरौनी', village: 'ग्राम',
     ward: 'वार्ड', post: 'पोस्ट', road: 'रोड', nagar: 'नगर', chowk: 'चौक',
@@ -130,7 +130,19 @@
   }
 
   function bindAutoHindi() {
-    document.querySelectorAll('[data-auto-hi-target]').forEach(function (src) {
+      // Auto-link standard postal address village field -> Hindi address input if present
+      var addrEn = document.getElementById('addrLine');
+      if (addrEn && !addrEn.getAttribute('data-auto-hi-target')) {
+        var addrCandidates = ['regStuAddrHi', 'admStuAddrHi', 'tchrStuAddrHi', 'regTchrAddrHi', 'admFacAddrHi'];
+        for (var ai = 0; ai < addrCandidates.length; ai++) {
+          if (document.getElementById(addrCandidates[ai])) {
+            addrEn.setAttribute('data-auto-hi-target', addrCandidates[ai]);
+            break;
+          }
+        }
+      }
+
+      document.querySelectorAll('[data-auto-hi-target]').forEach(function (src) {
       if (src.dataset.hiBound === '1') return;
       src.dataset.hiBound = '1';
       var dstId = src.getAttribute('data-auto-hi-target');

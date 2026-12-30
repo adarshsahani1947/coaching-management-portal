@@ -107,5 +107,11 @@
   "invalid_credentials": "Invalid username or password.",
   "validation_error": "Please check the highlighted fields and try again.",
   "version": "Version",
-  "installer_title": "First-Time Platform Installation"
+  "installer_title": "First-Time Platform Installation",
+  "session_label": "Session",
+  "bilingual_cbt": "Bilingual CBT Exams",
+  "unique_adm_id": "Unique 5/6-Digit Adm IDs",
+  "qr_admit": "QR Verified Admit Cards",
+  "privacy_first": "Privacy-First Portal",
+  "courses_and_exams": "Courses & Exams"
 }

@@ -495,9 +495,11 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                 ver = APP_VERSION
             return url_for("static", filename=filename, v=ver)
 
+        from app.config.settings import build_effective_cfg
         from app.modules.setup.setup_wizard_routes import get_setup_status
+        eff_cfg, eff_classes, eff_batches = build_effective_cfg(cfg, settings, cur_lang)
         return {
-            "cfg": cfg,
+            "cfg": eff_cfg,
             "settings": settings,
             "modules": modules,
             "feature_flags": get_feature_bool_map(),
@@ -513,12 +515,12 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
             "default_geo": DEFAULT_GEO,
             "geo_cascade_json": get_geo_cascade_json(),
             "principal_signature_path": str(settings.get("principal_signature_path") or ""),
-            "class_options": cfg.get("CLASS_OPTIONS_LIST", []),
-            "batch_options": cfg.get("BATCH_OPTIONS_LIST", []),
-            "stream_options": cfg.get("STREAM_OPTIONS_LIST", []),
+            "class_options": eff_classes,
+            "batch_options": eff_batches,
+            "stream_options": eff_cfg.get("STREAM_OPTIONS_LIST", []),
             "subject_options": cached_subjects,
-            "currency_symbol": cfg.get("CURRENCY_SYMBOL", "₹"),
-            "postal_code_label": cfg.get("POSTAL_CODE_LABEL", "PIN / Postal Code"),
+            "currency_symbol": eff_cfg.get("CURRENCY_SYMBOL", "₹"),
+            "postal_code_label": eff_cfg.get("POSTAL_CODE_LABEL", "PIN / Postal Code"),
             "default_academic_session": get_default_academic_session(),
             "today_iso": now.strftime("%Y-%m-%d"),
             "server_date_str": now.strftime("%d %b %Y"),

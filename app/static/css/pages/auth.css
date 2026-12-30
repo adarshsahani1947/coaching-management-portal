@@ -69,14 +69,97 @@
   flex-wrap: wrap;
 }
 
+/* Versatile Landing Page Sections */
+.landing-brand-row { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+.landing-logo { width: 62px; height: 62px; font-size: 1.4rem; flex-shrink: 0; }
+.landing-eyebrow { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em; color: rgba(255, 255, 255, 0.8); font-weight: 700; }
+.landing-brand-row h1 { margin: 2px 0 0; font-size: 1.65rem; }
+.landing-tagline { color: rgba(255, 255, 255, 0.9); font-size: 0.88rem; font-weight: 600; }
+.landing-about { margin: 0 0 14px; }
+.landing-pill-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+.landing-pill-lbl { font-size: 0.76rem; font-weight: 700; color: rgba(255, 255, 255, 0.85); }
+.landing-pill { padding: 3px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.2); border: 1px solid rgba(255, 255, 255, 0.3); color: #fff; font-size: 0.74rem; font-weight: 700; }
+.landing-cta-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.landing-cta-white { background: #ffffff; color: #4722c9; }
+.landing-cta-glass { background: rgba(255, 255, 255, 0.18); color: #fff; border-color: rgba(255, 255, 255, 0.35); }
+
+.landing-section { margin-top: 24px; }
+.landing-services-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+.landing-service-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.landing-service-icon { font-size: 1.55rem; line-height: 1; }
+.landing-service-card h3 { margin: 2px 0 0; font-size: 1.02rem; }
+.landing-service-card p { margin: 0; font-size: 0.84rem; color: var(--text-secondary); flex: 1; }
+.landing-qv-form { margin-top: 4px; }
+
+.landing-split-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr);
+  gap: 20px;
+}
+.landing-panel { padding: 22px; }
+.landing-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.landing-panel-head h2 { margin: 0; font-size: 1.12rem; }
+.landing-more-link { font-size: 0.82rem; font-weight: 700; color: var(--primary); text-decoration: none; }
+.landing-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.84rem; }
+.landing-chip-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.landing-test-list, .landing-notice-list { display: flex; flex-direction: column; gap: 10px; }
+.landing-test-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-subtle);
+}
+.landing-notice-item {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-alt);
+  border-left: 3px solid var(--primary);
+}
+.landing-contact-strip {
+  margin-top: 22px;
+  padding: 14px 20px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 28px;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 1100px) {
+  .landing-services-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @media (max-width: 900px) {
-  .auth-hero-grid { grid-template-columns: 1fr; }
+  .auth-hero-grid, .landing-split-2 { grid-template-columns: 1fr; }
   .auth-hero-card { padding: 24px; }
   .auth-feature-list { grid-template-columns: 1fr; }
   .auth-login-card { padding: 22px; }
 }
 
 @media (max-width: 540px) {
+  .landing-services-grid { grid-template-columns: 1fr; }
+  .landing-test-item { flex-direction: column; align-items: flex-start; }
   .cmp-public-sub { display: none !important; }
   .cmp-public-brand-text { white-space: nowrap; font-size: 0.94rem; }
   .cmp-public-topbar { gap: 8px; padding: 10px 12px !important; }

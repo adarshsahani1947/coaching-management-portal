@@ -33,7 +33,8 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
     <input type="hidden" name="action" value="add_teacher" />
     <div class="as-form-grid">
-      <div class="as-field"><label>Full Name *</label><input name="full_name" required /></div>
+      <div class="as-field"><label for="admFacNameEn">Full Name (English) *</label><input id="admFacNameEn" name="full_name" required data-auto-hi-target="admFacNameHi" /></div>
+      <div class="as-field"><label for="admFacNameHi" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>पूरा नाम (हिन्दी — Auto, Editable)</span><button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;flex-shrink:0;" data-auto-hi-refresh="admFacNameEn:admFacNameHi" title="Auto-translate from English">↻</button></label><input id="admFacNameHi" name="full_name_hi" placeholder="हिन्दी में नाम" /></div>
       <div class="as-field"><label>Username *</label><input name="username" required /></div>
       <div class="as-field">
         <label>Password *</label>
@@ -51,7 +52,6 @@
       <div class="as-field"><label>Qualification</label><input name="qualification" placeholder="e.g. M.Sc, B.Ed" /></div>
       <div class="as-field"><label>Mobile (Global &rarr; 10 digits)</label><input name="phone" /></div>
       <div class="as-field"><label>Email</label><input name="email" type="email" /></div>
-      <div class="as-field"><label>Aadhaar / 12-Digit ID</label><input name="national_id" /></div>
       <div class="as-field"><label>Monthly Salary ({{ currency_symbol }})</label><input name="salary_amount" type="number" step="0.01" value="0" /></div>
       <div class="as-field">
         <label>Class Teacher {{ cfg.CLASS_LABEL }} (Optional)</label>
@@ -64,6 +64,12 @@
     </div>
     <div style="margin-top:10px;">
       {% with addr={} %}{% include "layout/_address_fields.html" %}{% endwith %}
+      <div class="as-form-grid" style="margin-top:8px;">
+        <div class="as-field">
+          <label for="admFacAddrHi">पता / गाँव (हिन्दी — Editable)</label>
+          <input id="admFacAddrHi" name="address_line_hi" placeholder="जैसे: ग्राम बनवारीपुर" />
+        </div>
+      </div>
     </div>
     <div class="as-field" style="margin-top:8px;">
       <label>Initial Access Permissions</label>
