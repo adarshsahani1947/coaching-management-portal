@@ -1,128 +1,110 @@
-# Setup & Deployment Guide (Non-IT Friendly)
+# Setup & Multi-Host Deployment Guide
 
-This guide walks you step by step through installing, starting, and launching the **Coaching Management Portal** on your own computer **or** on the web (PythonAnywhere), with **no coding required**.
-
----
-
-## Part 1 — Running on Your Own Computer (Windows / Mac / Linux)
-
-### Step 1: Install Python
-- Install **Python 3.10, 3.11, or 3.12** from [python.org](https://www.python.org/downloads/).
-- On Windows, be sure to tick **"Add Python to PATH"** during installation.
-
-### Step 2: Open a Terminal in the Portal Folder
-- **Windows:** Open the portal folder in File Explorer, click the address bar, type `cmd`, and press **Enter**.
-- **Mac / Linux:** Open Terminal and navigate to the portal folder.
-
-### Step 3: Install Required Packages (One Time Only)
-```bash
-pip install -r requirements.txt
-```
-
-### Step 4: Run the Helper Setup Script
-```bash
-python install.py
-```
-This prepares the `config/` and `storage/` folders safely without overwriting existing data.
-
-### Step 5: Start the Portal
-```bash
-python main.py
-```
-Leave the black terminal window open while using the portal, and open your web browser to:
-```text
-http://127.0.0.1:5000
-```
+This guide explains how to clone, configure, and launch the **Coaching Management Portal** on **any** hosting platform using one interactive script: **`python3 install.py`**.
 
 ---
 
-## Part 2 — First-Time Web Setup Wizard (No Config Editing!)
+## Prerequisites
 
-When you open the portal for the very first time on a fresh database, you are automatically redirected to **`/setup`**.
-
-Follow the 4 guided steps right inside your browser:
-
-1. **Admin Account** — Choose your permanent **Admin Username**, **Full Name**, and a **strong password** (at least 8 characters; common words like `admin123` or `password` are blocked for your safety).
-2. **Institute Details** — Enter your coaching center's short name, full name, tagline, address, phone number, email, currency symbol, and academic session (e.g., `2026-27`).
-3. **Theme & Modules** — Pick your brand color preset, Light or Dark mode, and switch individual modules on or off (Fees, Attendance, Offline Exams, Online CBT Mock Tests, Admissions, QR Scanner, AI Assistant, etc.).
-4. **Review & Launch** — Double-check your summary and click **Launch Portal**.
-
-### Updating Settings Later
-- Once first-time setup is finished, `/setup` locks automatically so outsiders can never touch it.
-- Anytime you want to change institute details, branding, theme, or Admin credentials later, log in as **Admin** and click **Setup Wizard** in the left sidebar (`/admin/setup`) or visit **Profile** (`/admin/profile`).
-- Changing your Admin username or password always requires entering your **current password** for protection.
+- **Python 3.10, 3.11, or 3.12** ([python.org](https://www.python.org/downloads/) — on Windows, tick *"Add Python to PATH"*).
+- **Git** (or download & unzip the repository).
 
 ---
 
-## Part 3 — Hosting Online with PythonAnywhere
+## Universal Quick Setup (Works Everywhere)
 
-1. Upload this portal folder to your PythonAnywhere account (via **Files** or `git clone`).
-2. Open a **Bash console** on PythonAnywhere and run:
-   ```bash
-   cd ~/coaching-management-portal
-   pip3 install --user -r requirements.txt
-   python3 install.py
+After cloning the repository on your computer, Linux VPS, PythonAnywhere, or cloud container, run just **one command**:
+
+```bash
+git clone https://github.com/adarshsahani1947/coaching-management-portal.git
+cd coaching-management-portal
+python3 install.py
+```
+
+### What `install.py` Guides You Through
+At every prompt, `install.py` shows an **example** and a **default** value. Type **`b`** at any prompt (or inside any OTP sub-menu) to go back and change an earlier answer.
+
+1. **Dependencies Check**: Detects any missing packages from `requirements.txt` and offers to install them automatically.
+2. **Hosting Platform & Runtime**: Choose **Local Computer**, **PythonAnywhere**, **Linux VPS**, or **Docker / Cloud PaaS**.
+3. **Institute Identity & Localization**: Institute name, tagline, address, phone, email, language (`en`/`hi`), currency, timezone, academic session, allowed Classes, Batches, and admission number format.
+4. **Security Keys & Session Policy**: Auto-generates strong random `FLASK_SECRET_KEY`, `MASTER_KEY`, and `AS_DATA_ENCRYPTION_KEY` (or lets you provide your own), plus inactivity timeout and login lockout limits.
+5. **Admin & Developer Accounts**: Seed your initial Admin account immediately or defer Admin creation to the browser **First-Time Setup Wizard (`/setup`)**.
+6. **OTP Delivery Setup (Strict 6-Digit, 10-Minute Temporary TTL)**:
+   - **Test OTP Mode**: Prompts for an exact 6-digit numeric code (e.g. `123456`; rejects letters or wrong lengths with a clear error).
+   - **Email OTP (SMTP)**: Presets for Gmail (App Password), Zoho, Outlook, or Custom SMTP.
+   - **SMS Gateway**: Branching setup for **Fast2SMS**, **Twilio**, or **Custom HTTPS Webhook**.
+   - **Both Email + SMS** or **Configure Later**.
+   - Press `b` inside any provider's prompts to return to the OTP delivery menu and choose a different method.
+7. **Databases, External Exam Media & Optional AI**: Paths for Main DB (`storage/as_institute.sqlite3`), Exam DB (`storage/as_exams.sqlite3`), external exam media directory (`storage/exam_media/`), and optional VidyaAI LLM provider (built-in Wikipedia/Math works with zero API key).
+8. **Review & Jump-to-Edit Summary**: Inspect all sections (secrets masked), type `1`–`6` to edit any section, or press `s` to write `config/institute.cfg`, `config/secrets.cfg`, and `.env` (permissions `0600`), initialize both databases cleanly with zero test data, and print exact launch commands for your platform.
+
+> Need to change OTP delivery, SMTP credentials, or branding later? Run:
+> ```bash
+> python3 install.py --reconfigure
+> ```
+
+---
+
+## Platform-Specific Launch Steps
+
+### 1. Local Computer (Windows / macOS / Linux)
+```bash
+python3 main.py          # Windows: python main.py
+```
+Open `http://127.0.0.1:5000` in your browser.
+
+### 2. PythonAnywhere
+1. Open a PythonAnywhere **Bash console**, clone the repo, and run `python3 install.py` (choose option **2. PythonAnywhere**).
+2. In the **Web** tab → **Add a new web app → Manual configuration → Python 3.10** (or matching Python version — no virtualenv required):
+   - **Source code:** `/home/<your-username>/coaching-management-portal`
+   - **Working directory:** `/home/<your-username>/coaching-management-portal`
+   - **Static files:** URL `/static/` → Directory `/home/<your-username>/coaching-management-portal/app/static`
+   - **Force HTTPS:** Enabled
+3. Replace the **WSGI configuration file** with:
+   ```python
+   import os, sys
+   path = '/home/<your-username>/coaching-management-portal'
+   if path not in sys.path:
+       sys.path.insert(0, path)
+   os.environ['AS_ENV'] = 'production'
+   from wsgi import application
    ```
-3. In the **Web** tab:
-   - Click **Add a new web app → Manual configuration → Python 3.10** (or 3.11 / 3.12 — no virtualenv is required).
-   - Set **Source code** and **Working directory** to your portal folder (e.g., `/home/<your-username>/coaching-management-portal`).
-   - Click the **WSGI configuration file** link, delete its sample lines, and paste:
-     ```python
-     import sys
-     path = '/home/<your-username>/coaching-management-portal'
-     if path not in sys.path:
-         sys.path.insert(0, path)
-     from wsgi import application
-     ```
-   - Under **Static files**, add:
-     - **URL:** `/static/`
-     - **Directory:** `/home/<your-username>/coaching-management-portal/app/static`
-   - Turn on **Force HTTPS** under Security.
-4. Click the green **Reload** button and visit `https://<your-username>.pythonanywhere.com`. The **First-Time Web Setup Wizard** opens right away!
+4. Click **Reload** and open `https://<your-username>.pythonanywhere.com`.
+
+### 3. Linux Server / VPS (Ubuntu / Debian + Gunicorn + Nginx)
+```bash
+pip3 install gunicorn
+gunicorn -w 2 -b 0.0.0.0:8000 wsgi:application
+```
+Place Nginx or Caddy in front with TLS/HTTPS proxying to `127.0.0.1:8000`, and manage Gunicorn via a `systemd` service unit.
+
+### 4. Docker / Cloud PaaS (Render / Railway / Fly.io)
+- **Start command:** `gunicorn -w 2 -b 0.0.0.0:${PORT:-8000} wsgi:application`
+- **Persistent volumes:** Mount persistent storage on `storage/` (databases + `exam_media/` + uploads) and `config/` (or supply secrets via platform environment variables).
 
 ---
 
-## Part 4 — Optional Email, SMS & AI Settings (`config/secrets.cfg`)
+## Non-Interactive & Automation Flags
 
-Everything works out of the box without editing any file. If you later want real OTP emails, SMS, or an external AI model:
-
-1. Copy `config/secrets.example.cfg` to `config/secrets.cfg` (or create it if needed; `install.py` prepares the folder).
-2. Fill in only the optional keys you have:
-   - **Email (SMTP):** host, port, username, password, sender address.
-   - **AI Assistant:** optional `AI_API_KEY`, `AI_API_BASE_URL`, and `AI_MODEL` (built-in Wikipedia/math/portal helper works without any key).
-   - **Security Key:** set `AS_DATA_ENCRYPTION_KEY` as an environment variable in production so encrypted fields always stay readable across restarts.
-3. Restart/Reload the portal.
-
-> **Never share `config/secrets.cfg` or `.secret_key` with anyone.**
-
----
-
-## Part 5 — Backups & Data Safety
-
-All your data lives in two safe database files plus uploaded photos/documents inside the `storage/` folder.
-
-- **Take a backup (recommended every week):**
-  ```bash
-  python scripts/backup_database.py
-  ```
-  Save the created backup `.zip` file to Google Drive, a USB drive, or another computer.
-- **Check database health:**
-  ```bash
-  python scripts/check_database_integrity.py
-  ```
-- **Restore from a backup:**
-  ```bash
-  python scripts/restore_database.py path/to/your_backup.zip
-  ```
+```bash
+python3 install.py --check                       # Check Python, packages, configs & DBs
+python3 install.py --reconfigure                 # Edit existing setup interactively
+python3 install.py --install-deps                # Auto-install requirements.txt first
+python3 install.py --non-interactive --hosting local \
+  --centre-name "My Academy" --admin-username admin \
+  --admin-password "StrongPassword!2026" \
+  --otp-mode test --test-otp 123456
+```
 
 ---
 
-## Part 6 — Quick Troubleshooting
+## Backups, Exam Media Migration & Health Checks
 
-| Problem | Easy Fix |
+| Task | Command |
 |---|---|
-| Portal doesn't start (`ModuleNotFoundError`) | Run `pip install -r requirements.txt` again inside the same Python environment. |
-| Browser says `/setup` is locked | First-time setup is already done. Log in as **Admin** at `/` and open **Setup Wizard** (`/admin/setup`). |
-| Forgot Admin password | Use **Reset Password** on the login page (if email/SMS OTP is configured), or contact your **Developer** login account. |
-| Charts or styles look old after an update | Press `Ctrl + Shift + R` (or hard-refresh on mobile) to reload cached CSS/JS. |
-| Printed page cuts off or looks zoomed out | Set Paper Size to **A4**, Margins to **Default/Minimum**, and turn **Headers & Footers OFF** in the browser print dialog. |
+| Take rolling backup ZIP | `python3 scripts/backup_database.py --keep 14` |
+| Verify DB integrity | `python3 scripts/check_database_integrity.py` |
+| Restore backup ZIP | `python3 scripts/restore_database.py path/to/backup.zip` |
+| Move legacy inline exam images out of SQLite into `storage/exam_media/` & `VACUUM` | `python3 scripts/migrate_exam_media_to_files.py` |
+
+> **Security:** Never commit or share `config/secrets.cfg`, `.env`, or `.secret_key`. All three are excluded in `.gitignore`.

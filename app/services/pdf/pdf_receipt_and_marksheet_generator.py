@@ -507,13 +507,11 @@ def build_candidate_receipts_pdf(
 
     if lay in ("1", "1up"):
         per_page = 1
-        banner_tag = "STUDENT COPY  |  COMPACT HALF-PAGE SAVER RECEIPT"
     elif lay in ("3", "3up"):
         per_page = 3
-        banner_tag = "STUDENT COPY  |  A4 3-UP PAPER-SAVING RECEIPT"
     else:
         per_page = 2
-        banner_tag = "STUDENT COPY  |  A4 2-UP PAPER-SAVING RECEIPT"
+    banner_tag = "STUDENT COPY  |  OFFICIAL FEE RECEIPT"
 
     page_streams: List[bytes] = []
     for start in range(0, max(1, len(fee_rows)), per_page):
@@ -544,7 +542,7 @@ def build_candidate_receipts_pdf(
             cut_y = y_top - c_h - 14.0
             ops.extend([
                 f"0.7 w [5 4] 0 d 0.50 0.60 0.70 RG 28 {cut_y:.1f} m 567 {cut_y:.1f} l S [] 0 d",
-                f"0.42 0.52 0.62 rg BT /F1 7.0 Tf 168 {cut_y - 9.0:.1f} Td (--- Tear / Cut Here  |  Remaining blank sheet reusable for next print ---) Tj ET",
+                f"0.42 0.52 0.62 rg BT /F1 7.0 Tf 268 {cut_y - 9.0:.1f} Td (--- Cut Here ---) Tj ET",
             ])
         elif per_page == 3:
             slot_tops = [824.0, 550.0, 276.0]
@@ -571,7 +569,7 @@ def build_candidate_receipts_pdf(
                     cy = cut_ys[idx]
                     ops.extend([
                         f"0.7 w [5 4] 0 d 0.50 0.60 0.70 RG 28 {cy:.1f} m 567 {cy:.1f} l S [] 0 d",
-                        f"0.42 0.52 0.62 rg BT /F1 6.8 Tf 218 {cy - 8.5:.1f} Td (--- Cut Here | Student Copy (3-up A4) ---) Tj ET",
+                        f"0.42 0.52 0.62 rg BT /F1 6.8 Tf 268 {cy - 8.5:.1f} Td (--- Cut Here ---) Tj ET",
                     ])
         else:
             slot_tops = [820.0, 404.0]
@@ -597,13 +595,13 @@ def build_candidate_receipts_pdf(
                     cy = 421.0
                     ops.extend([
                         f"0.7 w [5 4] 0 d 0.50 0.60 0.70 RG 28 {cy:.1f} m 567 {cy:.1f} l S [] 0 d",
-                        f"0.42 0.52 0.62 rg BT /F1 7.0 Tf 216 {cy - 8.5:.1f} Td (--- Cut Here | Student Copy (2-up A4) ---) Tj ET",
+                        f"0.42 0.52 0.62 rg BT /F1 7.0 Tf 268 {cy - 8.5:.1f} Td (--- Cut Here ---) Tj ET",
                     ])
                 elif idx == 0 and len(chunk) == 1:
                     cy = slot_tops[0] - c_h - 14.0
                     ops.extend([
                         f"0.7 w [5 4] 0 d 0.50 0.60 0.70 RG 28 {cy:.1f} m 567 {cy:.1f} l S [] 0 d",
-                        f"0.42 0.52 0.62 rg BT /F1 7.0 Tf 168 {cy - 9.0:.1f} Td (--- Tear / Cut Here  |  Remaining blank sheet reusable for next print ---) Tj ET",
+                        f"0.42 0.52 0.62 rg BT /F1 7.0 Tf 268 {cy - 9.0:.1f} Td (--- Cut Here ---) Tj ET",
                     ])
 
         page_streams.append("\n".join(ops).encode("latin-1", errors="replace"))
@@ -619,8 +617,8 @@ def build_combined_student_and_office_pdf(
 ) -> bytes:
     """
     Build a single A4 page containing BOTH:
-      - Top half: STUDENT COPY (official fee receipt, compact height)
-      - Bottom half: OFFICE COPY (accounting copy, compact height)
+      - Top half: STUDENT COPY (official fee receipt)
+      - Bottom half: OFFICE COPY (accounting copy)
     Generated dynamically from SQLite on demand; embeds collector signature if uploaded.
     """
     info = cfg or get_institute_config()
@@ -648,7 +646,7 @@ def build_combined_student_and_office_pdf(
     )
     ops.extend([
         "0.7 w [5 4] 0 d 0.50 0.60 0.70 RG 28 421.0 m 567 421.0 l S [] 0 d",
-        "0.42 0.52 0.62 rg BT /F1 7.0 Tf 202 412.5 Td (--- Cut Here | Top: Student Copy  |  Bottom: Office Copy ---) Tj ET",
+        "0.42 0.52 0.62 rg BT /F1 7.0 Tf 268 412.5 Td (--- Cut Here ---) Tj ET",
     ])
     ops.extend(
         _draw_receipt_card(
@@ -656,7 +654,7 @@ def build_combined_student_and_office_pdf(
             cfg=info,
             y_top=400.0,
             card_height=c_h,
-            copy_banner="OFFICE COPY  |  FOR INSTITUTE ACCOUNTS RECORD",
+            copy_banner="OFFICE COPY  |  INSTITUTE RECORD",
             verify_url=verify_url,
             has_logo=has_logo,
             generated_at=now_dt,
@@ -673,7 +671,7 @@ def build_office_copy_pdf(
     cfg: Optional[Dict[str, Any]] = None,
     generated_at: Optional[datetime] = None,
 ) -> bytes:
-    """Build a dedicated compact half-page `OFFICE COPY` PDF on demand directly from SQLite."""
+    """Build a dedicated `OFFICE COPY` PDF on demand directly from SQLite."""
     info = cfg or get_institute_config()
     now_dt = generated_at or now_in_timezone()
     logo_jpeg = _load_logo_jpeg(info)
@@ -686,7 +684,7 @@ def build_office_copy_pdf(
         cfg=info,
         y_top=y_top,
         card_height=c_h,
-        copy_banner="OFFICE COPY - INSTITUTE RECORD (COMPACT HALF-PAGE)",
+        copy_banner="OFFICE COPY  |  INSTITUTE RECORD",
         verify_url=verify_url,
         has_logo=(logo_jpeg is not None),
         generated_at=now_dt,
@@ -703,7 +701,7 @@ def build_office_copy_pdf(
         f"{_TEXT_DARK} rg BT /F1 7.6 Tf 38 {meta_box_y + 20.5:.1f} Td (Verify URL: {_pdf_escape(_trunc(verify_url, 88))}) Tj ET",
         f"{_TEXT_MUTED} rg BT /F1 7.4 Tf 38 {meta_box_y + 8.0:.1f} Td (Generated At: {_pdf_escape(now_dt.strftime('%Y-%m-%d %H:%M:%S'))} | Fee ID: #{fee_row.get('id', '')} | Receipt: {_pdf_escape(fee_row.get('receipt_no') or '')}) Tj ET",
         f"0.7 w [5 4] 0 d 0.50 0.60 0.70 RG 28 {cut_y:.1f} m 567 {cut_y:.1f} l S [] 0 d",
-        f"0.42 0.52 0.62 rg BT /F1 7.0 Tf 168 {cut_y - 9.0:.1f} Td (--- Tear / Cut Here  |  Remaining blank sheet reusable for next print ---) Tj ET",
+        f"0.42 0.52 0.62 rg BT /F1 7.0 Tf 268 {cut_y - 9.0:.1f} Td (--- Cut Here ---) Tj ET",
     ])
     return _assemble_pdf(["\n".join(ops).encode("latin-1", errors="replace")], logo_jpeg=logo_jpeg, sig_jpeg=sig_jpeg)
 

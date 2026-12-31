@@ -1,91 +1,119 @@
 # Coaching Management Portal
 
-An all-in-one, browser-based Coaching Institute Management Portal and Online CBT Mock Test Platform built for **non-IT staff, teachers, students, and administrators**.
+An all-in-one, browser-based **Coaching Institute Management Portal** and **Online CBT Mock Test Platform** built for non-IT administrators, teachers, and students.
 
-Everything runs with a clean Web UI (light mode & dark mode, English & Hindi) and two local SQLite databases — **no database server or coding knowledge required**.
-
----
-
-## Key Highlights
-
-- **Responsive Auto-Shrinking Sidebar**: On desktop (`≥ 1025px`), the navigation rail automatically shrinks to an icon strip and smoothly expands on hover or focus (with an optional pin button). On mobile (`≤ 1024px`), the drawer starts hidden and always displays full **icon + text labels** when opened.
-- **Universal Typo-Tolerant Search & Per-Page Selector**: Shared cached typo-tolerant search across Students, Admissions, Faculty, Fees, Admit Cards, Documents, and Question Bank — with a unified **Show 10 / 15 / 25 / 50 / 100 per page** pagination selector.
-- **Strict Admin-Configured Classes & Batches**: Define your exact allowed Classes (e.g., `Class 9, Class 10`) and Batches (e.g., `Morning, Evening`) in the **Setup Wizard** or **Modules** page. Only those configured options appear in Student/Teacher registration and enrollment dropdowns — and the server rejects any unconfigured value.
-- **Bilingual English + Hindi/Hinglish Coaching Info & Registration**: Configure Hindi/Hinglish institute name, tagline, address, about text, courses, and highlights alongside English — switching to `हिं` updates the landing page, header, sidebar brand, and UI labels automatically. Offline transliteration (`hi_transliterate.js`, with `'India' → 'भारत'`) auto-fills editable Hindi names and addresses with zero Aadhaar/private government ID prompts.
-- **Versatile Database-Driven Landing Page**: Hero + role-tabbed Sign-In split, active configured Classes/Batches strip (with live batch timings/rooms/seats), 4-card Quick Portal Services grid (live published CBT count, Online Admissions, **Instant QR / Token Verifier**, and EN/Hinglish switcher), Featured Public Mock Tests, Announcements, and Campus Contact strip.
-- **Institute Manager & Productivity Suite**:
-  - **Structured Classes & Batches** (`/admin/academic-structure`): bilingual names, default monthly tuition auto-fill on enrollment, batch timings, rooms & seat capacity.
-  - **Fee Defaulters, Concessions & WhatsApp Reminders** (`/admin/finance/defaulters`): sibling/merit % or flat discounts, overdue list, CSV export & privacy-safe WhatsApp reminders (female numbers protected).
-  - **Daily Cash Register & Expense Ledger** (`/admin/finance/cash-register`): fees split by payment mode & staff collector, faculty payouts, operating expenses & Net Surplus A4 closing sheet.
-  - **Admission Enquiries CRM** (`/admin/enquiries`): walk-in/phone lead tracking with follow-up alerts and 1-click **Enroll →** prefill.
-  - **Preview-First Bulk CSV Import & Roster Export** (`/admin/students/bulk-import`): validates configured classes/batches and usernames before atomic `YYNNN`/`YYNNNN` import.
-  - **Class/Batch Study Notes & Homework** (`/admin/study-materials`, `/teacher/study-materials`, `/student/study-materials`): strict RBAC PDF/image sharing scoped by assigned Class & Batch.
-  - **CBT Weak-Topic & Question Health Insights** (`/mocktest/insights`), **Student Auto-Built Mistake Notebook** (`/student/mistakes`), **Shareable Progress Card & Study Streak** (`/student/progress-card`), and **System Diagnostics & One-Click Rolling Backups** (`/admin/diagnostics`, `scripts/backup_database.py --keep 14`).
-- **Scalable Admission Numbering (`YYNNN` → `YYNNNN`)**: Keeps familiar 5-digit admission numbers (`YY001`–`YY999`) and automatically rolls over atomically to 6 digits (`YY1000`–`YY9999`) — supporting up to **9,999 new admissions per year** without duplicates or schema conflicts.
-- **Complete Online CBT Exam Engine**: Test Series Hub (*Chapter Test*, *Full Test*, *Subject Test*, *Previously Attempted*), single-screen instructions & language selector, standard and multi-section timed mode, diagram zoom lightbox, comprehension jump pill, question bookmarks, grid/list palette, solutions view, and **automatic 7-day cleanup of paused guest tests**.
-- **Staged Mock Test Authoring, Seed Transitions & Full Bilingual Editing**: Import JSON/file question papers into an **editable preview before saving to the database**, with inactive/spinner progress-bar button transitions while loading or seeding. Inside **Edit & Qs** for any existing test, admins and authorized teachers can **edit every question in both English and Hindi** (question text, passage, options A–E, correct answers, explanations, marks, and optional figure/table JSON) — automatically recalculating linked test totals.
-- **First-Time Web Setup Wizard (`/setup` & `/admin/setup`)**: Change the Admin username & password, enter institute details, choose branding colors, and enable/disable modules right from your browser.
-- **Mobile-First 3-Step Fee Collection**: Touch-friendly month selector pills, quick presets (*Current Month*, *Next 3 Months*, *Full Quarter*), cross-year multi-month receipts, live receipt total, 12-month matrix, batch A4 PDF printing, WhatsApp receipt sharing, and Office Archive ZIP export.
-- **Compact A4 & Selective Printing**: Every printed page uses tight 6mm A4 margins and automatically hides navbars, scrollbars, buttons, and floating icons. Admins can print **chosen data sections** for any **single student** (with audited unmasking for female records) or any **single teacher**.
-- **Offline Exams & Attendance**: Admit cards, seating plans, bench slips, QR attendance scanner, daily/monthly student & faculty attendance, salary payouts, and printable report cards.
+Everything runs on Python + Flask with two local SQLite databases and external content-addressed exam media storage — **no external database server required**.
 
 ---
 
-## 3-Step Quick Start
+## 1-Command Universal Setup (Any Hosting)
 
-1. **Install dependencies:**
-   ```bash
-   pip install -r requirements.txt
-   ```
-2. **Initialize config & start the portal:**
-   ```bash
-   python install.py
-   python main.py
-   ```
-3. **Open in your browser:**
-   Go to `http://127.0.0.1:5000` — on a fresh install, you are guided straight to the **First-Time Setup Wizard (`/setup`)** to create your Admin login and institute profile.
+Works on **Local Computers (Windows / macOS / Linux)**, **PythonAnywhere**, **Linux VPS (Gunicorn + Nginx)**, and **Docker / Cloud PaaS**:
 
-> For detailed Windows/Mac/Linux and **PythonAnywhere** cloud hosting steps, see **[SETUP_GUIDE.md](SETUP_GUIDE.md)**.  
-> For a complete list of capabilities and everyday non-IT management instructions, see **[COMPLETE_USER_AND_MANAGEMENT_GUIDE.md](COMPLETE_USER_AND_MANAGEMENT_GUIDE.md)**.
+```bash
+git clone https://github.com/adarshsahani1947/coaching-management-portal.git
+cd coaching-management-portal
+python3 install.py
+```
+
+`install.py` guides you interactively through every setting in the terminal (with examples, defaults, and `b` to go back at any step):
+- Automatically checks and offers to install `requirements.txt`
+- Hosting target & runtime mode (Local / PythonAnywhere / Linux VPS / Docker-Cloud)
+- Institute identity, branding, language (`en`/`hi`), currency, timezone, classes & batches
+- Cryptographic secret & encryption keys (auto-generated or custom)
+- Initial Administrator & Developer accounts (or defer Admin to the browser `/setup` wizard)
+- **OTP Delivery Selection** (strict 6-digit OTPs, 10-minute temporary TTL, latest-OTP-only):
+  - **Test OTP Mode** (custom 6-digit code, e.g. `123456`)
+  - **Email OTP (SMTP)** (Gmail, Zoho, Outlook, or Custom SMTP)
+  - **SMS Gateway** (Fast2SMS, Twilio, or Custom HTTPS Webhook)
+  - **Both Email + SMS** or **Configure Later**
+- Databases, external exam media folder (`storage/exam_media/`), and optional AI Copilot LLM keys
+- Final review & jump-to-edit summary, database initialization, WSGI smoke check, and tailored launch instructions
+
+To update any setting later, run:
+
+```bash
+python3 install.py --reconfigure
+```
+
+> Full step-by-step hosting instructions: **[SETUP_GUIDE.md](SETUP_GUIDE.md)**  
+> Complete capability list & daily non-IT management manual: **[COMPLETE_USER_AND_MANAGEMENT_GUIDE.md](COMPLETE_USER_AND_MANAGEMENT_GUIDE.md)**
 
 ---
 
-## Clean Folder Guide
+## Key Capabilities
 
-Only the files needed to run, configure, back up, and use the portal are kept here:
+- **Clean Modern Landing Page**: Focused split Hero + Role-Tabbed Sign-In (`Student` / `Faculty` / `Admin`), 3-card utility strip (Live CBT Count, Online Admissions, Instant QR/Token Verifier), Featured Public Mock Tests, Offered Programs/Batches, Announcements, and Campus Contact — full Light/Dark & English/Hindi support.
+- **First-Time Web Setup Wizard (`/setup` & `/admin/setup`)**: Configure institute details, branding colors, classes/batches, modules, and credentials directly from the browser.
+- **Student Admissions, Privacy & Directory**: Auto-Hindi transliteration, optional document uploads (zero Aadhaar prompts), scalable `YYNNN` → `YYNNNN` admission numbers, female contact masking with audited reveal, batch promotion, and ID cards.
+- **Mobile-First 3-Step Fee Collection & Clean A4 PDFs**: Multi-month pill selector, cross-year receipts, 12-month fee matrix, clean official Student/Office A4 receipts (1-up / 2-up / 3-up / Combined / Office Archive ZIP) with zero clutter or technical banners.
+- **Attendance & Faculty Payroll**: Daily/monthly student attendance with Portrait & Landscape A4 print support, faculty attendance, class/subject assignments, granular permissions, and salary payouts.
+- **Offline Exams & QR Scanner**: Exam scheduling, Admit Cards (1/2/3 per page), Seating Plans, Bench Slips, QR exam-hall check-in, locked marks entry with approval workflow, and Report Cards.
+- **Complete Online CBT Mock Test Platform**:
+  - Bilingual English/Hindi runner, server-synced timer, standard & multi-section timed modes, diagram zoom lightbox, bookmarks, solutions, and automatic 7-day cleanup of paused guest attempts.
+  - Staged JSON paper import with editable preview before saving, full bilingual question editing, Admin-only permanent test deletion, and live Question/Route Error Reports on Admin & Teacher dashboards.
+  - **External Content-Addressed Exam Media Storage**: Base64 images and SVGs imported from JSON are automatically extracted into deduplicated files in `storage/exam_media/` served securely at `/exam-media/<file>` — keeping `as_exams.sqlite3` fast and lightweight.
+- **Institute Manager & Productivity Suite**: Academic Structure (`/admin/academic-structure`), Fee Defaulters & Concessions, Daily Cash Register & Expenses, Enquiries CRM, Bulk CSV Import, Class/Batch Study Materials, CBT Insights, Student Mistake Notebook, Progress Card, and Diagnostics.
+- **Strict 6-Digit Temporary OTP Security**: Every OTP is strictly 6 digits, stored hashed for **10 minutes only**, auto-pruned upon expiry, and immediately replaced whenever a new OTP is dispatched so only the latest code works.
+
+---
+
+## Repository Structure
+
+Only production code, setup/maintenance scripts, and documentation are tracked in Git (zero test data or runtime databases):
 
 ```text
 coaching-management-portal/
-├── main.py                  # Start the web app locally
-├── wsgi.py                  # Cloud hosting entrypoint (PythonAnywhere)
-├── install.py               # One-command setup & folder initializer
-├── requirements.txt         # Required Python packages
-├── README.md                # This overview
-├── SETUP_GUIDE.md           # Step-by-step installation & hosting guide
-├── COMPLETE_USER_AND_MANAGEMENT_GUIDE.md  # Full feature & non-IT user manual
-├── config/                  # Institute & secret config templates (auto-managed by /setup)
-├── scripts/                 # Database backup, restore & integrity check tools
-├── storage/                 # Auto-created SQLite databases, uploads & logs
-├── exam_system/             # Offline/online exam hub, PDF papers & Exam DB migrations
-│   └── exam_hub_routes.py
-└── app/                     # Main Flask application
-    ├── factory.py           # App startup, security headers & blueprints
-    ├── version.py           # Current version number
-    ├── config/              # Settings & feature flag definitions
-    ├── core/                # Security, sessions, audit, encryption & India geography data
-    ├── database/            # Main ERP SQLite schema & migrations
-    ├── api/v1/              # JSON API endpoints (portal_api_routes.py)
-    ├── services/            # Helpers, localization (EN/HI), QR & PDF generators
-    ├── modules/             # Feature areas (admin, setup, teacher, student, mocktest, etc.)
-    ├── templates/           # Web pages + organized app/templates/print/ templates
-    ├── static/              # Stylesheets, JavaScript, logos & mock diagrams
-    └── translations/        # English (en.json) & Hindi (hi.json) language files
+├── install.py                               # Universal interactive setup & reconfigurator
+├── main.py                                  # Local development entrypoint
+├── wsgi.py                                  # Production WSGI entrypoint (PythonAnywhere / Gunicorn)
+├── requirements.txt                         # Python package dependencies
+├── .env.example                             # Environment variables reference template
+├── README.md                                # Project overview
+├── SETUP_GUIDE.md                           # Multi-host installation & deployment guide
+├── COMPLETE_USER_AND_MANAGEMENT_GUIDE.md    # Complete capabilities & non-IT user manual
+├── config/
+│   ├── institute.example.cfg                # Institute branding & academic config template
+│   └── secrets.example.cfg                  # Secrets, OTP & AI keys template
+├── scripts/
+│   ├── backup_database.py                   # Rolling ZIP backup of SQLite DBs & config
+│   ├── restore_database.py                  # Safe restore from backup ZIP
+│   ├── check_database_integrity.py          # PRAGMA integrity_check & schema health check
+│   └── migrate_exam_media_to_files.py       # Extract existing DB inline images -> storage/exam_media/ + VACUUM
+├── storage/                                 # Auto-populated runtime directory (gitignored)
+│   ├── exam_media/                          # Deduplicated CBT question/option/figure images
+│   ├── logs/                                # Application & audit logs
+│   ├── office_receipts/                     # Optional office archive outputs
+│   └── private_docs/                        # Private student/faculty uploads
+├── exam_system/                             # Dedicated CBT & Exam DB package
+│   ├── database/                            # Exam SQLite connection & migrations
+│   ├── exports/                             # Printable A4 question paper PDF generator
+│   ├── imports/                             # PDF/JSON paper importer & parser
+│   ├── services/                            # Exam service & external media storage (`media_storage.py`)
+│   └── exam_hub_routes.py                   # Exam hub routes
+└── app/                                     # Main Flask ERP application
+    ├── factory.py                           # App factory, security headers, caching & blueprints
+    ├── version.py                           # Semantic release version (v1.0.0)
+    ├── config/                              # Hot-reloading settings, `.env` loader & feature catalog
+    ├── core/                                # Auth, MFA, sessions, encryption, audit & India geography
+    ├── database/                            # Main ERP SQLite schema & migrations
+    ├── api/v1/                              # REST API routes
+    ├── services/                            # Helpers, localization, OTP notifications, QR & PDF engines
+    ├── modules/                             # Feature blueprints (admin, setup, teacher, student, exams, etc.)
+    ├── templates/                           # Jinja2 views + clean A4 print templates (`app/templates/print/`)
+    ├── static/                              # Modular CSS, JavaScript & branding assets
+    └── translations/                        # English (`en.json`) & Hindi (`hi.json`) catalogs
 ```
 
 ---
 
-## Helpful Maintenance Commands
+## Maintenance Commands
 
-- **Backup databases:** `python scripts/backup_database.py`
-- **Restore a backup:** `python scripts/restore_database.py <backup.zip>`
-- **Verify database health:** `python scripts/check_database_integrity.py`
+```bash
+python3 install.py --check                       # Verify environment, configs & DB files
+python3 install.py --reconfigure                 # Interactively update any setting (OTP, branding, keys)
+python3 scripts/backup_database.py --keep 14     # Create rolling backup ZIP
+python3 scripts/check_database_integrity.py      # Verify SQLite DB integrity
+python3 scripts/restore_database.py <backup.zip> # Restore databases from a backup ZIP
+python3 scripts/migrate_exam_media_to_files.py   # Move legacy inline DB images to storage/exam_media/ + VACUUM
+```

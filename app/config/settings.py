@@ -29,6 +29,31 @@ for _d in (CONFIG_DIR, STORAGE_DIR, LOGS_DIR, PRIVATE_DOCS_DIR, OFFICE_RECEIPTS_
     os.makedirs(_d, exist_ok=True)
 
 
+def _load_dotenv_once() -> None:
+    """Load optional `.env` file using stdlib only (never overrides real OS/hosting env vars)."""
+    env_file = Path(BASE_DIR) / ".env"
+    if not env_file.is_file():
+        return
+    try:
+        for raw in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            key, val = line.split("=", 1)
+            key, val = key.strip(), val.strip()
+            if len(val) >= 2 and ((val[0] == '"' and val[-1] == '"') or (val[0] == "'" and val[-1] == "'")):
+                val = val[1:-1]
+            if key and key not in os.environ:
+                os.environ[key] = val
+    except OSError:
+        pass
+
+
+_load_dotenv_once()
+
+
 
 MODULE_DEFINITIONS: List[Dict[str, str]] = [
     {
@@ -248,6 +273,10 @@ def load_secrets() -> Dict[str, str]:
         "TWILIO_AUTH_TOKEN",
         "TWILIO_FROM_NUMBER",
         "SMS_API_URL",
+        "AS_DATA_ENCRYPTION_KEY",
+        "AI_API_KEY",
+        "AI_API_BASE_URL",
+        "AI_MODEL",
     )
     for k in env_keys:
         val = os.environ.get(k)

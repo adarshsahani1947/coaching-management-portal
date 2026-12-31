@@ -194,7 +194,7 @@ def _build_column_answer_key_bands(
 def generate_question_paper_pdf(
     exam: Dict[str, Any],
     *,
-    institute_name: str = "AS Institute",
+    institute_name: str = "Coaching Management Portal",
     language_mode: str = "both",
     columns: str | int = "auto",
     split_questions: bool = True,

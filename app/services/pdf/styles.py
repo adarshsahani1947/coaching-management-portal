@@ -166,7 +166,7 @@ def build_institute_doc_template(
     )
 
     reg, bold, _ = register_unicode_fonts()
-    inst_name = str(cfg.get("INSTITUTE_FULL_NAME") or cfg.get("INSTITUTE_NAME") or "AS Institute")
+    inst_name = str(cfg.get("INSTITUTE_FULL_NAME") or cfg.get("INSTITUTE_NAME") or "Coaching Management Portal")
     contact_parts = [p for p in [cfg.get("INSTITUTE_ADDRESS"), cfg.get("INSTITUTE_PHONE"), cfg.get("INSTITUTE_EMAIL")] if str(p or "").strip()]
     contact_line = "  |  ".join(str(p).strip() for p in contact_parts)[:130]
     issued = issue_date or datetime.now().strftime("%d/%m/%Y %I:%M %p")

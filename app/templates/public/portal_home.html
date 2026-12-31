@@ -2,7 +2,7 @@
 {% block title %}{{ cfg.INSTITUTE_FULL_NAME }} — Portal Home &amp; Login{% endblock %}
 
 {% block content %}
-<div id="portalHomeRoot"
+<div id="portalHomeRoot" class="lp-root"
      data-recover-search="{{ url_for('public.recover_id_search') }}"
      data-recover-resend="{{ url_for('public.recover_id_resend') }}"
      data-recover-verify="{{ url_for('public.recover_id_verify') }}"
@@ -11,93 +11,73 @@
      data-reset-verify="{{ url_for('public.reset_password_verify_otp') }}"
      data-reset-confirm="{{ url_for('public.reset_password_confirm') }}">
 
-  <!-- 1. Hero Showcase + Role Sign-In Split -->
-  <div class="auth-hero-grid">
-    <section class="auth-hero-card">
-      <div class="landing-brand-row">
-        <div class="cmp-brand-badge landing-logo">
+  <!-- 1. Focused Split Hero: Institute Showcase + Clean Role Sign-In -->
+  <section class="lp-hero">
+    <div class="lp-hero-panel">
+      <div class="lp-hero-top">
+        <div class="lp-logo">
           {% if cfg.LOGO_PATH %}
             <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.remove();" />
           {% else %}
             {{ (cfg.INSTITUTE_NAME or 'C')[:1]|upper }}
           {% endif %}
         </div>
-        <div>
-          <div class="landing-eyebrow">
-            {% if lang == 'hi' %}अकादमिक व प्रतियोगी संस्थान &bull; सत्र {{ default_academic_session }}{% else %}{{ cfg.INSTITUTE_TYPE }} &bull; {{ t('session_label', 'Session') }} {{ default_academic_session }}{% endif %}
-          </div>
-          <h1>{{ cfg.INSTITUTE_FULL_NAME }}</h1>
-          <div class="landing-tagline">{{ cfg.INSTITUTE_TAGLINE }}</div>
+        <div class="lp-eyebrow-wrap">
+          <span class="lp-session-pill">
+            {% if lang == 'hi' %}सत्र {{ default_academic_session }}{% else %}{{ t('session_label', 'Session') }} {{ default_academic_session }}{% endif %}
+          </span>
+          <span class="lp-type-lbl">
+            {% if lang == 'hi' %}अकादमिक व प्रतियोगी संस्थान{% else %}{{ cfg.INSTITUTE_TYPE }}{% endif %}
+          </span>
         </div>
       </div>
 
+      <h1 class="lp-title">{{ cfg.INSTITUTE_FULL_NAME }}</h1>
+      {% if cfg.INSTITUTE_TAGLINE %}
+        <p class="lp-tagline">{{ cfg.INSTITUTE_TAGLINE }}</p>
+      {% endif %}
       {% if cfg.ABOUT_TEXT %}
-        <p class="landing-about">{{ cfg.ABOUT_TEXT }}</p>
+        <p class="lp-about">{{ cfg.ABOUT_TEXT }}</p>
       {% endif %}
 
-      {% if cfg.HIGHLIGHTS_LIST %}
-      <div class="auth-feature-list">
-        {% for hl in cfg.HIGHLIGHTS_LIST[:4] %}
-        <div class="auth-feature-chip">✦ {{ hl }}</div>
-        {% endfor %}
-      </div>
-      {% else %}
-      <div class="auth-feature-list">
-        <div class="auth-feature-chip">🎯 {{ t('bilingual_cbt', 'Bilingual CBT Exams') }}</div>
-        <div class="auth-feature-chip">🪪 {{ t('unique_adm_id', 'Unique 5/6-Digit Adm IDs') }}</div>
-        <div class="auth-feature-chip">📷 {{ t('qr_admit', 'QR Verified Admit Cards') }}</div>
-        <div class="auth-feature-chip">🔒 {{ t('privacy_first', 'Privacy-First Portal') }}</div>
-      </div>
-      {% endif %}
-
-      <!-- Live Configured Classes & Batches Strip -->
-      {% if class_options %}
-      <div class="landing-pill-strip">
-        <span class="landing-pill-lbl">{% if lang == 'hi' %}सक्रिय कक्षाएँ:{% else %}Active {{ cfg.CLASS_LABEL }}es:{% endif %}</span>
-        {% for c in class_options[:8] %}
-          <span class="landing-pill">{{ c }}</span>
-        {% endfor %}
-        {% if class_options|length > 8 %}
-          <span class="landing-pill">{% if lang == 'hi' %}+{{ class_options|length - 8 }} और{% else %}+{{ class_options|length - 8 }} more{% endif %}</span>
-        {% endif %}
-      </div>
-      {% endif %}
-
-      <!-- Prominent Guest Examination Portal CTA -->
-      <div class="auth-guest-banner">
-        <div>
-          <div style="font-weight:800;font-size:0.98rem;">📝 Guest Examination Portal</div>
-          <div style="font-size:0.82rem;color:rgba(255,255,255,0.88);">Attempt CBT mock tests using your 5- or 6-digit Admission No &amp; DOB — or as a Walk-In Guest!</div>
-        </div>
-        <a class="cmp-btn cmp-btn-mint" href="{{ url_for('mocktest.guest_exam_entry') }}">Enter Exam Portal →</a>
-      </div>
-
-      <div class="landing-cta-row">
+      <div class="lp-hero-actions">
+        <a class="cmp-btn lp-btn-primary-inv" href="{{ url_for('mocktest.guest_exam_entry') }}">
+          📝 {% if lang == 'hi' %}मॉक टेस्ट पोर्टल खोलें →{% else %}Enter Exam Portal →{% endif %}
+        </a>
         {% if modules.module_admissions and settings.student_registration_open %}
-          <a class="cmp-btn landing-cta-white" href="{{ url_for('public.student_register_step1') }}">🎓 New Student Admission</a>
+          <a class="cmp-btn lp-btn-glass" href="{{ url_for('public.student_register_step1') }}">
+            🎓 {% if lang == 'hi' %}नया छात्र प्रवेश{% else %}Student Admission{% endif %}
+          </a>
         {% endif %}
         {% if modules.module_admissions and settings.teacher_registration_open %}
-          <a class="cmp-btn landing-cta-glass" href="{{ url_for('public.teacher_self_register') }}">👨‍🏫 Faculty Registration</a>
+          <a class="cmp-btn lp-btn-glass" href="{{ url_for('public.teacher_self_register') }}">
+            👨‍🏫 {% if lang == 'hi' %}शिक्षक पंजीकरण{% else %}Faculty Registration{% endif %}
+          </a>
         {% endif %}
-        <a class="cmp-btn landing-cta-glass" href="{{ url_for('mocktest.public_catalog') }}">Browse Mock Tests</a>
       </div>
-    </section>
 
-    <!-- Right Sign-In Card -->
-    <section class="auth-login-card" id="loginCard">
-      <h2 style="margin:0 0 4px;font-size:1.35rem;">{% if lang == 'hi' %}{{ cfg.INSTITUTE_NAME }} में साइन इन करें{% else %}Sign In to {{ cfg.INSTITUTE_NAME }}{% endif %}</h2>
-      <p style="margin:0 0 16px;color:var(--text-secondary);font-size:0.85rem;">
-        {% if lang == 'hi' %}
-          अपनी भूमिका चुनें। {{ inactivity_timeout_sec // 60 }} मिनट निष्क्रिय रहने पर सत्र अपने आप लॉग आउट हो जाता है।
-        {% else %}
-          Select your workspace role. Sessions auto-sign-out after {{ inactivity_timeout_sec // 60 }} mins of inactivity.
-        {% endif %}
-      </p>
+      {% if cfg.HIGHLIGHTS_LIST %}
+      <ul class="lp-highlights">
+        {% for hl in cfg.HIGHLIGHTS_LIST[:3] %}
+        <li>{{ hl }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
 
-      <div class="as-role-tabs" role="tablist">
-        <button type="button" class="as-role-tab {{ 'is-active' if selected_role == 'student' else '' }}" data-role-tab="student">Student</button>
-        <button type="button" class="as-role-tab {{ 'is-active' if selected_role == 'teacher' else '' }}" data-role-tab="teacher">Faculty</button>
-        <button type="button" class="as-role-tab {{ 'is-active' if selected_role == 'admin' else '' }}" data-role-tab="admin">Admin</button>
+    <!-- Right: Crisp Elevated Sign-In Card -->
+    <div class="lp-login-card" id="loginCard">
+      <div class="lp-login-head">
+        <h2>{% if lang == 'hi' %}पोर्टल साइन इन{% else %}Sign In{% endif %}</h2>
+        <span class="lp-timeout-badge">
+          {% if lang == 'hi' %}{{ inactivity_timeout_sec // 60 }} मि. सत्र{% else %}{{ inactivity_timeout_sec // 60 }}m session{% endif %}
+        </span>
+      </div>
+
+      <div class="as-role-tabs lp-role-tabs" role="tablist">
+        <button type="button" class="as-role-tab {{ 'is-active' if selected_role == 'student' else '' }}" data-role-tab="student">{% if lang == 'hi' %}छात्र{% else %}Student{% endif %}</button>
+        <button type="button" class="as-role-tab {{ 'is-active' if selected_role == 'teacher' else '' }}" data-role-tab="teacher">{% if lang == 'hi' %}शिक्षक{% else %}Faculty{% endif %}</button>
+        <button type="button" class="as-role-tab {{ 'is-active' if selected_role == 'admin' else '' }}" data-role-tab="admin">{% if lang == 'hi' %}एडमिन{% else %}Admin{% endif %}</button>
       </div>
 
       {% if lockout_remaining_sec and lockout_remaining_sec > 0 %}
@@ -106,18 +86,18 @@
            data-lockout-form="asLoginForm"
            style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
         <span>⏳ Too many attempts. Please wait:</span>
-        <strong class="tabular-nums" data-lockout-timer style="font-size:1.05rem;">{{ "%02d:%02d"|format(lockout_remaining_sec // 60, lockout_remaining_sec % 60) }}</strong>
+        <strong class="tabular-nums" data-lockout-timer style="font-size:1rem;">{{ "%02d:%02d"|format(lockout_remaining_sec // 60, lockout_remaining_sec % 60) }}</strong>
       </div>
       {% endif %}
 
-      <form method="POST" action="{{ url_for('public.portal_home') }}" id="asLoginForm">
+      <form method="POST" action="{{ url_for('public.portal_home') }}" id="asLoginForm" class="lp-login-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
         <input type="hidden" name="role" id="asLoginRole" value="{{ selected_role }}" />
         {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}" />{% endif %}
 
         <div class="cmp-field">
-          <label for="loginUsername">{% if lang == 'hi' %}यूज़रनेम / ईमेल / मोबाइल / प्रवेश संख्या{% else %}Username / Email / Mobile / Admission No{% endif %}</label>
-          <input id="loginUsername" name="username" type="text" class="cmp-input" required autocomplete="username" placeholder="{% if lang == 'hi' %}जैसे: 26351 या 261000{% else %}e.g., 26351 or 261000{% endif %}" />
+          <label for="loginUsername">{% if lang == 'hi' %}प्रवेश संख्या / यूज़रनेम / मोबाइल{% else %}Admission No, Username or Mobile{% endif %}</label>
+          <input id="loginUsername" name="username" type="text" class="cmp-input" required autocomplete="username" placeholder="{% if lang == 'hi' %}जैसे: 26351 या यूज़रनेम{% else %}e.g., 26351 or username{% endif %}" />
         </div>
 
         <div class="cmp-field">
@@ -128,201 +108,204 @@
           </div>
         </div>
 
-        <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-lg" style="width:100%;margin-top:8px;">Sign In →</button>
+        <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-lg lp-submit-btn">
+          {% if lang == 'hi' %}साइन इन करें →{% else %}Sign In →{% endif %}
+        </button>
       </form>
 
-      <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border-subtle);">
-        <div style="font-size:0.76rem;font-weight:700;color:var(--text-muted);margin-bottom:10px;">Account Recovery &amp; Tools</div>
-        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-          <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" data-open-modal="asRecoverIdModal">Recover User ID</button>
-          <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" data-open-modal="asResetPwModal">Reset Password</button>
-          <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ url_for('developer.developer_login') }}">Developer</a>
-        </div>
-      </div>
-    </section>
-  </div>
-
-  <!-- 2. Versatile Quick Portal Services Grid (DB-driven) -->
-  <section class="landing-section">
-    <div class="landing-services-grid">
-      <div class="landing-service-card">
-        <div class="landing-service-icon">🎯</div>
-        <h3>Online CBT Practice</h3>
-        <p>
-          {% if lang == 'hi' %}
-            {% if public_cbt_count > 0 %}
-              <strong>{{ public_cbt_count }}</strong> प्रकाशित मॉक टेस्ट English और हिन्दी में टाइमर, पैलेट व समाधान के साथ तैयार हैं।
-            {% else %}
-              सर्वर-सिंक टाइमर, प्रश्न पैलेट और तुरंत स्कोर विश्लेषण के साथ द्विभाषी मॉक टेस्ट दें।
-            {% endif %}
-          {% else %}
-            {% if public_cbt_count > 0 %}
-              <strong>{{ public_cbt_count }}</strong> published mock test{{ '' if public_cbt_count == 1 else 's' }} ready in English &amp; Hindi with timer, palette &amp; solutions.
-            {% else %}
-              Attempt bilingual mock tests with server-synced timers, question palette &amp; instant score analysis.
-            {% endif %}
-          {% endif %}
-        </p>
-        <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('mocktest.public_catalog') }}">Explore Tests →</a>
-      </div>
-
-      <div class="landing-service-card">
-        <div class="landing-service-icon">🎓</div>
-        <h3>Online Admissions</h3>
-        <p>
-          {% if lang == 'hi' %}
-            ऑटो हिन्दी नाम अनुवाद के साथ ऑनलाइन रजिस्ट्रेशन करें — कोई आधार ज़रूरी नहीं।
-            {% if class_options %}
-              उपलब्ध कक्षाएँ: <strong>{{ class_options[:4]|join(', ') }}</strong>{% if class_options|length > 4 %}…{% endif %}।
-            {% endif %}
-          {% else %}
-            Register online with automatic Hindi name transliteration — zero Aadhaar required.
-            {% if class_options %}
-              Open for: <strong>{{ class_options[:4]|join(', ') }}</strong>{% if class_options|length > 4 %}…{% endif %}.
-            {% endif %}
-          {% endif %}
-        </p>
-        {% if modules.module_admissions and settings.student_registration_open %}
-          <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('public.student_register_step1') }}">Apply Now →</a>
-        {% else %}
-          <span class="as-badge as-badge-warning">{% if lang == 'hi' %}एडमिशन बंद हैं{% else %}Admissions Closed{% endif %}</span>
-        {% endif %}
-      </div>
-
-      <div class="landing-service-card">
-        <div class="landing-service-icon">📷</div>
-        <h3>Instant QR / Token Verifier</h3>
-        <form id="quickVerifyForm" class="landing-qv-form" autocomplete="off">
-          <div style="display:flex;flex-direction:column;gap:6px;">
-            <select id="quickVerifyKind" class="cmp-select" aria-label="Document type" style="width:100%;">
-              <option value="receipt">Fee Receipt</option>
-              <option value="admit">Admit Card</option>
-            </select>
-            <input id="quickVerifyToken" type="text" class="cmp-input" placeholder="{% if lang == 'hi' %}वेरिफ़िकेशन टोकन पेस्ट करें{% else %}Paste verification token{% endif %}" aria-label="Verification token" style="width:100%;" />
-          </div>
-          <div id="quickVerifyErr" style="display:none;color:var(--danger, #dc2626);font-size:0.75rem;margin-top:4px;"></div>
-          <button type="submit" class="cmp-btn cmp-btn-secondary cmp-btn-sm" style="margin-top:8px;width:100%;">Verify Receipt / Admit Card</button>
-        </form>
-      </div>
-
-      <div class="landing-service-card">
-        <div class="landing-service-icon">🌐</div>
-        <h3>Hindi / Hinglish &amp; Theme</h3>
-        <p>Switch the entire portal between English and natural Hindi/Hinglish anytime — Light &amp; Dark modes included.</p>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          {% set _cur_home = request.full_path.rstrip('?') %}
-          <a class="cmp-btn {{ 'cmp-btn-primary' if lang != 'hi' else 'cmp-btn-outline' }} cmp-btn-sm" href="{{ url_for('switch_language', lang_code='en', next=_cur_home) }}">English</a>
-          <a class="cmp-btn {{ 'cmp-btn-primary' if lang == 'hi' else 'cmp-btn-outline' }} cmp-btn-sm" href="{{ url_for('switch_language', lang_code='hi', next=_cur_home) }}">हिन्दी / Hinglish</a>
-        </div>
+      <div class="lp-login-links">
+        <button type="button" class="lp-link-btn" data-open-modal="asRecoverIdModal">{% if lang == 'hi' %}यूज़र ID खोजें{% else %}Recover ID{% endif %}</button>
+        <span aria-hidden="true">&middot;</span>
+        <button type="button" class="lp-link-btn" data-open-modal="asResetPwModal">{% if lang == 'hi' %}पासवर्ड रीसेट{% else %}Reset Password{% endif %}</button>
+        <span aria-hidden="true">&middot;</span>
+        <a class="lp-link-btn" href="{{ url_for('developer.developer_login') }}">{% if lang == 'hi' %}डेवलपर{% else %}Developer{% endif %}</a>
       </div>
     </div>
   </section>
 
-  <!-- 3. Programs, Featured Public Mock Tests & Announcements -->
-  <section class="landing-section landing-split-2">
-    <div class="cmp-card landing-panel">
-      <div class="landing-panel-head">
-        <h2>📚 Programs &amp; Featured Mock Tests</h2>
-        <a href="{{ url_for('mocktest.public_catalog') }}" class="landing-more-link">All Tests →</a>
-      </div>
-
-      {% if class_options or batch_options or cfg.COURSES_LIST %}
-      <div style="margin-bottom:14px;">
-        {% if class_options %}
-        <div class="landing-meta-row">
-          <strong>{% if lang == 'hi' %}कक्षाएँ:{% else %}{{ cfg.CLASS_LABEL }}es:{% endif %}</strong>
-          <div class="landing-chip-wrap">
-            {% for c in class_options %}<span class="as-badge as-badge-info">{{ c }}</span>{% endfor %}
-          </div>
-        </div>
-        {% endif %}
-        {% if batch_options %}
-        <div class="landing-meta-row" style="margin-top:8px;">
-          <strong>{% if lang == 'hi' %}बैच:{% else %}{{ cfg.GROUP_LABEL }}es:{% endif %}</strong>
-          <div class="landing-chip-wrap">
-            {% for b in batch_options %}<span class="as-badge as-badge-sky">{{ b }}</span>{% endfor %}
-          </div>
-        </div>
-        {% endif %}
-        {% if batch_cards %}
-        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
-          {% for bc in batch_cards %}
-          <span class="as-badge as-badge-info" style="font-size:0.78rem;">
-            ⏰ {{ (bc.name_hi if (lang == 'hi' and bc.name_hi) else bc.name) }}{% if bc.timing_label %} — {{ bc.timing_label }}{% endif %}{% if bc.room_label %} ({{ bc.room_label }}){% endif %}{% if bc.seat_capacity %} • {{ bc.seat_capacity }} {% if lang == 'hi' %}सीटें{% else %}seats{% endif %}{% endif %}
+  <!-- 2. Clean 3-Card Utility Row -->
+  <section class="lp-utilities">
+    <div class="lp-util-card">
+      <div class="lp-util-head">
+        <span class="lp-util-icon">🎯</span>
+        <div>
+          <h3>{% if lang == 'hi' %}ऑनलाइन CBT मॉक टेस्ट{% else %}Online CBT Mock Tests{% endif %}</h3>
+          <span class="lp-util-meta">
+            {% if public_cbt_count > 0 %}
+              {% if lang == 'hi' %}{{ public_cbt_count }} प्रकाशित टेस्ट उपलब्ध{% else %}{{ public_cbt_count }} published test{{ '' if public_cbt_count == 1 else 's' }} live{% endif %}
+            {% else %}
+              {% if lang == 'hi' %}द्विभाषी प्रैक्टिस पोर्टल{% else %}Bilingual timed exam practice{% endif %}
+            {% endif %}
           </span>
+        </div>
+      </div>
+      <a class="cmp-btn cmp-btn-outline cmp-btn-sm lp-util-btn" href="{{ url_for('mocktest.public_catalog') }}">
+        {% if lang == 'hi' %}सभी टेस्ट देखें →{% else %}Browse Tests →{% endif %}
+      </a>
+    </div>
+
+    <div class="lp-util-card">
+      <div class="lp-util-head">
+        <span class="lp-util-icon">🎓</span>
+        <div>
+          <h3>{% if lang == 'hi' %}ऑनलाइन एडमिशन{% else %}Online Admissions{% endif %}</h3>
+          <span class="lp-util-meta">
+            {% if modules.module_admissions and settings.student_registration_open %}
+              {% if lang == 'hi' %}प्रवेश खुले हैं • ऑटो हिन्दी फॉर्म{% else %}Open now • Fast bilingual form{% endif %}
+            {% else %}
+              {% if lang == 'hi' %}वर्तमान में प्रवेश बंद हैं{% else %}Admissions currently closed{% endif %}
+            {% endif %}
+          </span>
+        </div>
+      </div>
+      {% if modules.module_admissions and settings.student_registration_open %}
+        <a class="cmp-btn cmp-btn-outline cmp-btn-sm lp-util-btn" href="{{ url_for('public.student_register_step1') }}">
+          {% if lang == 'hi' %}ऑनलाइन आवेदन करें →{% else %}Apply Online →{% endif %}
+        </a>
+      {% else %}
+        <span class="as-badge as-badge-warning">{% if lang == 'hi' %}एडमिशन बंद हैं{% else %}Admissions Closed{% endif %}</span>
+      {% endif %}
+    </div>
+
+    <div class="lp-util-card">
+      <div class="lp-util-head">
+        <span class="lp-util-icon">📷</span>
+        <div>
+          <h3>{% if lang == 'hi' %}दस्तावेज़ सत्यापन{% else %}Verify Receipt / Admit Card{% endif %}</h3>
+          <span class="lp-util-meta">{% if lang == 'hi' %}QR या टोकन से तुरंत जांचें{% else %}Instant token verification{% endif %}</span>
+        </div>
+      </div>
+      <form id="quickVerifyForm" class="lp-verify-form" autocomplete="off">
+        <select id="quickVerifyKind" class="cmp-select lp-verify-sel" aria-label="Document type">
+          <option value="receipt">Receipt</option>
+          <option value="admit">Admit Card</option>
+        </select>
+        <input id="quickVerifyToken" type="text" class="cmp-input lp-verify-inp" placeholder="{% if lang == 'hi' %}टोकन दर्ज करें{% else %}Enter token{% endif %}" aria-label="Verification token" />
+        <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-sm">{% if lang == 'hi' %}जांचें{% else %}Verify{% endif %}</button>
+      </form>
+      <div id="quickVerifyErr" class="lp-verify-err" style="display:none;"></div>
+    </div>
+  </section>
+
+  <!-- 3. Balanced 2-Column Feed: Tests & Programs | Announcements & Campus Contact -->
+  <section class="lp-main-grid">
+    <div class="lp-col">
+      <div class="cmp-card lp-panel">
+        <div class="lp-panel-head">
+          <h2>📝 {% if lang == 'hi' %}प्रमुख मॉक टेस्ट{% else %}Featured Mock Tests{% endif %}</h2>
+          <a href="{{ url_for('mocktest.public_catalog') }}" class="lp-more-link">{% if lang == 'hi' %}सभी देखें →{% else %}View All →{% endif %}</a>
+        </div>
+        {% if featured_tests %}
+        <div class="lp-test-list">
+          {% for ft in featured_tests %}
+          <div class="lp-test-row">
+            <div class="lp-test-info">
+              <div class="lp-test-title">{{ ft.title }}</div>
+              <div class="lp-test-meta">
+                {% if lang == 'hi' %}
+                  {{ ft.subject or 'सामान्य' }} &bull; {{ ft.total_questions or 0 }} प्रश्न &bull; {{ ft.total_marks or 0 }} अंक &bull; {{ ((ft.duration_sec or 3600) // 60) }} मिनट
+                {% else %}
+                  {{ ft.subject or 'General' }} &bull; {{ ft.total_questions or 0 }} Qs &bull; {{ ft.total_marks or 0 }} Marks &bull; {{ ((ft.duration_sec or 3600) // 60) }} min
+                {% endif %}
+              </div>
+            </div>
+            <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('mocktest.guest_exam_entry') }}">{% if lang == 'hi' %}शुरू करें{% else %}Start{% endif %}</a>
+          </div>
           {% endfor %}
         </div>
-        {% endif %}
-        {% if cfg.COURSES_LIST %}
-        <div class="landing-meta-row" style="margin-top:8px;">
-          <strong>{{ t('courses_and_exams', 'Courses & Exams') }}:</strong>
-          <div class="landing-chip-wrap">
-            {% for cr in cfg.COURSES_LIST %}<span class="as-badge as-badge-success">{{ cr }}</span>{% endfor %}
-          </div>
-        </div>
+        {% else %}
+        <p class="lp-empty">{% if lang == 'hi' %}अभी कोई सार्वजनिक मॉक टेस्ट प्रकाशित नहीं है।{% else %}No public mock tests published yet. Check back soon.{% endif %}</p>
         {% endif %}
       </div>
-      {% endif %}
 
-      {% if featured_tests %}
-      <div class="landing-test-list">
-        {% for ft in featured_tests %}
-        <div class="landing-test-item">
-          <div>
-            <strong>{{ ft.title }}</strong>
-            <div style="font-size:0.78rem;color:var(--text-secondary);">
-              {% if lang == 'hi' %}
-                {{ ft.subject or 'सामान्य' }} &bull; {{ ft.total_questions or 0 }} प्रश्न &bull; {{ ft.total_marks or 0 }} अंक &bull; {{ ((ft.duration_sec or 3600) // 60) }} मिनट
-              {% else %}
-                {{ ft.subject or 'General' }} &bull; {{ ft.total_questions or 0 }} Qs &bull; {{ ft.total_marks or 0 }} Marks &bull; {{ ((ft.duration_sec or 3600) // 60) }} min
-              {% endif %}
+      {% if class_options or batch_options or batch_cards or cfg.COURSES_LIST %}
+      <div class="cmp-card lp-panel">
+        <div class="lp-panel-head">
+          <h2>📚 {% if lang == 'hi' %}कक्षाएँ, बैच व पाठ्यक्रम{% else %}Programs, {{ cfg.CLASS_LABEL }}es &amp; {{ cfg.GROUP_LABEL }}es{% endif %}</h2>
+        </div>
+        <div class="lp-program-groups">
+          {% if class_options %}
+          <div class="lp-prog-row">
+            <span class="lp-prog-lbl">{% if lang == 'hi' %}कक्षाएँ{% else %}{{ cfg.CLASS_LABEL }}es{% endif %}</span>
+            <div class="lp-chips">
+              {% for c in class_options %}<span class="lp-chip">{{ c }}</span>{% endfor %}
             </div>
           </div>
-          <a class="cmp-btn cmp-btn-primary cmp-btn-sm" href="{{ url_for('mocktest.guest_exam_entry') }}">{% if lang == 'hi' %}शुरू करें →{% else %}Start →{% endif %}</a>
+          {% endif %}
+          {% if batch_cards %}
+          <div class="lp-prog-row">
+            <span class="lp-prog-lbl">{% if lang == 'hi' %}बैच समय{% else %}Schedule{% endif %}</span>
+            <div class="lp-chips">
+              {% for bc in batch_cards %}
+              <span class="lp-chip lp-chip-accent">
+                {{ (bc.name_hi if (lang == 'hi' and bc.name_hi) else bc.name) }}{% if bc.timing_label %} &bull; {{ bc.timing_label }}{% endif %}{% if bc.room_label %} ({{ bc.room_label }}){% endif %}
+              </span>
+              {% endfor %}
+            </div>
+          </div>
+          {% elif batch_options %}
+          <div class="lp-prog-row">
+            <span class="lp-prog-lbl">{% if lang == 'hi' %}बैच{% else %}{{ cfg.GROUP_LABEL }}es{% endif %}</span>
+            <div class="lp-chips">
+              {% for b in batch_options %}<span class="lp-chip lp-chip-accent">{{ b }}</span>{% endfor %}
+            </div>
+          </div>
+          {% endif %}
+          {% if cfg.COURSES_LIST %}
+          <div class="lp-prog-row">
+            <span class="lp-prog-lbl">{% if lang == 'hi' %}पाठ्यक्रम{% else %}Courses{% endif %}</span>
+            <div class="lp-chips">
+              {% for cr in cfg.COURSES_LIST %}<span class="lp-chip lp-chip-mint">{{ cr }}</span>{% endfor %}
+            </div>
+          </div>
+          {% endif %}
         </div>
-        {% endfor %}
       </div>
-      {% else %}
-      <p style="margin:0;color:var(--text-secondary);font-size:0.86rem;">No public mock tests published yet. Check back soon or contact the institute desk.</p>
       {% endif %}
     </div>
 
-    <div class="cmp-card landing-panel">
-      <div class="landing-panel-head">
-        <h2>📢 Latest Announcements</h2>
+    <div class="lp-col">
+      <div class="cmp-card lp-panel">
+        <div class="lp-panel-head">
+          <h2>📢 {% if lang == 'hi' %}नवीनतम सूचनाएँ{% else %}Latest Announcements{% endif %}</h2>
+        </div>
+        {% if public_notices %}
+        <div class="lp-notice-list">
+          {% for n in public_notices[:5] %}
+          <article class="lp-notice-item">
+            <div class="lp-notice-title">{{ n.title }}</div>
+            <div class="lp-notice-body">{{ n.message }}</div>
+          </article>
+          {% endfor %}
+        </div>
+        {% else %}
+        <p class="lp-empty">{% if lang == 'hi' %}अभी कोई सार्वजनिक सूचना नहीं है। आंतरिक अपडेट के लिए साइन इन करें।{% else %}No public notices right now. Sign in for internal updates.{% endif %}</p>
+        {% endif %}
       </div>
-      {% if public_notices %}
-      <div class="landing-notice-list">
-        {% for n in public_notices[:4] %}
-        <article class="landing-notice-item">
-          <div style="font-weight:700;font-size:0.9rem;">{{ n.title }}</div>
-          <div style="font-size:0.83rem;color:var(--text-secondary);margin-top:2px;">{{ n.message }}</div>
-        </article>
-        {% endfor %}
+
+      {% if cfg.INSTITUTE_ADDRESS or cfg.INSTITUTE_PHONE or cfg.INSTITUTE_EMAIL or cfg.INSTITUTE_WEBSITE %}
+      <div class="cmp-card lp-panel lp-contact-card">
+        <div class="lp-panel-head">
+          <h2>🏫 {% if lang == 'hi' %}संपर्क जानकारी{% else %}Campus Contact{% endif %}</h2>
+        </div>
+        <div class="lp-contact-list">
+          {% if cfg.INSTITUTE_ADDRESS %}
+            <div class="lp-contact-item"><span>📍</span><span>{{ cfg.INSTITUTE_ADDRESS }}</span></div>
+          {% endif %}
+          {% if cfg.INSTITUTE_PHONE %}
+            <div class="lp-contact-item"><span>📞</span><span>{{ cfg.INSTITUTE_PHONE }}</span></div>
+          {% endif %}
+          {% if cfg.INSTITUTE_EMAIL %}
+            <div class="lp-contact-item"><span>✉️</span><span>{{ cfg.INSTITUTE_EMAIL }}</span></div>
+          {% endif %}
+          {% if cfg.INSTITUTE_WEBSITE %}
+            <div class="lp-contact-item"><span>🌐</span><span>{{ cfg.INSTITUTE_WEBSITE }}</span></div>
+          {% endif %}
+        </div>
       </div>
-      {% else %}
-      <p style="margin:0;color:var(--text-secondary);font-size:0.86rem;">No public notices right now. Enrolled students &amp; faculty can sign in to view internal updates.</p>
       {% endif %}
     </div>
   </section>
-
-  <!-- 4. Campus Contact & Information Strip -->
-  {% if cfg.INSTITUTE_ADDRESS or cfg.INSTITUTE_PHONE or cfg.INSTITUTE_EMAIL or cfg.INSTITUTE_WEBSITE %}
-  <section class="landing-contact-strip">
-    {% if cfg.INSTITUTE_ADDRESS %}
-      <div><strong>📍 {% if lang == 'hi' %}कैंपस पता:{% else %}Campus Address:{% endif %}</strong> {{ cfg.INSTITUTE_ADDRESS }}</div>
-    {% endif %}
-    {% if cfg.INSTITUTE_PHONE %}
-      <div><strong>📞 {% if lang == 'hi' %}फ़ोन:{% else %}Phone:{% endif %}</strong> {{ cfg.INSTITUTE_PHONE }}</div>
-    {% endif %}
-    {% if cfg.INSTITUTE_EMAIL %}
-      <div><strong>✉️ {% if lang == 'hi' %}ईमेल:{% else %}Email:{% endif %}</strong> {{ cfg.INSTITUTE_EMAIL }}</div>
-    {% endif %}
-    {% if cfg.INSTITUTE_WEBSITE %}
-      <div><strong>🌐 {% if lang == 'hi' %}वेबसाइट:{% else %}Website:{% endif %}</strong> {{ cfg.INSTITUTE_WEBSITE }}</div>
-    {% endif %}
-  </section>
-  {% endif %}
 </div>
 
 <!-- 1. Recover Login ID Modal -->
@@ -330,7 +313,7 @@
   <div class="cmp-modal-box" role="dialog" aria-modal="true">
     <button type="button" class="cmp-modal-close" data-close-modal="asRecoverIdModal">✕ Close</button>
     <h2 style="margin:0 0 6px;">Recover User ID / Username</h2>
-    <p style="font-size:0.84rem;color:var(--text-secondary);margin:0 0 12px;">Verify ownership via 6-digit OTP to recover your account username.</p>
+    <p style="font-size:0.84rem;color:var(--text-secondary);margin:0 0 12px;">Verify ownership via 6-digit OTP (valid for 10 minutes) to recover your username.</p>
     <div class="cmp-field">
       <label for="recRole">Account Role</label>
       <select id="recRole" class="cmp-select">
@@ -341,7 +324,7 @@
     </div>
     <div class="cmp-field">
       <label for="recQuery">Registered Email, 10-Digit Mobile, or Admission No</label>
-      <input id="recQuery" type="text" class="cmp-input" placeholder="e.g., email@example.com or 26001" />
+      <input id="recQuery" type="text" class="cmp-input" placeholder="e.g., student@domain.com or 26001" />
     </div>
     <div class="cmp-field">
       <label for="recChannel">OTP Channel</label>
@@ -357,7 +340,7 @@
       <div id="recInfo" class="as-alert as-alert-info"></div>
       <div class="cmp-field">
         <label for="recOtp">Enter 6-Digit OTP</label>
-        <input id="recOtp" type="text" maxlength="6" class="cmp-input" placeholder="6-digit OTP" />
+        <input id="recOtp" type="text" inputmode="numeric" maxlength="6" class="cmp-input" placeholder="6-digit OTP" />
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button type="button" id="recVerifyBtn" class="cmp-btn cmp-btn-mint" disabled>Verify &amp; Reveal Username</button>
@@ -373,7 +356,7 @@
   <div class="cmp-modal-box" role="dialog" aria-modal="true">
     <button type="button" class="cmp-modal-close" data-close-modal="asResetPwModal">✕ Close</button>
     <h2 style="margin:0 0 6px;">Reset Account Password</h2>
-    <p style="font-size:0.84rem;color:var(--text-secondary);margin:0 0 12px;">Verify ownership via 6-digit OTP to set a new password.</p>
+    <p style="font-size:0.84rem;color:var(--text-secondary);margin:0 0 12px;">Verify ownership via 6-digit OTP (valid for 10 minutes) to set a new password.</p>
     <div id="rstStep1">
       <div class="cmp-field">
         <label for="rstRole">Account Role</label>
@@ -401,7 +384,7 @@
       <div id="rstInfo" class="as-alert as-alert-info"></div>
       <div class="cmp-field">
         <label for="rstOtp">Enter 6-Digit OTP</label>
-        <input id="rstOtp" type="text" maxlength="6" class="cmp-input" placeholder="6-digit OTP" />
+        <input id="rstOtp" type="text" inputmode="numeric" maxlength="6" class="cmp-input" placeholder="6-digit OTP" />
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button type="button" id="rstVerifyBtn" class="cmp-btn cmp-btn-mint" disabled>Verify OTP</button>

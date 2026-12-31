@@ -620,7 +620,7 @@
             {% endif %}
             <div>
               <div style="font-size:10pt;font-weight:900;">ANSWER KEY — {{ test_meta.title }}</div>
-              <div style="font-size:6.8pt;color:#334155;">{{ cfg.INSTITUTE_FULL_NAME }} &bull; {{ questions|length }} Questions &bull; Column-wise ({{ ak_rows|default(10) }} per column){% if mode == 'student_attempt' %} &bull; Candidate: {{ attempt_meta.candidate_name }} (Score: {{ summary.total_score }}/{{ summary.max_marks|int }}){% endif %}</div>
+              <div style="font-size:6.8pt;color:#334155;">{{ cfg.INSTITUTE_FULL_NAME }} &bull; {{ questions|length }} Questions{% if mode == 'student_attempt' %} &bull; Candidate: {{ attempt_meta.candidate_name }} (Score: {{ summary.total_score }}/{{ summary.max_marks|int }}){% endif %}</div>
             </div>
           </div>
           {% if mode == 'student_attempt' %}
@@ -669,7 +669,7 @@
         {% endif %}
 
         <div class="p-foot-note" id="pFootNote">
-          Generated from database by {{ cfg.INSTITUTE_FULL_NAME }} &bull; {{ cfg.SUITE_NAME }} &bull; <span id="pFootLayoutLabel">{{ '1-column' if print_cols == '1' else '2-column' }}</span> print format &bull; Column-wise Answer Key (1–{{ ak_rows|default(10) }}, {{ (ak_rows|default(10)) + 1 }}–{{ (ak_rows|default(10)) * 2 }}, …).
+          {{ cfg.INSTITUTE_FULL_NAME }} &bull; {{ test_meta.title }}
         </div>
       </section>
     </div>

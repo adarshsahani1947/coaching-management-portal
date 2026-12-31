@@ -175,7 +175,6 @@
     'Email:': 'ईमेल:',
     'Admissions Closed': 'एडमिशन बंद हैं',
     'Open for:': 'उपलब्ध कक्षाएँ:',
-    '(Initial Release — Not for Production)': '(प्रारंभिक संस्करण)',
     'Enquiries CRM': 'एडमिशन इन्क्वायरी (CRM)',
     'Bulk CSV Import': 'बल्क CSV इम्पोर्ट',
     'Fee Defaulters': 'बकाया शुल्क सूची',
