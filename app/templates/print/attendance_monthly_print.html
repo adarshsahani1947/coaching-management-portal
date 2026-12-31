@@ -99,11 +99,17 @@
     text-align: center;
     vertical-align: middle;
     overflow: hidden;
+    white-space: nowrap;
   }
-  .as-mp-tbl td.as-mp-name {
+  .as-mp-tbl td.as-mp-name,
+  .as-mp-tbl td.as-mp-cls {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .as-mp-tbl td.as-mp-cls {
+    padding-left: 2.5px !important;
+    padding-right: 2px !important;
   }
   .as-mp-tbl td.as-mp-day {
     font-weight: 800;
@@ -189,6 +195,8 @@
     .as-mp-tbl td {
       border: 0.55pt solid #94a3b8 !important;
       vertical-align: middle !important;
+      white-space: nowrap !important;
+      word-break: normal !important;
     }
     .as-mp-tbl tbody tr:nth-child(even) td { background: #f0f9ff !important; }
     .as-mp-tbl tbody tr:nth-child(odd) td { background: #ffffff !important; }
@@ -309,9 +317,9 @@
             <col style="width:5.4%;" />
           {% else %}
             <col style="width:2.8%;" />
-            <col style="width:15.5%;" />
-            <col style="width:5.2%;" />
-            {% set day_w = (61.5 / d_len)|round(3) %}
+            <col style="width:14.5%;" />
+            <col style="width:6.8%;" />
+            {% set day_w = (60.9 / d_len)|round(3) %}
             {% for d in matrix.days %}<col style="width:{{ day_w }}%;" />{% endfor %}
             <col style="width:2.4%;" />
             <col style="width:2.4%;" />
@@ -321,8 +329,8 @@
           {% endif %}
         {% elif mode == 'full' and matrix.is_whole_year %}
           <col style="width:3.5%;" />
-          <col style="width:{{ '18.5%' if cls_filter else '15.5%' }};" />
-          {% if not cls_filter %}<col style="width:6.5%;" />{% endif %}
+          <col style="width:{{ '18.5%' if cls_filter else '14.5%' }};" />
+          {% if not cls_filter %}<col style="width:7.5%;" />{% endif %}
           {% set m_w = ((59.0 if cls_filter else 55.5) / 12.0)|round(3) %}
           {% for m_name in month_names %}<col style="width:{{ m_w }}%;" />{% endfor %}
           <col style="width:3.2%;" />
@@ -383,7 +391,7 @@
         <tr>
           <td><strong>{{ r.roll_number or '-' }}</strong></td>
           <td class="ta-l as-mp-name"><strong>{{ r.name }}</strong></td>
-          {% if not cls_filter %}<td class="ta-l">{{ r.school_class or '-' }}</td>{% endif %}
+          {% if not cls_filter %}<td class="ta-l as-mp-cls">{{ r.school_class or '-' }}</td>{% endif %}
           {% if mode == 'full' %}
             {% if matrix.is_whole_year %}
               {% for m_name in month_names %}
