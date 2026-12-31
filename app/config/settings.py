@@ -622,6 +622,16 @@ def build_effective_cfg(
         if val is not None and str(val).strip() != "":
             eff[cfg_k] = str(val).strip()
 
+    # Apply uploaded Institute Logo (from Setup Wizard / Admin Profile) when file exists under app/static/
+    raw_logo_rel = str(st.get("institute_logo_path") or "").strip().lstrip("/").replace("\\", "/")
+    if not raw_logo_rel and str(st.get("institute_logo_file") or "").strip():
+        raw_logo_rel = f"uploads/{os.path.basename(str(st['institute_logo_file']).strip())}"
+    if raw_logo_rel:
+        static_root = os.path.realpath(os.path.join(BASE_DIR, "app", "static"))
+        cand_logo = os.path.realpath(os.path.join(static_root, raw_logo_rel))
+        if (cand_logo == static_root or cand_logo.startswith(static_root + os.sep)) and os.path.isfile(cand_logo):
+            eff["LOGO_PATH"] = raw_logo_rel
+
     eff_classes = get_configured_class_options(st, eff)
     eff_batches = get_configured_batch_options(st, eff)
     eff["CLASS_OPTIONS_LIST"] = eff_classes

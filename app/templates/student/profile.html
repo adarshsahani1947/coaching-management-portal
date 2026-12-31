@@ -11,6 +11,48 @@
   {% endif %}
 </div>
 
+<div class="as-card" style="border-top:4px solid var(--primary);">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+    <h2 style="margin:0;">🪪 My Profile Review, Photo &amp; Uploaded Documents</h2>
+    <span class="as-badge as-badge-{{ 'warning' if is_pending else 'success' }}">{{ 'Pending Admission Approval' if is_pending else 'Approved Student' }}</span>
+  </div>
+  <div style="display:grid;grid-template-columns:minmax(150px,190px) 1fr;gap:18px;align-items:start;" class="as-profile-review-grid">
+    <div style="text-align:center;border:1.5px dashed var(--border-strong);border-radius:12px;padding:12px;background:var(--bg-surface-alt);">
+      {% if student.photo %}
+      <a href="{{ url_for('public.serve_private_media', filename=student.photo) }}" target="_blank" rel="noopener" title="Open full profile photo">
+        <img src="{{ url_for('public.serve_private_media', filename=student.photo) }}" alt="{{ student.name }} Photo" style="width:120px;height:142px;object-fit:cover;border-radius:10px;border:2px solid var(--border-subtle);background:#fff;display:block;margin:0 auto 8px;" />
+      </a>
+      <a class="as-btn as-btn-outline as-btn-sm" style="width:100%;justify-content:center;" href="{{ url_for('public.serve_private_media', filename=student.photo) }}" target="_blank" rel="noopener">🖼️ View Full Photo</a>
+      {% else %}
+      <div style="width:120px;height:142px;border-radius:10px;border:1px solid var(--border-subtle);background:var(--bg-surface);display:flex;align-items:center;justify-content:center;margin:0 auto 8px;color:var(--text-muted);font-size:0.8rem;padding:8px;">No Photo Uploaded</div>
+      {% endif %}
+      <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border-subtle);">
+        <div style="font-size:0.76rem;font-weight:700;color:var(--text-secondary);margin-bottom:6px;">Uploaded ID Document</div>
+        {% if student.id_doc %}
+        <a class="as-btn as-btn-secondary as-btn-sm" style="width:100%;justify-content:center;" href="{{ url_for('public.serve_private_media', filename=student.id_doc) }}" target="_blank" rel="noopener">📄 View / Download Doc</a>
+        {% else %}
+        <span style="font-size:0.78rem;color:var(--text-muted);">No ID document uploaded yet</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="as-table-wrap">
+      <table class="as-table" style="font-size:0.86rem;">
+        <tbody>
+          <tr><th style="width:32%;">Full Name</th><td><strong>{{ student.name }}</strong>{% if student.get('name_hi') %} <span style="color:var(--text-muted);">({{ student.name_hi }})</span>{% endif %} &bull; <code>@{{ student.username }}</code></td></tr>
+          <tr><th>Admission No / Roll</th><td>{{ student.admission_number or 'Pending' }} / {{ student.roll_number or '—' }}</td></tr>
+          <tr><th>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }} / Stream</th><td>{{ student.school_class or '—' }} / {{ student.batch or '—' }} / {{ student.stream or '—' }}</td></tr>
+          <tr><th>Father / Mother</th><td>{{ student.father_name or '—' }} / {{ student.mother_name or '—' }}</td></tr>
+          <tr><th>DOB / Gender</th><td>{{ student.dob or '—' }} / {{ student.gender or '—' }}</td></tr>
+          <tr><th>Mobile / Email</th><td>{{ student.phone|format_mobile10 if student.phone else '—' }} / {{ student.email or '—' }}</td></tr>
+          <tr><th>Aadhaar / ID</th><td>{% if student.national_id %}<code>{{ student.national_id|format_aadhaar }}</code>{% else %}—{% endif %}</td></tr>
+          <tr><th>Postal Address</th><td>{{ [student.address_line, student.post_office, student.police_station, student.city_block, student.district, student.state, student.postal_code]|select|join(', ') or '—' }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
 <form method="POST" class="as-card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
   <input type="hidden" name="action" value="update_contact" />
@@ -42,15 +84,25 @@
 
 {% if not is_pending %}
 <div class="as-card">
-  <h2>📝 Request Core Identity / Class Update (Requires Approval)</h2>
-  <p class="as-page-sub" style="margin-bottom:12px;">To correct your Name, Father/Mother Name, DOB, {{ cfg.CLASS_LABEL }}, or {{ cfg.GROUP_LABEL }}, submit a request with optional supporting proof.</p>
+  <h2>📝 Request Core Identity, Photo or Document Update (Requires Approval)</h2>
+  <p class="as-page-sub" style="margin-bottom:12px;">Any change to your Name, Parents, DOB, Gender, {{ cfg.CLASS_LABEL }}, {{ cfg.GROUP_LABEL }}, Aadhaar, Passport Photo, or ID Document is reviewed and applied only after Admin/Faculty approval.</p>
   <form method="POST" action="{{ url_for('student.student_request_edit') }}" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
     <div class="as-form-grid">
       <div class="as-field"><label>Corrected Full Name</label><input name="name" placeholder="{{ student.name }}" /></div>
+      <div class="as-field"><label>Name in Hindi (हिन्दी नाम)</label><input name="name_hi" placeholder="{{ student.get('name_hi') or '' }}" /></div>
       <div class="as-field"><label>Father's Name</label><input name="father_name" placeholder="{{ student.father_name or '' }}" /></div>
       <div class="as-field"><label>Mother's Name</label><input name="mother_name" placeholder="{{ student.mother_name or '' }}" /></div>
       <div class="as-field"><label>Date of Birth</label><input name="dob" type="date" /></div>
+      <div class="as-field">
+        <label>Gender</label>
+        <select name="gender">
+          <option value="">No change</option>
+          <option value="Male">Male</option>
+          <option value="Female">Female</option>
+          <option value="Other">Other</option>
+        </select>
+      </div>
       <div class="as-field">
         <label>{{ cfg.CLASS_LABEL }}</label>
         <select name="school_class"><option value="">No change</option>{% for c in class_options %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select>
@@ -59,29 +111,46 @@
         <label>{{ cfg.GROUP_LABEL }}</label>
         <select name="batch"><option value="">No change</option>{% for b in batch_options %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</select>
       </div>
+      <div class="as-field"><label>Stream</label><input name="stream" placeholder="{{ student.stream or 'e.g. Science / Arts / Commerce' }}" /></div>
+      <div class="as-field"><label>Aadhaar / 12-Digit ID</label><input name="national_id" placeholder="XXXX XXXX XXXX" /></div>
       <div class="as-field">
-        <label>Supporting Proof Document (PDF/JPG/PNG, max 1.5 MB)</label>
+        <label>New Passport Photo (JPG/PNG/WEBP, max 1 MB)</label>
+        <input name="new_photo" type="file" accept=".jpg,.jpeg,.png,.webp" />
+      </div>
+      <div class="as-field">
+        <label>New ID Document (PDF/JPG/PNG, max 1.5 MB)</label>
+        <input name="new_id_doc" type="file" accept=".pdf,.jpg,.jpeg,.png" />
+      </div>
+      <div class="as-field">
+        <label>Supporting Proof Document (Optional, PDF/JPG/PNG)</label>
         <input name="proof_doc" type="file" accept=".pdf,.jpg,.jpeg,.png" />
       </div>
     </div>
-    <button type="submit" class="as-btn as-btn-secondary" style="margin-top:8px;">📨 Submit Edit Request</button>
+    <button type="submit" class="as-btn as-btn-secondary" style="margin-top:8px;">📨 Submit Approval Request</button>
   </form>
 
   {% if edit_requests %}
   <h3 style="margin-top:16px;">My Edit Request History</h3>
   <div class="as-table-wrap">
     <table class="as-table">
-      <thead><tr><th>Requested Fields</th><th>Status</th><th>Submitted</th></tr></thead>
+      <thead><tr><th>Requested Changes &amp; Files</th><th>Status</th><th>Submitted</th></tr></thead>
       <tbody>
         {% for er in edit_requests %}
         <tr>
           <td>
             {% if er.name %}Name: {{ er.name }}; {% endif %}
+            {% if er.name_hi %}हिन्दी नाम: {{ er.name_hi }}; {% endif %}
             {% if er.father_name %}Father: {{ er.father_name }}; {% endif %}
+            {% if er.mother_name %}Mother: {{ er.mother_name }}; {% endif %}
+            {% if er.gender %}Gender: {{ er.gender }}; {% endif %}
             {% if er.national_id %}Aadhaar: {{ er.national_id|format_aadhaar }}; {% endif %}
             {% if er.school_class %}{{ cfg.CLASS_LABEL }}: {{ er.school_class }}; {% endif %}
             {% if er.batch %}{{ cfg.GROUP_LABEL }}: {{ er.batch }}; {% endif %}
-            {% if er.dob %}DOB: {{ er.dob }}{% endif %}
+            {% if er.stream %}Stream: {{ er.stream }}; {% endif %}
+            {% if er.dob %}DOB: {{ er.dob }}; {% endif %}
+            {% if er.photo %}<a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('public.serve_private_media', filename=er.photo) }}" target="_blank" rel="noopener">🖼️ New Photo</a> {% endif %}
+            {% if er.id_doc %}<a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('public.serve_private_media', filename=er.id_doc) }}" target="_blank" rel="noopener">📄 New ID Doc</a> {% endif %}
+            {% if er.proof_doc %}<a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('public.serve_private_media', filename=er.proof_doc) }}" target="_blank" rel="noopener">📎 Proof</a>{% endif %}
           </td>
           <td><span class="as-badge as-badge-{{ 'success' if er.status == 'Approved' else ('danger' if er.status == 'Rejected' else 'warning') }}">{{ er.status }}</span></td>
           <td>{{ er.requested_at }}</td>
@@ -107,7 +176,7 @@
       </div>
     </div>
     <div class="as-field">
-      <label>New Password (min 6 chars) *</label>
+      <label>New Password (min 8 chars) *</label>
       <div class="as-pw-wrap">
         <input id="asStuNewPw" name="new_password" type="password" required />
         <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asStuNewPw', this)">👁️</button>
@@ -116,4 +185,9 @@
   </div>
   <button type="submit" class="as-btn as-btn-secondary" style="margin-top:8px;">🔑 Update Password</button>
 </form>
+<style>
+  @media (max-width: 720px) {
+    .as-profile-review-grid { grid-template-columns: 1fr !important; }
+  }
+</style>
 {% endblock %}

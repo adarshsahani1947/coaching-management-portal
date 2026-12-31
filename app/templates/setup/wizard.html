@@ -7,15 +7,21 @@
 <div class="setup-shell">
   <div class="setup-header">
     <div>
-      <h1>🧙 {{ 'Institute Setup & Reconfiguration Wizard' if is_admin_mode else 'First-Time Portal Setup' }}</h1>
+      <h1>🧙 {{ 'Complete Institute & Admin Profile Setup' if mandatory_setup else ('Institute Setup & Reconfiguration Wizard' if is_admin_mode else 'First-Time Portal Setup') }}</h1>
       <p style="margin:2px 0 0;color:var(--text-secondary);font-size:0.9rem;">
-        Easy 4-step setup — no coding or config-file editing needed.
+        Easy 4-step setup — configure your Admin profile, Institute Name, Logo, Classes &amp; Modules from the browser. You can update everything anytime later.
       </p>
     </div>
-    {% if is_admin_mode %}
-      <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('admin.admin_dashboard') }}">Skip for Now →</a>
+    {% if is_admin_mode and not mandatory_setup %}
+      <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('admin.admin_dashboard') }}">← Back to Dashboard</a>
     {% endif %}
   </div>
+
+  {% if mandatory_setup %}
+  <div class="as-alert as-alert-info" style="margin-bottom:14px;">
+    <strong>First-Time Setup Required:</strong> Complete your Admin Profile and Institute Details (Name, Logo &amp; Branding) once to unlock your dashboard. You can edit any setting or logo later from <em>Setup Wizard</em> or <em>Admin Profile</em>.
+  </div>
+  {% endif %}
 
   <!-- Stepper -->
   <div class="setup-stepper" id="setupStepper" role="tablist">
@@ -138,6 +144,10 @@
           <input class="cmp-input" id="suEmail" name="institute_email" type="email" value="{{ cfg_data.INSTITUTE_EMAIL or '' }}" placeholder="info@institute.com" />
         </div>
         <div class="cmp-field">
+          <label for="suWebsite">Website URL (optional)</label>
+          <input class="cmp-input" id="suWebsite" name="institute_website" type="url" value="{{ cfg_data.INSTITUTE_WEBSITE or '' }}" placeholder="https://yourinstitute.com" />
+        </div>
+        <div class="cmp-field">
           <label for="suSession">Academic Session</label>
           <input class="cmp-input" id="suSession" name="academic_session" value="{{ default_academic_session }}" placeholder="2026-27" />
         </div>
@@ -153,8 +163,13 @@
           <input class="cmp-input" id="suCurrency" name="currency_symbol" value="{{ currency_symbol }}" maxlength="5" />
         </div>
         <div class="cmp-field">
-          <label for="suLogo">Institute Logo (optional PNG/JPG)</label>
-          <input class="cmp-input" id="suLogo" name="institute_logo" type="file" accept="image/*" />
+          <label for="suLogo">Institute Logo (PNG / JPG / WEBP — changeable anytime)</label>
+          <div style="display:flex;align-items:center;gap:10px;">
+            {% if cfg_data.LOGO_PATH %}
+              <img src="{{ url_for('static', filename=cfg_data.LOGO_PATH) }}" alt="Current Logo" style="width:42px;height:42px;border-radius:8px;object-fit:cover;border:1px solid var(--border-subtle);flex-shrink:0;" onerror="this.style.display='none'" />
+            {% endif %}
+            <input class="cmp-input" id="suLogo" name="institute_logo" type="file" accept="image/png,image/jpeg,image/webp" />
+          </div>
         </div>
         <div class="cmp-field" style="grid-column:1 / -1;">
           <label for="suClasses">Allowed Classes / Courses (comma separated — ONLY these appear in registration &amp; enrollment dropdowns)</label>

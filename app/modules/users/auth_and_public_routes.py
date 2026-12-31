@@ -1629,6 +1629,7 @@ def draft_load() -> Any:
 
 @public_bp.route("/media/<path:filename>")
 def serve_private_media(filename: str) -> Any:
+    from app.config.settings import LEGACY_PHOTOS_DIR
     from app.core.audit.service import record_sensitive_access
     role, uid, _, _, _ = get_active_web_session()
     if not role:
@@ -1636,7 +1637,7 @@ def serve_private_media(filename: str) -> Any:
     safe = secure_filename(os.path.basename(filename or ""))
     if not safe:
         return "Invalid filename", 400
-    for folder in (PHOTOS_DIR, PRIVATE_DOCS_DIR, UPLOAD_DIR):
+    for folder in (PHOTOS_DIR, PRIVATE_DOCS_DIR, LEGACY_PHOTOS_DIR, UPLOAD_DIR):
         real_folder = os.path.realpath(folder)
         cand = os.path.realpath(os.path.join(real_folder, safe))
         if not cand.startswith(real_folder + os.sep):
@@ -1654,11 +1655,27 @@ def serve_private_media(filename: str) -> Any:
                     return "Forbidden", 403
                 return send_from_directory(folder, safe)
             if role == "teacher":
-                if session.get("teacher_pending"):
-                    return "Forbidden", 403
                 conn = get_db_connection()
                 try:
                     tid = int(session.get("teacher_id") or 0)
+                    # Always allow a teacher (active or pending) to view their OWN photo, document, signature, or edit-request uploads
+                    own_t = conn.execute(
+                        "SELECT 1 FROM teachers WHERE id=? AND (photo=? OR id_doc=? OR signature_path=?)",
+                        (tid, safe, safe, safe),
+                    ).fetchone()
+                    if not own_t:
+                        try:
+                            own_t = conn.execute(
+                                "SELECT 1 FROM teacher_edit_requests WHERE teacher_id=? AND (photo=? OR id_doc=? OR proof_doc=?)",
+                                (tid, safe, safe, safe),
+                            ).fetchone()
+                        except Exception:
+                            own_t = None
+                    if own_t:
+                        return send_from_directory(folder, safe)
+
+                    if session.get("teacher_pending"):
+                        return "Forbidden", 403
                     trow = conn.execute("SELECT status, can_approve_admissions FROM teachers WHERE id=?", (tid,)).fetchone()
                     if not trow or str(trow["status"] or "") != "Active":
                         return "Forbidden", 403
@@ -1667,8 +1684,8 @@ def serve_private_media(filename: str) -> Any:
                     if int(trow["can_approve_admissions"] or 0) == 1:
                         pend_doc = conn.execute(
                             "SELECT 1 FROM pending_registrations WHERE status='Pending' AND (id_doc=? OR photo=?) "
-                            "UNION SELECT 1 FROM profile_edit_requests WHERE status='Pending' AND proof_doc=?",
-                            (safe, safe, safe),
+                            "UNION SELECT 1 FROM profile_edit_requests WHERE status='Pending' AND (proof_doc=? OR id_doc=? OR photo=?)",
+                            (safe, safe, safe, safe, safe),
                         ).fetchone()
                         if pend_doc:
                             record_sensitive_access(
@@ -1703,9 +1720,24 @@ def serve_private_media(filename: str) -> Any:
                 if sig_base and safe == sig_base:
                     return send_from_directory(folder, safe)
                 if session.get("student_id"):
-                    own = conn.execute("SELECT 1 FROM students WHERE id = ? AND (photo = ? OR id_doc = ?)", (int(session["student_id"]), safe, safe)).fetchone()
+                    sid = int(session["student_id"])
+                    own = conn.execute(
+                        "SELECT 1 FROM students WHERE id = ? AND (photo = ? OR id_doc = ?)",
+                        (sid, safe, safe),
+                    ).fetchone()
+                    if not own:
+                        try:
+                            own = conn.execute(
+                                "SELECT 1 FROM profile_edit_requests WHERE student_id = ? AND (photo = ? OR id_doc = ? OR proof_doc = ?)",
+                                (sid, safe, safe, safe),
+                            ).fetchone()
+                        except Exception:
+                            own = None
                 elif session.get("pending_reg_id"):
-                    own = conn.execute("SELECT 1 FROM pending_registrations WHERE id = ? AND (photo = ? OR id_doc = ?)", (int(session["pending_reg_id"]), safe, safe)).fetchone()
+                    own = conn.execute(
+                        "SELECT 1 FROM pending_registrations WHERE id = ? AND (photo = ? OR id_doc = ?)",
+                        (int(session["pending_reg_id"]), safe, safe),
+                    ).fetchone()
                 else:
                     own = None
             finally:

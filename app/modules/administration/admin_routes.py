@@ -1225,6 +1225,7 @@ def _build_student_edit_preview(e: Dict[str, Any]) -> Dict[str, Any]:
     changes: List[Dict[str, str]] = []
     mapping = [
         ("name", "cur_name", "Full Name"),
+        ("name_hi", "cur_name_hi", "Name (Hindi)"),
         ("father_name", "cur_father_name", "Father's Name"),
         ("mother_name", "cur_mother_name", "Mother's Name"),
         ("dob", "cur_dob", "Date of Birth"),
@@ -1233,6 +1234,8 @@ def _build_student_edit_preview(e: Dict[str, Any]) -> Dict[str, Any]:
         ("batch", "cur_batch", "Batch"),
         ("stream", "cur_stream", "Stream"),
         ("national_id", "cur_national_id", "Aadhaar / 12-Digit ID"),
+        ("photo", "cur_photo", "Passport Photo"),
+        ("id_doc", "cur_id_doc", "ID Document"),
     ]
     for req_col, cur_col, lbl in mapping:
         nv = (e.get(req_col) or "").strip()
@@ -1241,6 +1244,12 @@ def _build_student_edit_preview(e: Dict[str, Any]) -> Dict[str, Any]:
             if req_col == "national_id":
                 ov = mask_aadhaar_value(ov, gender_eff) or "-"
                 nv = mask_aadhaar_value(nv, gender_eff) or nv
+            elif req_col == "photo":
+                ov = "Existing Photo" if ov != "-" else "None"
+                nv = "New Photo Uploaded (preview below)"
+            elif req_col == "id_doc":
+                ov = "Existing Document" if ov != "-" else "None"
+                nv = "New ID Document Uploaded (preview below)"
             changes.append({"label": lbl, "old": ov, "new": nv})
     return {
         "kind": "student_edit",
@@ -1248,6 +1257,8 @@ def _build_student_edit_preview(e: Dict[str, Any]) -> Dict[str, Any]:
         "title": e.get("cur_name") or "",
         "subtitle": f"Core Profile Edit Request • Adm #{e.get('cur_admission_number') or '-'} • Roll {e.get('cur_roll_number') or '-'}",
         "submitted_at": e.get("requested_at") or "",
+        "photo": e.get("photo") or e.get("cur_photo") or "",
+        "id_doc": e.get("id_doc") or e.get("cur_id_doc") or "",
         "proof_doc": e.get("proof_doc") or "",
         "changes": changes,
         "fields": [
@@ -1274,6 +1285,8 @@ def _build_teacher_edit_preview(te: Dict[str, Any]) -> Dict[str, Any]:
         ("phone", "cur_phone", "Mobile (10-Digit)"),
         ("email", "cur_email", "Email"),
         ("national_id", "cur_national_id", "Aadhaar / ID"),
+        ("photo", "cur_photo", "Passport Photo"),
+        ("id_doc", "cur_id_doc", "ID Document"),
     ]
     for req_col, cur_col, lbl in mapping:
         nv = (te.get(req_col) or "").strip()
@@ -1285,6 +1298,12 @@ def _build_teacher_edit_preview(te: Dict[str, Any]) -> Dict[str, Any]:
             elif req_col == "national_id":
                 ov = format_aadhaar_444(ov) or "-"
                 nv = format_aadhaar_444(nv) or nv
+            elif req_col == "photo":
+                ov = "Existing Photo" if ov != "-" else "None"
+                nv = "New Photo Uploaded (preview below)"
+            elif req_col == "id_doc":
+                ov = "Existing Document" if ov != "-" else "None"
+                nv = "New ID Document Uploaded (preview below)"
             changes.append({"label": lbl, "old": ov, "new": nv})
     return {
         "kind": "teacher_edit",
@@ -1292,6 +1311,9 @@ def _build_teacher_edit_preview(te: Dict[str, Any]) -> Dict[str, Any]:
         "title": te.get("cur_full_name") or "",
         "subtitle": f"Faculty Profile Edit Request • @{te.get('username') or '-'}",
         "submitted_at": te.get("requested_at") or "",
+        "photo": te.get("photo") or te.get("cur_photo") or "",
+        "id_doc": te.get("id_doc") or te.get("cur_id_doc") or "",
+        "proof_doc": te.get("proof_doc") or "",
         "changes": changes,
         "fields": [
             {"label": "Current Name", "value": te.get("cur_full_name") or "-"},
@@ -1421,7 +1443,11 @@ def admin_admissions() -> Any:
                         (actor, now_str, item_id),
                     )
                     if cur_e.rowcount == 1:
-                        updates = {col: req[col] for col in ("name", "father_name", "mother_name", "dob", "gender", "school_class", "batch", "stream", "national_id") if req[col]}
+                        updates = {
+                            col: req[col]
+                            for col in ("name", "name_hi", "father_name", "mother_name", "dob", "gender", "school_class", "batch", "stream", "national_id", "photo", "id_doc")
+                            if col in req.keys() and req[col]
+                        }
                         if updates:
                             set_clause = ", ".join(f"{k}=?" for k in updates) + ", updated_at=?"
                             conn.execute(f"UPDATE students SET {set_clause} WHERE id=?", (*updates.values(), now_str, req["student_id"]))
@@ -1446,7 +1472,11 @@ def admin_admissions() -> Any:
                         (actor, now_str, item_id),
                     )
                     if cur_te.rowcount == 1:
-                        updates = {col: req[col] for col in ("full_name", "phone", "email", "subject", "qualification", "national_id") if col in req.keys() and req[col]}
+                        updates = {
+                            col: req[col]
+                            for col in ("full_name", "phone", "email", "subject", "qualification", "national_id", "photo", "id_doc")
+                            if col in req.keys() and req[col]
+                        }
                         if updates:
                             set_clause = ", ".join(f"{k}=?" for k in updates) + ", updated_at=?"
                             conn.execute(f"UPDATE teachers SET {set_clause} WHERE id=?", (*updates.values(), now_str, req["teacher_id"]))
@@ -1498,10 +1528,12 @@ def admin_admissions() -> Any:
                 dict(r)
                 for r in conn.execute(
                     """
-                    SELECT e.*, s.username, s.name AS cur_name, s.father_name AS cur_father_name,
+                    SELECT e.*, s.username, s.name AS cur_name, s.name_hi AS cur_name_hi,
+                           s.father_name AS cur_father_name,
                            s.mother_name AS cur_mother_name, s.dob AS cur_dob, s.gender AS cur_gender,
                            s.school_class AS cur_school_class, s.batch AS cur_batch, s.stream AS cur_stream,
                            s.national_id AS cur_national_id, s.phone AS cur_phone, s.email AS cur_email,
+                           s.photo AS cur_photo, s.id_doc AS cur_id_doc,
                            s.admission_number AS cur_admission_number, s.roll_number AS cur_roll_number,
                            s.address_line AS cur_address_line, s.post_office AS cur_post_office,
                            s.police_station AS cur_police_station, s.city_block AS cur_city_block,
@@ -1525,7 +1557,8 @@ def admin_admissions() -> Any:
                     """
                     SELECT e.*, t.username, t.full_name AS cur_full_name, t.phone AS cur_phone,
                            t.email AS cur_email, t.subject AS cur_subject, t.qualification AS cur_qualification,
-                           t.national_id AS cur_national_id, t.address_line AS cur_address_line,
+                           t.national_id AS cur_national_id, t.photo AS cur_photo, t.id_doc AS cur_id_doc,
+                           t.address_line AS cur_address_line,
                            t.post_office AS cur_post_office, t.district AS cur_district,
                            t.state AS cur_state, t.postal_code AS cur_postal_code
                     FROM teacher_edit_requests e
@@ -3794,6 +3827,47 @@ def admin_profile() -> Any:
                 flash("Admin Collector Signature removed (fee receipts you collect will leave a blank signature space).", "info")
                 return redirect(url_for("admin.admin_profile"))
 
+            if action == "upload_admin_photo":
+                photo_file = request.files.get("admin_photo")
+                if not photo_file or not photo_file.filename:
+                    flash("Please choose a JPG, PNG, or WEBP profile photo.", "warning")
+                    return redirect(url_for("admin.admin_profile"))
+                fname, ferr = save_validated_upload(
+                    photo_file, f"admin_{aid}", ALLOWED_PHOTO_EXTS, MAX_PHOTO_BYTES, "Admin Profile Photo", PHOTOS_DIR
+                )
+                if ferr or not fname:
+                    flash(ferr or "Could not save admin profile photo.", "danger")
+                else:
+                    conn.execute("UPDATE admins SET photo=?, updated_at=? WHERE id=?", (fname, now_in_timezone().strftime("%Y-%m-%d %H:%M:%S"), aid))
+                    conn.commit()
+                    flash("Admin profile photo updated!", "success")
+                return redirect(url_for("admin.admin_profile"))
+
+            if action == "remove_admin_photo":
+                conn.execute("UPDATE admins SET photo='', updated_at=? WHERE id=?", (now_in_timezone().strftime("%Y-%m-%d %H:%M:%S"), aid))
+                conn.commit()
+                flash("Admin profile photo removed.", "info")
+                return redirect(url_for("admin.admin_profile"))
+
+            if action == "upload_institute_logo":
+                logo_file = request.files.get("institute_logo")
+                if not logo_file or not logo_file.filename:
+                    flash("Please choose a PNG, JPG, or WEBP institute logo image.", "warning")
+                    return redirect(url_for("admin.admin_profile"))
+                from app.config.settings import UPLOAD_DIR
+                fname, ferr = save_validated_upload(
+                    logo_file, "institute_logo", ALLOWED_PHOTO_EXTS, MAX_PHOTO_BYTES, "Institute Logo", UPLOAD_DIR
+                )
+                if ferr or not fname:
+                    flash(ferr or "Could not save institute logo image.", "danger")
+                else:
+                    rel_logo = f"uploads/{fname}"
+                    set_setting("institute_logo_file", fname, updated_by=actor, conn=conn)
+                    set_setting("institute_logo_path", rel_logo, updated_by=actor, conn=conn)
+                    conn.commit()
+                    flash("Institute Logo updated across the portal, landing page, ID cards, and PDFs!", "success")
+                return redirect(url_for("admin.admin_profile"))
+
             username = (request.form.get("username") or adm["username"]).strip()
             full_name = (request.form.get("full_name") or adm["full_name"]).strip()
             email = (request.form.get("email") or "").strip().lower()
@@ -3839,7 +3913,7 @@ def admin_profile() -> Any:
                 UPDATE admins SET
                     username=?, password_hash=?, full_name=?, email=?, phone=?,
                     address_line=?, post_office=?, police_station=?, city_block=?, subdivision=?,
-                    district=?, state=?, country=?, postal_code=?, updated_at=?
+                    district=?, state=?, country=?, postal_code=?, profile_completed=1, updated_at=?
                 WHERE id=?
                 """,
                 (

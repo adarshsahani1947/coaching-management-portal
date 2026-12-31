@@ -16,21 +16,20 @@ cd coaching-management-portal
 python3 install.py
 ```
 
-`install.py` guides you interactively through every setting in the terminal (with examples, defaults, and `b` to go back at any step):
+`install.py` asks **only mandatory deployment & server settings** (with examples, defaults, and `b` to go back at any step) — all institute branding (name, logo, classes, batches) and Admin profile details are completed in the browser on first login:
 - Automatically checks and offers to install `requirements.txt`
 - Hosting target & runtime mode (Local / PythonAnywhere / Linux VPS / Docker-Cloud)
-- Institute identity, branding, language (`en`/`hi`), currency, timezone, classes & batches
 - Cryptographic secret & encryption keys (auto-generated or custom)
-- Initial Administrator & Developer accounts (or defer Admin to the browser `/setup` wizard)
+- Bootstrap Administrator & Developer login credentials
 - **OTP Delivery Selection** (strict 6-digit OTPs, 10-minute temporary TTL, latest-OTP-only):
   - **Test OTP Mode** (custom 6-digit code, e.g. `123456`)
   - **Email OTP (SMTP)** (Gmail, Zoho, Outlook, or Custom SMTP)
   - **SMS Gateway** (Fast2SMS, Twilio, or Custom HTTPS Webhook)
   - **Both Email + SMS** or **Configure Later**
-- Databases, external exam media folder (`storage/exam_media/`), and optional AI Copilot LLM keys
+- Databases & external exam media folder (`storage/exam_media/`)
 - Final review & jump-to-edit summary, database initialization, WSGI smoke check, and tailored launch instructions
 
-To update any setting later, run:
+To update server/OTP/key settings later, run:
 
 ```bash
 python3 install.py --reconfigure
@@ -43,8 +42,9 @@ python3 install.py --reconfigure
 
 ## Key Capabilities
 
-- **Clean Modern Landing Page**: Focused split Hero + Role-Tabbed Sign-In (`Student` / `Faculty` / `Admin`), 3-card utility strip (Live CBT Count, Online Admissions, Instant QR/Token Verifier), Featured Public Mock Tests, Offered Programs/Batches, Announcements, and Campus Contact — full Light/Dark & English/Hindi support.
-- **First-Time Web Setup Wizard (`/setup` & `/admin/setup`)**: Configure institute details, branding colors, classes/batches, modules, and credentials directly from the browser.
+- **Clean Modern Landing Page with Top Announcements Banner**: Active institute announcements appear right at the **top of the landing page** so students and parents never miss important notices, followed by the split Hero + Role-Tabbed Sign-In (`Student` / `Faculty` / `Admin`), 3-card utility strip (Live CBT Count, Online Admissions, Instant QR/Token Verifier), Featured Public Mock Tests, Offered Programs/Batches, and Campus Contact — full Light/Dark & English/Hindi support.
+- **Mandatory First-Login Web Setup Wizard (`/admin/setup`) & Live Branding**: On first login after deployment, the Admin is guided directly to complete their **Admin Profile**, **Institute Name**, **Institute Logo upload**, tagline, contact details, classes/batches, and enabled modules — and can update any of them (including Logo and Admin Profile Photo) anytime later from `/admin/setup` or `/admin/profile`.
+- **Self-Service Profile Photo & Document Review with Approval Workflow**: Students, Faculty, and Admins can view their own uploaded profile photo and ID documents directly on their profile page. Contact/address updates save immediately, while Student & Faculty changes to core identity, profile photo, or ID documents require Admin/Faculty review and approval before replacing official records.
 - **Student Admissions, Privacy & Directory**: Auto-Hindi transliteration, optional document uploads (zero Aadhaar prompts), scalable `YYNNN` → `YYNNNN` admission numbers, female contact masking with audited reveal, batch promotion, and ID cards.
 - **Mobile-First 3-Step Fee Collection & Clean A4 PDFs**: Multi-month pill selector, cross-year receipts, 12-month fee matrix, clean official Student/Office A4 receipts (1-up / 2-up / 3-up / Combined / Office Archive ZIP) with zero clutter or technical banners.
 - **Attendance & Faculty Payroll**: Daily/monthly student attendance with Portrait & Landscape A4 print support, faculty attendance, class/subject assignments, granular permissions, and salary payouts.

@@ -27,7 +27,87 @@
 .lp-root {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 20px;
+}
+
+/* Top High-Visibility Announcements Banner */
+.lp-announce-top {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--primary);
+  border-radius: var(--radius-lg);
+  padding: 14px 18px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lp-announce-top-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lp-announce-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.lp-announce-count {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.lp-announce-top-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lp-announce-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-alt);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.lp-announce-title {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.lp-announce-msg {
+  color: var(--text-secondary);
+}
+
+.lp-announce-more summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--primary);
+  list-style: none;
+}
+
+.lp-announce-more summary::-webkit-details-marker {
+  display: none;
 }
 
 .lp-hero {

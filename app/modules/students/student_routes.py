@@ -190,15 +190,27 @@ def student_upload_docs() -> Any:
             flash("Select a photo or ID document file to upload.", "warning")
             return redirect(url_for("student.student_dashboard"))
 
-        tbl = "pending_registrations" if is_pending else "students"
-        new_photo = photo_name or stu.get("photo") or ""
-        new_doc = doc_name or stu.get("id_doc") or ""
-        conn.execute(f"UPDATE {tbl} SET photo=?, id_doc=? WHERE id=?", (new_photo, new_doc, sid))
-        conn.commit()
-        flash("Documents uploaded and saved to your profile.", "success")
+        if is_pending:
+            new_photo = photo_name or stu.get("photo") or ""
+            new_doc = doc_name or stu.get("id_doc") or ""
+            conn.execute("UPDATE pending_registrations SET photo=?, id_doc=? WHERE id=?", (new_photo, new_doc, sid))
+            conn.commit()
+            flash("Documents saved to your pending admission application.", "success")
+        else:
+            now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+            conn.execute(
+                """
+                INSERT INTO profile_edit_requests (
+                    student_id, photo, id_doc, status, requested_at
+                ) VALUES (?, ?, ?, 'Pending', ?)
+                """,
+                (sid, photo_name or "", doc_name or "", now_str),
+            )
+            conn.commit()
+            flash("Photo / ID document update request submitted for Admin/Faculty approval.", "success")
     finally:
         conn.close()
-    return redirect(url_for("student.student_dashboard"))
+    return redirect(url_for("student.student_profile"))
 
 
 @student_bp.route("/request-edit", methods=["POST"])
@@ -214,6 +226,7 @@ def student_request_edit() -> Any:
         if not stu:
             return redirect(url_for("public.logout"))
         name = (request.form.get("name") or "").strip().upper()
+        name_hi = (request.form.get("name_hi") or "").strip()[:120]
         father_name = (request.form.get("father_name") or "").strip().upper()
         mother_name = (request.form.get("mother_name") or "").strip().upper()
         dob = (request.form.get("dob") or "").strip()
@@ -241,14 +254,20 @@ def student_request_edit() -> Any:
             flash(nid_err, "danger")
             return redirect(url_for("student.student_profile"))
 
+        new_photo_name, photo_err = save_validated_upload(
+            request.files.get("new_photo"), f"{stu['username']}_req", ALLOWED_PHOTO_EXTS, MAX_PHOTO_BYTES, "Passport Photo", PHOTOS_DIR
+        )
+        new_doc_name, doc_err = save_validated_upload(
+            request.files.get("new_id_doc"), f"{stu['username']}_idreq", ALLOWED_DOC_EXTS, MAX_DOC_BYTES, "ID Document", PRIVATE_DOCS_DIR
+        )
         proof_name, proof_err = save_validated_upload(
             request.files.get("proof_doc"), f"{stu['username']}_proof", ALLOWED_DOC_EXTS, MAX_DOC_BYTES, "Supporting Proof", PRIVATE_DOCS_DIR
         )
-        if proof_err:
-            flash(proof_err, "danger")
+        if photo_err or doc_err or proof_err:
+            flash(" ".join(e for e in (photo_err, doc_err, proof_err) if e), "danger")
             return redirect(url_for("student.student_profile"))
-        if not any((name, father_name, mother_name, dob, gender, school_class, batch, stream, national_id)):
-            flash("Enter at least one field you want updated.", "warning")
+        if not any((name, name_hi, father_name, mother_name, dob, gender, school_class, batch, stream, national_id, new_photo_name, new_doc_name)):
+            flash("Enter at least one field or upload a new photo/document you want updated.", "warning")
             return redirect(url_for("student.student_profile"))
 
         from app.core.encryption_service import encrypt_sensitive as _enc_pii
@@ -257,14 +276,18 @@ def student_request_edit() -> Any:
         conn.execute(
             """
             INSERT INTO profile_edit_requests (
-                student_id, name, father_name, mother_name, dob, gender,
-                school_class, batch, stream, national_id, proof_doc, status, requested_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?)
+                student_id, name, name_hi, father_name, mother_name, dob, gender,
+                school_class, batch, stream, national_id, photo, id_doc, proof_doc, status, requested_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?)
             """,
-            (sid, name, father_name, mother_name, dob, gender, school_class, batch, stream, national_id_enc, proof_name, now_str),
+            (
+                sid, name, name_hi, father_name, mother_name, dob, gender,
+                school_class, batch, stream, national_id_enc,
+                new_photo_name or "", new_doc_name or "", proof_name or "", now_str,
+            ),
         )
         conn.commit()
-        flash("Core profile edit request submitted for Admin/Faculty approval.", "success")
+        flash("Core profile / photo / document update request submitted for Admin/Faculty approval.", "success")
     finally:
         conn.close()
     return redirect(url_for("student.student_profile"))

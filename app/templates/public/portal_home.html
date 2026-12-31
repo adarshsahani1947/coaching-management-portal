@@ -11,6 +11,37 @@
      data-reset-verify="{{ url_for('public.reset_password_verify_otp') }}"
      data-reset-confirm="{{ url_for('public.reset_password_confirm') }}">
 
+  {% if public_notices %}
+  <!-- 0. Top High-Visibility Announcements Banner (Never Missed) -->
+  <section class="lp-announce-top" aria-label="Latest Announcements">
+    <div class="lp-announce-top-head">
+      <span class="lp-announce-pill">📢 {% if lang == 'hi' %}महत्वपूर्ण सूचनाएँ{% else %}Announcements{% endif %}</span>
+      <span class="lp-announce-count">{{ public_notices|length }} {% if lang == 'hi' %}सक्रिय{% else %}Active{% endif %}</span>
+    </div>
+    <div class="lp-announce-top-list">
+      {% for n in public_notices[:3] %}
+      <article class="lp-announce-row">
+        <strong class="lp-announce-title">{{ n.title }}</strong>
+        {% if n.message %}<span class="lp-announce-msg">{{ n.message }}</span>{% endif %}
+      </article>
+      {% endfor %}
+    </div>
+    {% if public_notices|length > 3 %}
+    <details class="lp-announce-more">
+      <summary>{% if lang == 'hi' %}+{{ public_notices|length - 3 }} और सूचनाएँ देखें{% else %}View {{ public_notices|length - 3 }} more announcement{{ '' if (public_notices|length - 3) == 1 else 's' }}{% endif %}</summary>
+      <div class="lp-announce-top-list" style="margin-top:8px;">
+        {% for n in public_notices[3:8] %}
+        <article class="lp-announce-row">
+          <strong class="lp-announce-title">{{ n.title }}</strong>
+          {% if n.message %}<span class="lp-announce-msg">{{ n.message }}</span>{% endif %}
+        </article>
+        {% endfor %}
+      </div>
+    </details>
+    {% endif %}
+  </section>
+  {% endif %}
+
   <!-- 1. Focused Split Hero: Institute Showcase + Clean Role Sign-In -->
   <section class="lp-hero">
     <div class="lp-hero-panel">
@@ -187,7 +218,7 @@
     </div>
   </section>
 
-  <!-- 3. Balanced 2-Column Feed: Tests & Programs | Announcements & Campus Contact -->
+  <!-- 3. Balanced 2-Column Feed: Featured Tests | Programs & Campus Contact -->
   <section class="lp-main-grid">
     <div class="lp-col">
       <div class="cmp-card lp-panel">
@@ -217,7 +248,9 @@
         <p class="lp-empty">{% if lang == 'hi' %}अभी कोई सार्वजनिक मॉक टेस्ट प्रकाशित नहीं है।{% else %}No public mock tests published yet. Check back soon.{% endif %}</p>
         {% endif %}
       </div>
+    </div>
 
+    <div class="lp-col">
       {% if class_options or batch_options or batch_cards or cfg.COURSES_LIST %}
       <div class="cmp-card lp-panel">
         <div class="lp-panel-head">
@@ -262,26 +295,6 @@
         </div>
       </div>
       {% endif %}
-    </div>
-
-    <div class="lp-col">
-      <div class="cmp-card lp-panel">
-        <div class="lp-panel-head">
-          <h2>📢 {% if lang == 'hi' %}नवीनतम सूचनाएँ{% else %}Latest Announcements{% endif %}</h2>
-        </div>
-        {% if public_notices %}
-        <div class="lp-notice-list">
-          {% for n in public_notices[:5] %}
-          <article class="lp-notice-item">
-            <div class="lp-notice-title">{{ n.title }}</div>
-            <div class="lp-notice-body">{{ n.message }}</div>
-          </article>
-          {% endfor %}
-        </div>
-        {% else %}
-        <p class="lp-empty">{% if lang == 'hi' %}अभी कोई सार्वजनिक सूचना नहीं है। आंतरिक अपडेट के लिए साइन इन करें।{% else %}No public notices right now. Sign in for internal updates.{% endif %}</p>
-        {% endif %}
-      </div>
 
       {% if cfg.INSTITUTE_ADDRESS or cfg.INSTITUTE_PHONE or cfg.INSTITUTE_EMAIL or cfg.INSTITUTE_WEBSITE %}
       <div class="cmp-card lp-panel lp-contact-card">

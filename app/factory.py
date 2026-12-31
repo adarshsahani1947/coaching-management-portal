@@ -298,6 +298,37 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
 
         if request.endpoint not in ("public.session_clock", "public.session_heartbeat"):
             session[act_key] = now_ts
+
+        # Enforce mandatory first-login Admin Profile & Institute Setup (Name, Logo & Details)
+        if role == "admin" and uid:
+            allowed_setup_eps = {
+                "setup.admin_setup_wizard",
+                "setup.public_setup_wizard",
+                "admin.admin_profile",
+                "public.logout",
+                "public.session_clock",
+                "public.session_heartbeat",
+                "public.serve_private_media",
+                "public.serve_exam_media",
+                "switch_language",
+                "health_check",
+                "static",
+            }
+            if request.endpoint not in allowed_setup_eps:
+                from app.modules.setup.setup_wizard_routes import is_admin_mandatory_setup_required
+                if is_admin_mandatory_setup_required(int(uid)):
+                    if is_api_request():
+                        return jsonify({
+                            "ok": False,
+                            "setup_required": True,
+                            "error": "Please complete your mandatory Admin Profile and Institute Setup first.",
+                            "redirect_url": url_for("setup.admin_setup_wizard"),
+                        }), 428
+                    flash(
+                        "Welcome! Please complete your mandatory Admin Profile and Institute Setup (Name, Logo & Details) to unlock the portal.",
+                        "info",
+                    )
+                    return redirect(url_for("setup.admin_setup_wizard"))
         return None
 
     @app.after_request

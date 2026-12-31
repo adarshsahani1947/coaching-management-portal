@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 """
-Coaching Management Portal — Universal Interactive Installer (`install.py`)
+Coaching Management Portal — Universal Mandatory-Only Installer (`install.py`)
 
-Single post-clone setup script for ANY hosting environment:
+Single post-clone deployment script for ANY hosting platform:
   - Local Computer (Windows / macOS / Linux)
-  - PythonAnywhere (generates exact Web Tab & WSGI config)
-  - Linux Server / VPS (Gunicorn + Nginx + systemd service unit)
-  - Cloud PaaS / Docker (Render, Railway, Fly.io, generic WSGI)
+  - PythonAnywhere (WSGI, no virtualenv required)
+  - Linux Server / VPS (Gunicorn + Nginx / systemd)
+  - Docker / Cloud PaaS (Render, Railway, Fly.io, Generic WSGI)
 
-Features:
-  - Pure Python 3.10+ stdlib at bootstrap (offers automatic `requirements.txt` install).
-  - Step-by-step interactive wizard with clear examples, validation, and Back (`b`)
-    navigation across every section and OTP delivery sub-menu.
-  - Strict 6-digit OTP configuration (Test OTP, Email SMTP, SMS Fast2SMS/Twilio/Custom HTTPS,
-    Both, or Configure Later) with 10-minute temporary TTL & latest-OTP-only enforcement.
-  - Final Review & Jump-to-Edit menu before writing `config/institute.cfg`,
-    `config/secrets.cfg`, and `.env` (chmod 0600 on POSIX).
-  - Initializes Main DB + Exam DB + `storage/exam_media/` cleanly with zero test data.
-  - Re-runnable anytime via `python3 install.py --reconfigure` or `--check`.
+Design principle:
+  - `install.py` asks ONLY mandatory server/deployment settings:
+      1. Hosting Platform & Runtime (Local / PythonAnywhere / Linux VPS / Cloud)
+      2. Security Keys & Session Policy (auto-generated or custom)
+      3. Initial Admin & Developer Bootstrap Credentials
+      4. OTP Delivery Selection (Test 6-digit OTP / Email SMTP / SMS / Both / Later)
+      5. Database & Storage Paths (Main DB, Exam DB, Exam Media folder)
+  - Institute Name, Logo, Favicon, Address, Classes, Batches, Theme, Modules,
+    and Admin Profile details are configured directly in the Web UI on first
+    Admin sign-in (mandatory on first login, editable anytime later).
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ _FORBIDDEN_PREDICTABLE_PASSWORDS = {
 
 
 class _GoBack(Exception):
-    """Internal control-flow signal when the user types 'b' / 'back'."""
+    """Control-flow signal when the user types 'b' / 'back'."""
 
 
 def _hr(title: str = "") -> None:
@@ -155,7 +155,6 @@ def _ask_choice(
     default_idx: int = 1,
     allow_back: bool = True,
 ) -> str:
-    """Display numbered menu and return selected option key."""
     print(f"\n  {title}:")
     for idx, (_key, label) in enumerate(options, start=1):
         marker = " (default)" if idx == default_idx else ""
@@ -214,7 +213,7 @@ def _validate_int_range(min_v: int, max_v: int, name: str):
 def _validate_https_url(val: str) -> str:
     s = str(val or "").strip()
     if not s.lower().startswith("https://"):
-        return "URL must start with https:// (required for secure outbound SMS webhooks)."
+        return "URL must start with https:// (required for secure outbound webhooks)."
     return ""
 
 
@@ -340,8 +339,7 @@ def install_requirements(req_file: Path) -> int:
 
 
 def _default_state(target_root: Path, args: argparse.Namespace) -> Dict[str, Any]:
-    """Build initial configuration state from existing files (if reconfiguring), env vars, or defaults."""
-    inst_existing = _parse_kv_file(target_root / "config" / "institute.cfg")
+    """Build mandatory deployment configuration state from existing files/env/defaults."""
     sec_existing = _parse_kv_file(target_root / "config" / "secrets.cfg")
     env_existing = _parse_kv_file(target_root / ".env")
 
@@ -374,47 +372,23 @@ def _default_state(target_root: Path, args: argparse.Namespace) -> Dict[str, Any
         "port": int(_get("", (os.environ, "PORT"), (env_existing, "PORT"), fallback=("5000" if hosting == "local" else "8000"))),
         "session_cookie_secure": (eff_env == "production"),
 
-        # Section 2: Institute Identity & Localization
-        "app_name": _get(args.app_name, (os.environ, "APP_NAME"), (inst_existing, "SUITE_NAME"), fallback="Coaching Management Portal"),
-        "centre_name": _get(args.centre_name, (os.environ, "CENTRE_NAME"), (inst_existing, "INSTITUTE_NAME"), fallback="My Coaching Institute"),
-        "centre_full_name": _get("", (inst_existing, "INSTITUTE_FULL_NAME"), fallback=""),
-        "centre_code": _get(args.centre_code, (os.environ, "CENTRE_CODE"), fallback="MAIN").upper(),
-        "branch_name": _get(args.branch_name, fallback="Main Campus"),
-        "branch_code": _get(args.branch_code, fallback="HQ").upper(),
-        "tagline": _get("", (inst_existing, "INSTITUTE_TAGLINE"), fallback="Excellence in Education, Transparency in Management"),
-        "address": _get("", (inst_existing, "INSTITUTE_ADDRESS"), fallback=""),
-        "phone": _get("", (inst_existing, "INSTITUTE_PHONE"), fallback=""),
-        "email": _get(args.admin_email, (inst_existing, "INSTITUTE_EMAIL"), fallback=""),
-        "website": _get("", (inst_existing, "INSTITUTE_WEBSITE"), fallback=""),
-        "default_lang": _get(args.default_lang, (inst_existing, "DEFAULT_LANGUAGE"), (env_existing, "APP_DEFAULT_LANG"), fallback="en").lower(),
-        "currency_symbol": _get("", (inst_existing, "CURRENCY_SYMBOL"), fallback="₹"),
-        "currency_code": _get("", (inst_existing, "CURRENCY_CODE"), fallback="INR").upper(),
-        "timezone": _get(args.timezone, (inst_existing, "TIMEZONE"), (env_existing, "APP_TIMEZONE"), fallback="Asia/Kolkata"),
-        "academic_session": _get(args.academic_session, (env_existing, "DEFAULT_ACADEMIC_SESSION"), fallback="2026-27"),
-        "class_options": _get("", (inst_existing, "CLASS_OPTIONS"), fallback="Class 8,Class 9,Class 10,Class 11,Class 12,Competitive"),
-        "batch_options": _get("", (inst_existing, "BATCH_OPTIONS"), fallback="Morning,Afternoon,Evening"),
-        "admission_prefix": _get(args.admission_prefix, (env_existing, "ADMISSION_PREFIX"), fallback="CMP").upper(),
-        "admission_format": _get(args.admission_format, (env_existing, "ADMISSION_FORMAT"), fallback="{yy}{seq:03d}"),
-
-        # Section 3: Security & Secrets
+        # Section 2: Security Keys & Policy
         "flask_secret_key": _get("", (os.environ, "FLASK_SECRET_KEY"), (sec_existing, "FLASK_SECRET_KEY"), fallback=""),
         "master_key": _get("", (os.environ, "MASTER_KEY"), (sec_existing, "MASTER_KEY"), fallback=""),
         "data_encryption_key": _get("", (os.environ, "AS_DATA_ENCRYPTION_KEY"), (sec_existing, "AS_DATA_ENCRYPTION_KEY"), (env_existing, "AS_DATA_ENCRYPTION_KEY"), fallback=""),
-        "timeout_sec": int(_get(args.timeout_sec or "", (inst_existing, "INACTIVITY_TIMEOUT_SEC"), fallback="600")),
+        "timeout_sec": int(_get(args.timeout_sec or "", (env_existing, "INACTIVITY_TIMEOUT_SEC"), fallback="600")),
         "bruteforce_max_attempts": int(_get("", (sec_existing, "BRUTEFORCE_MAX_ATTEMPTS"), fallback="5")),
         "bruteforce_lockout_seconds": int(_get("", (sec_existing, "BRUTEFORCE_LOCKOUT_SECONDS"), fallback="900")),
 
-        # Section 4: Initial Accounts
+        # Section 3: Bootstrap Accounts (Admin profile + Institute branding completed in Web UI!)
         "seed_admin_now": True,
         "admin_username": _get(args.admin_username, (os.environ, "INITIAL_ADMIN_USERNAME"), (sec_existing, "INITIAL_ADMIN_USERNAME"), fallback="admin"),
-        "admin_name": _get("", (sec_existing, "INITIAL_ADMIN_NAME"), fallback="Institute Administrator"),
-        "admin_email": _get(args.admin_email, (os.environ, "INITIAL_ADMIN_EMAIL"), (sec_existing, "INITIAL_ADMIN_EMAIL"), fallback=""),
         "admin_password": _get(args.admin_password, (os.environ, "INITIAL_ADMIN_PASSWORD"), fallback=""),
         "dev_username": _get(args.dev_username, (os.environ, "CODER_USERNAME"), (sec_existing, "CODER_USERNAME"), fallback="developer"),
         "dev_password": _get(args.dev_password, (os.environ, "CODER_PASSWORD"), fallback=""),
         "dev_was_generated": False,
 
-        # Section 5: OTP Delivery
+        # Section 4: OTP Delivery
         "otp_mode": otp_mode,
         "allow_test_otp": otp_mode == "test",
         "test_otp_code": _get(args.test_otp, (os.environ, "TEST_OTP_CODE"), (sec_existing, "TEST_OTP_CODE"), fallback=""),
@@ -434,25 +408,20 @@ def _default_state(target_root: Path, args: argparse.Namespace) -> Dict[str, Any
         "twilio_from_number": _get("", (sec_existing, "TWILIO_FROM_NUMBER"), fallback=""),
         "require_reg_otp": False,
 
-        # Section 6: Storage, Modules & Optional AI
+        # Section 5: Storage & Databases
         "db_path": _get(args.db_path, (os.environ, "AS_DB_PATH"), (env_existing, "AS_DB_PATH"), fallback=str(target_root / "storage" / "as_institute.sqlite3")),
         "exam_db_path": _get(args.exam_db_path, (os.environ, "EXAM_DB_PATH"), (env_existing, "EXAM_DB_PATH"), fallback=str(target_root / "storage" / "as_exams.sqlite3")),
         "exam_media_dir": _get("", (os.environ, "EXAM_MEDIA_DIR"), (env_existing, "EXAM_MEDIA_DIR"), fallback=str(target_root / "storage" / "exam_media")),
         "enable_mock_tests": not args.disable_mock_tests,
-        "enable_ai_assistant": not args.disable_ai_assistant,
-        "ai_provider": "none",
-        "ai_api_key": _get(args.ai_api_key, (os.environ, "AI_API_KEY"), (sec_existing, "AI_API_KEY"), fallback=""),
-        "ai_api_base_url": _get("", (os.environ, "AI_API_BASE_URL"), (sec_existing, "AI_API_BASE_URL"), fallback=""),
-        "ai_model": _get("", (os.environ, "AI_MODEL"), (sec_existing, "AI_MODEL"), fallback=""),
     }
 
 
 # ---------------------------------------------------------------------------
-# Interactive Wizard Sections (every section supports 'b' to step backward!)
+# Streamlined Interactive Sections (Mandatory Deployment Config Only)
 # ---------------------------------------------------------------------------
 
 def _section_1_hosting(st: Dict[str, Any], *, allow_back: bool) -> None:
-    _subhr("Section 1 / 6 — Hosting Platform & Runtime")
+    _subhr("Section 1 / 5 — Hosting Platform & Runtime")
     hosting_opts = [
         ("local", "Local Computer (Windows / macOS / Linux — http://127.0.0.1:5000)"),
         ("pythonanywhere", "PythonAnywhere Cloud Hosting (WSGI, no virtualenv required)"),
@@ -499,65 +468,26 @@ def _section_1_hosting(st: Dict[str, Any], *, allow_back: bool) -> None:
             step -= 1
 
 
-def _section_2_institute(st: Dict[str, Any]) -> None:
-    _subhr("Section 2 / 6 — Institute Identity, Branding & Localization")
-    steps: List[Tuple[str, Any]] = [
-        ("app_name", lambda: _ask("Portal Suite Name", default=st["app_name"], example="Coaching Management Portal", required=True)),
-        ("centre_name", lambda: _ask("Institute Short Name", default=st["centre_name"], example="Bright Future Academy", required=True)),
-        ("centre_full_name", lambda: _ask("Institute Full Official Name", default=st["centre_full_name"] or st["centre_name"], example="Bright Future Coaching Institute", required=True)),
-        ("tagline", lambda: _ask("Institute Tagline / Motto", default=st["tagline"], example="Excellence in Education")),
-        ("address", lambda: _ask("Campus Address", default=st["address"], example="12 Station Road, Patna, Bihar")),
-        ("phone", lambda: _ask("Official Helpline Phone", default=st["phone"], example="+91-98765-43210")),
-        ("email", lambda: _ask("Official Public Email", default=st["email"], example="office@brightfuture.in")),
-        ("website", lambda: _ask("Official Website URL (optional)", default=st["website"], example="https://brightfuture.in")),
-        ("default_lang", lambda: _ask_choice("Default Portal Language", [("en", "English"), ("hi", "Hindi / Hinglish")], default_idx=(1 if st["default_lang"] != "hi" else 2))),
-        ("currency_symbol", lambda: _ask("Currency Symbol", default=st["currency_symbol"], example="₹ or $ or £", required=True)),
-        ("currency_code", lambda: _ask("Currency ISO Code (3 letters)", default=st["currency_code"], example="INR or USD or GBP", required=True).upper()),
-        ("timezone", lambda: _ask("IANA Timezone", default=st["timezone"], example="Asia/Kolkata, UTC, America/New_York", required=True)),
-        ("academic_session", lambda: _ask("Academic Session", default=st["academic_session"], example="2026-27", required=True)),
-        ("class_options", lambda: _ask("Allowed Classes (comma-separated)", default=st["class_options"], example="Class 8, Class 9, Class 10, Class 11, Class 12", required=True)),
-        ("batch_options", lambda: _ask("Allowed Batches (comma-separated)", default=st["batch_options"], example="Morning, Afternoon, Evening", required=True)),
-        ("admission_prefix", lambda: _ask("Admission Number Prefix", default=st["admission_prefix"], example="BFA or ASI", required=True).upper()),
-        ("admission_format", lambda: _ask("Admission Number Format", default=st["admission_format"], example="{yy}{seq:03d} -> 26001", required=True)),
-    ]
-    idx = 0
-    while idx < len(steps):
-        key, fn = steps[idx]
-        try:
-            st[key] = fn()
-            idx += 1
-        except _GoBack:
-            if idx == 0:
-                raise
-            idx -= 1
-
-
-def _section_3_security(st: Dict[str, Any]) -> None:
-    _subhr("Section 3 / 6 — Security Keys & Session Policy")
-    print("  Tip: Press Enter on any key below to auto-generate a strong cryptographic random key.")
+def _section_2_security(st: Dict[str, Any]) -> None:
+    _subhr("Section 2 / 5 — Server Security Keys")
+    print("  Press Enter on any key to auto-generate a cryptographically strong random key.")
     step = 0
-    while step < 6:
+    while step < 4:
         try:
             if step == 0:
-                val = _ask("Flask Secret Key (leave blank to auto-generate)", default=st["flask_secret_key"], example="64-char random hex", secret=True)
+                val = _ask("Flask Secret Key (blank = auto-generate)", default=st["flask_secret_key"], example="64-char random hex", secret=True)
                 st["flask_secret_key"] = val or secrets.token_hex(32)
                 step += 1
             elif step == 1:
-                val = _ask("Emergency Master Key for /developer/logs (blank to auto-generate)", default=st["master_key"], example="48-char random hex", secret=True)
+                val = _ask("Emergency Master Key for /developer/logs (blank = auto-generate)", default=st["master_key"], example="48-char random hex", secret=True)
                 st["master_key"] = val or secrets.token_hex(24)
                 step += 1
             elif step == 2:
-                val = _ask("Field Data Encryption Key (blank to auto-generate)", default=st["data_encryption_key"], example="64-char random hex", secret=True)
+                val = _ask("Field Data Encryption Key (blank = auto-generate)", default=st["data_encryption_key"], example="64-char random hex", secret=True)
                 st["data_encryption_key"] = val or secrets.token_hex(32)
                 step += 1
             elif step == 3:
                 st["timeout_sec"] = int(_ask("Web Inactivity Auto-Logout (seconds)", default=str(st["timeout_sec"]), example="600 = 10 minutes", validator=_validate_int_range(60, 86400, "Timeout")))
-                step += 1
-            elif step == 4:
-                st["bruteforce_max_attempts"] = int(_ask("Max Wrong Login Attempts Before Lockout", default=str(st["bruteforce_max_attempts"]), example="5", validator=_validate_int_range(3, 50, "Max attempts")))
-                step += 1
-            elif step == 5:
-                st["bruteforce_lockout_seconds"] = int(_ask("Lockout Duration (seconds)", default=str(st["bruteforce_lockout_seconds"]), example="900 = 15 minutes", validator=_validate_int_range(60, 86400, "Lockout duration")))
                 step += 1
         except _GoBack:
             if step == 0:
@@ -565,39 +495,35 @@ def _section_3_security(st: Dict[str, Any]) -> None:
             step -= 1
 
 
-def _section_4_accounts(st: Dict[str, Any]) -> None:
-    _subhr("Section 4 / 6 — Administrator & Developer Accounts")
+def _section_3_accounts(st: Dict[str, Any]) -> None:
+    _subhr("Section 3 / 5 — Bootstrap Admin & Developer Login")
     min_pw = 10 if st["env"] == "production" else 8
-    print(f"  Password policy for {st['env']} mode: minimum {min_pw} characters (common passwords blocked).")
+    print("  Note: Institute Name, Logo, Address, Classes, Batches & full Admin Profile")
+    print("        are set up right in the Web Admin Panel on first login (and editable later).")
+    print(f"  Password policy ({st['env']}): minimum {min_pw} characters (common passwords blocked).")
     step = 0
-    while step < 7:
+    while step < 5:
         try:
             if step == 0:
                 st["seed_admin_now"] = _ask_bool(
-                    "Create initial Admin account now? (Choose 'n' to use Web First-Run /setup wizard instead)",
+                    "Set initial Admin login now? (Choose 'n' to create Admin directly in browser /setup)",
                     default=st["seed_admin_now"],
                 )
                 step += 1
             elif step == 1:
                 if not st["seed_admin_now"]:
-                    step = 5
+                    step = 3
                 else:
-                    st["admin_username"] = _ask("Admin Username", default=st["admin_username"], example="principal or admin", required=True)
+                    st["admin_username"] = _ask("Initial Admin Username", default=st["admin_username"], example="admin or principal", required=True)
                     step += 1
             elif step == 2:
-                st["admin_name"] = _ask("Admin Display Name", default=st["admin_name"] or f"{st['centre_name']} Admin", example="Dr. R. K. Sharma", required=True)
-                step += 1
-            elif step == 3:
-                st["admin_email"] = _ask("Admin Email (for recovery OTPs)", default=st["admin_email"] or st["email"], example="admin@brightfuture.in")
-                step += 1
-            elif step == 4:
-                pw, _ = _prompt_password_interactive("Admin Password", min_pw, allow_blank_auto=False)
+                pw, _ = _prompt_password_interactive("Initial Admin Password", min_pw, allow_blank_auto=False)
                 st["admin_password"] = pw
                 step += 1
-            elif step == 5:
+            elif step == 3:
                 st["dev_username"] = _ask("Developer Console Username (/developer/login)", default=st["dev_username"], example="developer", required=True)
                 step += 1
-            elif step == 6:
+            elif step == 4:
                 pw, was_gen = _prompt_password_interactive("Developer Console Password", min_pw, allow_blank_auto=True)
                 st["dev_password"] = pw
                 st["dev_was_generated"] = was_gen
@@ -605,14 +531,13 @@ def _section_4_accounts(st: Dict[str, Any]) -> None:
         except _GoBack:
             if step == 0:
                 raise
-            if step == 5 and not st["seed_admin_now"]:
+            if step == 3 and not st["seed_admin_now"]:
                 step = 0
             else:
                 step -= 1
 
 
 def _configure_smtp_subflow(st: Dict[str, Any]) -> None:
-    """Interactive SMTP sub-flow. Pressing 'b' at step 0 returns to OTP delivery selection."""
     presets = [
         ("gmail", "Gmail SMTP (smtp.gmail.com, port 587, STARTTLS — uses 16-char App Password)"),
         ("zoho", "Zoho Mail (smtp.zoho.in, port 587, STARTTLS)"),
@@ -641,13 +566,13 @@ def _configure_smtp_subflow(st: Dict[str, Any]) -> None:
                 st["smtp_use_tls"] = _ask_bool("Enable STARTTLS?", default=(st["smtp_port"] != 465))
                 step += 1
             elif step == 4:
-                st["smtp_user"] = _ask("SMTP Login Email / Username", default=st["smtp_user"] or st["email"], example="alerts@brightfuture.in", required=True)
+                st["smtp_user"] = _ask("SMTP Login Email / Username", default=st["smtp_user"], example="alerts@yourdomain.com", required=True)
                 step += 1
             elif step == 5:
                 st["smtp_pass"] = _ask("SMTP Password / Gmail App Password", default=st["smtp_pass"], example="16-char app password", required=True, secret=True)
                 step += 1
             elif step == 6:
-                st["smtp_from"] = _ask("Sender 'From' Address", default=st["smtp_from"] or st["smtp_user"], example="no-reply@brightfuture.in", required=True)
+                st["smtp_from"] = _ask("Sender 'From' Address", default=st["smtp_from"] or st["smtp_user"], example="no-reply@yourdomain.com", required=True)
                 step += 1
         except _GoBack:
             if step == 0:
@@ -656,7 +581,6 @@ def _configure_smtp_subflow(st: Dict[str, Any]) -> None:
 
 
 def _configure_sms_subflow(st: Dict[str, Any]) -> None:
-    """Interactive SMS Gateway sub-flow. Pressing 'b' at provider choice returns to OTP menu."""
     sms_opts = [
         ("fast2sms", "Fast2SMS (India — DLT / OTP Route)"),
         ("twilio", "Twilio Programmable SMS (Global)"),
@@ -703,7 +627,6 @@ def _configure_sms_subflow(st: Dict[str, Any]) -> None:
                             raise
                         s_step -= 1
                 return
-            # custom_http
             s_step = 0
             while s_step < 2:
                 try:
@@ -717,7 +640,7 @@ def _configure_sms_subflow(st: Dict[str, Any]) -> None:
                         )
                         s_step += 1
                     elif s_step == 1:
-                        st["sms_api_key"] = _ask("Optional Bearer API Token (leave blank if URL has auth)", default=st["sms_api_key"], example="sk-sms-token", secret=True)
+                        st["sms_api_key"] = _ask("Optional Bearer API Token (blank if none)", default=st["sms_api_key"], example="sk-sms-token", secret=True)
                         s_step += 1
                 except _GoBack:
                     if s_step == 0:
@@ -725,20 +648,19 @@ def _configure_sms_subflow(st: Dict[str, Any]) -> None:
                     s_step -= 1
             return
         except _GoBack:
-            # Return to SMS provider menu cleanly
             continue
 
 
-def _section_5_otp(st: Dict[str, Any]) -> None:
-    _subhr("Section 5 / 6 — OTP Delivery Configuration (6-Digit, 10-Min Temporary TTL)")
-    print("  All OTPs are strictly 6 digits, valid for 10 minutes only, and dispatching")
-    print("  a new OTP immediately invalidates any older OTP.")
+def _section_4_otp(st: Dict[str, Any]) -> None:
+    _subhr("Section 4 / 5 — OTP Delivery Configuration (Strict 6-Digit, 10-Min TTL)")
+    print("  All OTPs are strictly 6 digits, stored temporarily for 10 minutes, and")
+    print("  dispatching a new OTP immediately invalidates any previous OTP.")
     otp_opts = [
-        ("test", "Test OTP Mode — Fixed 6-digit OTP (e.g. 123456) for testing / offline setup"),
+        ("test", "Test OTP Mode — Fixed 6-digit OTP (e.g. 123456) for testing / initial setup"),
         ("email", "Email OTP via SMTP (Gmail, Zoho, Outlook, or Custom SMTP)"),
         ("sms", "SMS OTP Gateway (Fast2SMS, Twilio, or Custom HTTPS Webhook)"),
         ("both", "Both Email (SMTP) + SMS Gateway"),
-        ("none", "Disabled / Configure Later in Admin/Developer Settings"),
+        ("none", "Disabled / Configure Later"),
     ]
 
     while True:
@@ -746,9 +668,6 @@ def _section_5_otp(st: Dict[str, Any]) -> None:
         mode = _ask_choice("Choose OTP Delivery Method", otp_opts, default_idx=def_idx, allow_back=True)
         try:
             if mode == "test":
-                if st["env"] == "production":
-                    print("    ! Note: Test OTP is intended for staging/setup before Email/SMS is configured.")
-                    print("      The code is NEVER shown on the website, and you can switch to Email/SMS anytime via --reconfigure.")
                 code = _ask(
                     "Enter fixed 6-digit Test OTP code",
                     default=st["test_otp_code"] if (len(st["test_otp_code"]) == 6 and st["test_otp_code"].isdigit()) else "",
@@ -800,32 +719,25 @@ def _section_5_otp(st: Dict[str, Any]) -> None:
                 st["sms_api_url"] = ""
 
             st["require_reg_otp"] = _ask_bool(
-                "Require 6-digit OTP verification during public Student/Teacher self-registration?",
+                "Require 6-digit OTP during public Student/Teacher self-registration?",
                 default=st["require_reg_otp"],
             )
             return
         except _GoBack:
-            # Return smoothly to OTP delivery menu so the user can pick another option!
             continue
 
 
-def _section_6_storage_and_ai(st: Dict[str, Any]) -> None:
-    _subhr("Section 6 / 6 — Databases, Exam Media Folder & Optional AI Copilot")
-    ai_opts = [
-        ("none", "Built-in Free Live GK Search + Math Engine Only (No API key needed)"),
-        ("github", "GitHub Models (gpt-4o-mini)"),
-        ("groq", "Groq Cloud (llama-3.1-8b-instant)"),
-        ("gemini", "Google Gemini OpenAI-Compatible Endpoint"),
-        ("custom", "Custom OpenAI-Compatible API Endpoint"),
-    ]
+def _section_5_storage(st: Dict[str, Any]) -> None:
+    _subhr("Section 5 / 5 — Database & Exam Media Storage Paths")
+    print("  Press Enter to accept the recommended defaults inside storage/.")
     step = 0
-    while step < 6:
+    while step < 4:
         try:
             if step == 0:
                 st["db_path"] = _ask("Main Portal SQLite DB Path", default=st["db_path"], example="storage/as_institute.sqlite3", required=True)
                 step += 1
             elif step == 1:
-                st["enable_mock_tests"] = _ask_bool("Enable Online CBT Mock Tests & Exam DB?", default=st["enable_mock_tests"])
+                st["enable_mock_tests"] = _ask_bool("Initialize separate Online CBT Exam DB?", default=st["enable_mock_tests"])
                 step += 1
             elif step == 2:
                 if not st["enable_mock_tests"]:
@@ -839,48 +751,6 @@ def _section_6_storage_and_ai(st: Dict[str, Any]) -> None:
                 else:
                     st["exam_media_dir"] = _ask("External Exam Media Directory (for JSON images/SVGs)", default=st["exam_media_dir"], example="storage/exam_media", required=True)
                     step += 1
-            elif step == 4:
-                st["enable_ai_assistant"] = _ask_bool("Enable VidyaAI Study & Portal Copilot?", default=st["enable_ai_assistant"])
-                step += 1
-            elif step == 5:
-                if not st["enable_ai_assistant"]:
-                    step += 1
-                else:
-                    def_idx = next((i for i, (k, _) in enumerate(ai_opts, 1) if k == st["ai_provider"]), 1)
-                    pick = _ask_choice("Optional LLM Upgrade for VidyaAI", ai_opts, default_idx=def_idx, allow_back=True)
-                    st["ai_provider"] = pick
-                    if pick == "none":
-                        st["ai_api_key"] = ""
-                        st["ai_api_base_url"] = ""
-                        st["ai_model"] = ""
-                        step += 1
-                    else:
-                        if pick == "github":
-                            st["ai_api_base_url"] = "https://models.inference.ai.azure.com/chat/completions"
-                            st["ai_model"] = "gpt-4o-mini"
-                        elif pick == "groq":
-                            st["ai_api_base_url"] = "https://api.groq.com/openai/v1/chat/completions"
-                            st["ai_model"] = "llama-3.1-8b-instant"
-                        elif pick == "gemini":
-                            st["ai_api_base_url"] = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-                            st["ai_model"] = "gemini-2.0-flash"
-                        a_step = 0
-                        while a_step < 3:
-                            try:
-                                if a_step == 0:
-                                    st["ai_api_key"] = _ask("AI API Key", default=st["ai_api_key"], example="ghp_... or gsk_...", required=True, secret=True)
-                                    a_step += 1
-                                elif a_step == 1:
-                                    st["ai_api_base_url"] = _ask("AI API Base URL", default=st["ai_api_base_url"], example="https://api.groq.com/openai/v1/chat/completions", required=True, validator=_validate_https_url)
-                                    a_step += 1
-                                elif a_step == 2:
-                                    st["ai_model"] = _ask("AI Model Name", default=st["ai_model"], example="gpt-4o-mini or llama-3.1-8b-instant", required=True)
-                                    a_step += 1
-                            except _GoBack:
-                                if a_step == 0:
-                                    raise
-                                a_step -= 1
-                        step += 1
         except _GoBack:
             if step == 0:
                 raise
@@ -888,43 +758,39 @@ def _section_6_storage_and_ai(st: Dict[str, Any]) -> None:
 
 
 def _print_review_summary(st: Dict[str, Any]) -> None:
-    _hr("Review Your Configuration")
+    _hr("Review Mandatory Deployment Configuration")
     otp_desc = st["otp_mode"].upper()
     if st["otp_mode"] == "test":
-        otp_desc = f"TEST OTP (6-digit code: {_mask_secret(st['test_otp_code'])}, 10-min temporary TTL)"
+        otp_desc = f"TEST OTP (6-digit: {_mask_secret(st['test_otp_code'])}, 10-min TTL)"
     elif st["otp_mode"] == "email":
-        otp_desc = f"EMAIL SMTP ({st['smtp_host']}:{st['smtp_port']}, user={st['smtp_user'] or '(not configured)'})"
+        otp_desc = f"EMAIL SMTP ({st['smtp_host']}:{st['smtp_port']}, user={st['smtp_user'] or '(not set)'})"
     elif st["otp_mode"] == "sms":
         otp_desc = f"SMS ({st['sms_provider']})"
     elif st["otp_mode"] == "both":
         otp_desc = f"EMAIL ({st['smtp_host']}) + SMS ({st['sms_provider']})"
 
     print(f"  [1] Hosting & Runtime : {st['hosting']} | env={st['env']} | bind={st['host']}:{st['port']} | secure_cookie={st['session_cookie_secure']}")
-    print(f"  [2] Institute         : {st['centre_name']} ({st['centre_full_name'] or st['centre_name']})")
-    print(f"                        : lang={st['default_lang']} | currency={st['currency_symbol']} ({st['currency_code']}) | tz={st['timezone']} | session={st['academic_session']}")
-    print(f"                        : classes={st['class_options']}")
-    print(f"                        : batches={st['batch_options']}")
-    print(f"  [3] Security Keys     : FLASK_SECRET_KEY={_mask_secret(st['flask_secret_key'])} | MASTER_KEY={_mask_secret(st['master_key'])} | timeout={st['timeout_sec']}s")
-    print(f"  [4] Accounts          : Admin={'seed now (' + st['admin_username'] + ')' if st['seed_admin_now'] else 'Web /setup wizard'} | Developer={st['dev_username']}")
-    print(f"  [5] OTP Delivery      : {otp_desc} | reg_otp={'ON' if st['require_reg_otp'] else 'OFF'}")
-    print(f"  [6] Storage & AI      : Main DB={st['db_path']}")
+    print(f"  [2] Security Keys     : FLASK_SECRET_KEY={_mask_secret(st['flask_secret_key'])} | MASTER_KEY={_mask_secret(st['master_key'])} | timeout={st['timeout_sec']}s")
+    print(f"  [3] Bootstrap Logins  : Admin={'seed now (' + st['admin_username'] + ')' if st['seed_admin_now'] else 'Web /setup wizard'} | Developer={st['dev_username']}")
+    print(f"  [4] OTP Delivery      : {otp_desc} | reg_otp={'ON' if st['require_reg_otp'] else 'OFF'}")
+    print(f"  [5] Storage & DBs     : Main DB={st['db_path']}")
     print(f"                        : Exam DB={st['exam_db_path'] if st['enable_mock_tests'] else '(disabled)'} | Media={st['exam_media_dir']}")
-    print(f"                        : AI Copilot={'ON (' + st['ai_provider'] + ')' if st['enable_ai_assistant'] else 'OFF'}")
-    print("")
+    print("\n  Institute Name, Logo, Address, Classes, Batches & Admin Profile will be")
+    print("  completed in the Web Admin Panel on first login (and editable anytime later).\n")
 
 
 def _run_interactive_wizard(st: Dict[str, Any]) -> bool:
-    _hr("Coaching Management Portal — Universal Interactive Setup")
-    print("  Configure your portal for Local, PythonAnywhere, Linux VPS, or Cloud hosting.")
-    print("  Press Enter to accept defaults, or type 'b' at any prompt to go back.")
+    _hr("Coaching Management Portal — Mandatory Server Setup")
+    print("  Only mandatory server & security settings are asked here.")
+    print("  Institute Name, Logo, Branding & Admin Profile are configured in the Web UI!")
+    print("  Press Enter for defaults, or type 'b' at any prompt to go back.")
 
     sections = [
         lambda: _section_1_hosting(st, allow_back=False),
-        lambda: _section_2_institute(st),
-        lambda: _section_3_security(st),
-        lambda: _section_4_accounts(st),
-        lambda: _section_5_otp(st),
-        lambda: _section_6_storage_and_ai(st),
+        lambda: _section_2_security(st),
+        lambda: _section_3_accounts(st),
+        lambda: _section_4_otp(st),
+        lambda: _section_5_storage(st),
     ]
 
     sec_idx = 0
@@ -936,22 +802,21 @@ def _run_interactive_wizard(st: Dict[str, Any]) -> bool:
             if sec_idx > 0:
                 sec_idx -= 1
 
-    # Interactive review & jump-to-edit loop
     while True:
         _print_review_summary(st)
-        raw = _read_line("  Enter [1-6] to edit a section, 's' to Save & Install, or 'q' to Quit [s]: ").strip().lower()
+        raw = _read_line("  Enter [1-5] to edit a section, 's' to Save & Install, or 'q' to Quit [s]: ").strip().lower()
         if raw in ("", "s", "save", "y", "yes"):
             return True
         if raw in ("q", "quit", "exit"):
             print("Installation cancelled. No files were modified.")
             return False
-        if raw in ("1", "2", "3", "4", "5", "6"):
+        if raw in ("1", "2", "3", "4", "5"):
             try:
                 sections[int(raw) - 1]()
             except _GoBack:
                 pass
             continue
-        print("  ✗ Enter a number 1–6 to edit, 's' to save & install, or 'q' to quit.")
+        print("  ✗ Enter 1–5 to edit, 's' to save & install, or 'q' to quit.")
 
 
 def _build_env_file(st: Dict[str, Any]) -> str:
@@ -972,21 +837,11 @@ def _build_env_file(st: Dict[str, Any]) -> str:
         f"EXAM_DB_PATH={st['exam_db_path']}",
         f"EXAM_MEDIA_DIR={st['exam_media_dir']}",
         "",
-        f"APP_DEFAULT_LANG={st['default_lang']}",
-        f"APP_TIMEZONE={st['timezone']}",
-        f"DEFAULT_ACADEMIC_SESSION={st['academic_session']}",
-        f"ADMISSION_PREFIX={st['admission_prefix']}",
-        f"ADMISSION_FORMAT={st['admission_format']}",
-        "",
         f"OTP_CHANNEL_MODE={st['otp_mode']}",
         f"ALLOW_TEST_OTP={'true' if st['allow_test_otp'] else 'false'}",
     ]
     if st["allow_test_otp"] and st["test_otp_code"]:
         lines.append(f"TEST_OTP_CODE={st['test_otp_code']}")
-    if st["ai_api_key"]:
-        lines.append(f"AI_API_KEY={st['ai_api_key']}")
-        lines.append(f"AI_API_BASE_URL={st['ai_api_base_url']}")
-        lines.append(f"AI_MODEL={st['ai_model']}")
     return "\n".join(lines) + "\n"
 
 
@@ -996,12 +851,12 @@ def _print_hosting_guide(target_root: Path, st: Dict[str, Any]) -> None:
     py_ver = f"python{sys.version_info.major}.{sys.version_info.minor}"
     hosting = st["hosting"]
 
-    _hr(f"NEXT STEPS — {hosting.upper()} DEPLOYMENT GUIDE")
+    _hr(f"NEXT STEPS — {hosting.upper()} LAUNCH GUIDE")
     if hosting == "local":
         print("\n  Start the portal locally:")
         print(f"    cd {proj}")
-        print("    python3 main.py   # (or: python main.py on Windows)")
-        print(f"\n  Open in your browser: http://{st['host']}:{st['port']}")
+        print("    python3 main.py   # (Windows: python main.py)")
+        print(f"\n  Open: http://{st['host']}:{st['port']}")
     elif hosting == "pythonanywhere":
         pa_user = _detect_pa_username(target_root)
         print("\n  [1] PYTHONANYWHERE WEB TAB SETTINGS:")
@@ -1018,25 +873,24 @@ def _print_hosting_guide(target_root: Path, st: Dict[str, Any]) -> None:
         print("          sys.path.insert(0, path)")
         print("      os.environ['AS_ENV'] = 'production'")
         print("      from wsgi import application")
-        print(f"\n  [3] Click 'Reload' in the Web tab and open: https://{pa_user}.pythonanywhere.com")
+        print(f"\n  [3] Click 'Reload' in Web Tab and open: https://{pa_user}.pythonanywhere.com")
     elif hosting == "linux_vps":
-        print("\n  [1] Install Gunicorn (if not installed):")
+        print("\n  Run with Gunicorn behind Nginx / Caddy (HTTPS):")
         print("      pip3 install gunicorn")
-        print("\n  [2] Run with Gunicorn:")
         print(f"      cd {proj}")
         print(f"      gunicorn -w 2 -b {st['host']}:{st['port']} wsgi:application")
-        print("\n  [3] Reverse proxy via Nginx / Caddy with HTTPS to the port above.")
     else:
         print("\n  Start command for Docker / Render / Railway / Fly.io:")
         print("      gunicorn -w 2 -b 0.0.0.0:${PORT:-8000} wsgi:application")
-        print("  Mount persistent volume on: storage/ and config/")
+        print("  Mount persistent volumes on: storage/ and config/")
 
     if st["seed_admin_now"]:
-        print(f"\n  Admin Login     : username = {st['admin_username']}")
+        print(f"\n  First-Time Web Setup: Sign in as Admin ({st['admin_username']}) to complete your")
+        print("                        mandatory Admin Profile, Institute Name, Logo & Settings.")
     else:
-        print("\n  First-Time Admin: Open your portal URL -> /setup wizard opens automatically.")
-    print(f"  Developer Login : username = {st['dev_username']}  (/developer/login)")
-    print("  Reconfigure     : python3 install.py --reconfigure")
+        print("\n  First-Time Web Setup: Visit your portal URL — /setup opens automatically.")
+    print(f"  Developer Console   : /developer/login  (username = {st['dev_username']})")
+    print("  Reconfigure anytime : python3 install.py --reconfigure")
     print("=" * 74 + "\n")
 
 
@@ -1047,8 +901,7 @@ def _run_check(target_root: Path) -> int:
     print(f"  Dependencies         : {'OK' if not missing else 'MISSING -> ' + ', '.join(missing)}")
     for rel in ("config/institute.cfg", "config/secrets.cfg", ".env", "storage/as_institute.sqlite3", "storage/as_exams.sqlite3", "storage/exam_media"):
         p = target_root / rel
-        status = "OK" if p.exists() else "not created yet"
-        print(f"  {rel:<28}: {status}")
+        print(f"  {rel:<28}: {'OK' if p.exists() else 'not created yet'}")
     return 0 if not missing else 1
 
 
@@ -1060,7 +913,7 @@ def run_install(args: argparse.Namespace) -> int:
     lock_file = target_root / ".installed.lock"
     if lock_file.exists() and not (args.force_reinstall or args.reconfigure):
         print(f"Installation already completed ({lock_file}).")
-        print("Run `python3 install.py --reconfigure` to edit configuration, or `--force-reinstall` to re-run.")
+        print("Run `python3 install.py --reconfigure` to update server/OTP settings, or `--force-reinstall` to re-run.")
         return 0
 
     req_file = ROOT / "requirements.txt"
@@ -1092,7 +945,6 @@ def run_install(args: argparse.Namespace) -> int:
         st["flask_secret_key"] = st["flask_secret_key"] or secrets.token_hex(32)
         st["master_key"] = st["master_key"] or secrets.token_hex(24)
         st["data_encryption_key"] = st["data_encryption_key"] or secrets.token_hex(32)
-        st["centre_full_name"] = st["centre_full_name"] or st["centre_name"]
         if not st["admin_password"]:
             print(f"ERROR: --admin-password (or INITIAL_ADMIN_PASSWORD) is required in --non-interactive mode (min {min_pw} chars).")
             return 1
@@ -1118,11 +970,7 @@ def run_install(args: argparse.Namespace) -> int:
         if not _run_interactive_wizard(st):
             return 0
 
-    if st["default_lang"] not in ("en", "hi"):
-        st["default_lang"] = "en"
-    st["centre_full_name"] = st["centre_full_name"] or st["centre_name"]
-
-    # Create and verify runtime directories
+    # Create and verify mandatory runtime directories
     storage_dir = target_root / "storage"
     exam_media_path = Path(st["exam_media_dir"])
     if not exam_media_path.is_absolute():
@@ -1143,34 +991,16 @@ def run_install(args: argparse.Namespace) -> int:
         probe.write_text("ok", encoding="utf-8")
         probe.unlink(missing_ok=True)
 
-    # Write .secret_key, config/institute.cfg, config/secrets.cfg, and .env (all 0600)
     _write_private_text(target_root / ".secret_key", st["flask_secret_key"])
 
+    # Only copy default institute.cfg if it doesn't exist yet (so Web UI branding is NEVER overwritten!)
     inst_cfg_dest = target_root / "config" / "institute.cfg"
-    _write_cfg_from_template(
-        ROOT / "config" / "institute.example.cfg",
-        inst_cfg_dest,
-        {
-            "SUITE_NAME": st["app_name"],
-            "INSTITUTE_NAME": st["centre_name"],
-            "INSTITUTE_FULL_NAME": st["centre_full_name"],
-            "INSTITUTE_TAGLINE": st["tagline"],
-            "INSTITUTE_ADDRESS": st["address"],
-            "INSTITUTE_PHONE": st["phone"],
-            "INSTITUTE_EMAIL": st["email"],
-            "INSTITUTE_WEBSITE": st["website"],
-            "DEFAULT_LANGUAGE": st["default_lang"],
-            "CURRENCY_SYMBOL": st["currency_symbol"],
-            "CURRENCY_CODE": st["currency_code"],
-            "CURRENCY_PDF_PREFIX": st["currency_code"],
-            "TIMEZONE": st["timezone"],
-            "CLASS_OPTIONS": st["class_options"],
-            "BATCH_OPTIONS": st["batch_options"],
-            "INACTIVITY_TIMEOUT_SEC": str(st["timeout_sec"]),
-            "SUPPORT_EMAIL": st["email"],
-            "PRIVACY_CONTACT_NAME": f"Data Protection Officer, {st['centre_name']}",
-        },
-    )
+    if not inst_cfg_dest.exists():
+        _write_cfg_from_template(
+            ROOT / "config" / "institute.example.cfg",
+            inst_cfg_dest,
+            {"INACTIVITY_TIMEOUT_SEC": str(st["timeout_sec"])},
+        )
 
     sec_overrides: Dict[str, str] = {
         "FLASK_SECRET_KEY": st["flask_secret_key"],
@@ -1178,11 +1008,11 @@ def run_install(args: argparse.Namespace) -> int:
         "AS_DATA_ENCRYPTION_KEY": st["data_encryption_key"],
         "INITIAL_ADMIN_USERNAME": st["admin_username"],
         "INITIAL_ADMIN_PASSWORD": st["admin_password"] if st["seed_admin_now"] else "",
-        "INITIAL_ADMIN_NAME": st["admin_name"] or f"{st['centre_name']} Admin",
-        "INITIAL_ADMIN_EMAIL": st["admin_email"] or st["email"],
+        "INITIAL_ADMIN_NAME": "Administrator",
+        "INITIAL_ADMIN_EMAIL": "",
         "CODER_USERNAME": st["dev_username"],
         "CODER_PASSWORD": st["dev_password"],
-        "CODER_EMAIL": st["admin_email"] or st["email"],
+        "CODER_EMAIL": "",
         "BRUTEFORCE_MAX_ATTEMPTS": str(st["bruteforce_max_attempts"]),
         "BRUTEFORCE_LOCKOUT_SECONDS": str(st["bruteforce_lockout_seconds"]),
         "OTP_CHANNEL_MODE": st["otp_mode"],
@@ -1203,18 +1033,12 @@ def run_install(args: argparse.Namespace) -> int:
         "TWILIO_AUTH_TOKEN": st["twilio_auth_token"],
         "TWILIO_FROM_NUMBER": st["twilio_from_number"],
     }
-    if st["ai_api_key"]:
-        sec_overrides["AI_API_KEY"] = st["ai_api_key"]
-        sec_overrides["AI_API_BASE_URL"] = st["ai_api_base_url"]
-        sec_overrides["AI_MODEL"] = st["ai_model"]
-
     sec_cfg_dest = target_root / "config" / "secrets.cfg"
     _write_cfg_from_template(ROOT / "config" / "secrets.example.cfg", sec_cfg_dest, sec_overrides)
 
     env_dest = target_root / ".env"
     _write_private_text(env_dest, _build_env_file(st))
 
-    # Populate current process env so DB init & smoke check target the configured paths
     os.environ["AS_INSTITUTE_CFG_PATH"] = str(inst_cfg_dest)
     os.environ["AS_SECRETS_PATH"] = str(sec_cfg_dest)
     os.environ["AS_DB_PATH"] = st["db_path"]
@@ -1228,7 +1052,6 @@ def run_install(args: argparse.Namespace) -> int:
     if st["seed_admin_now"] and st["admin_password"]:
         os.environ["INITIAL_ADMIN_PASSWORD"] = st["admin_password"]
     else:
-        # Provide temporary strong value only during schema init, then leave admins empty so /setup opens
         os.environ["INITIAL_ADMIN_PASSWORD"] = secrets.token_urlsafe(18)
         deferred_admin_tmp = True
     os.environ["CODER_USERNAME"] = st["dev_username"]
@@ -1243,50 +1066,36 @@ def run_install(args: argparse.Namespace) -> int:
     from app.database.schema import get_db_connection, init_db, set_setting
     from app.version import APP_VERSION
 
+    is_fresh_db = not os.path.isfile(st["db_path"])
     init_db()
     conn = get_db_connection(st["db_path"])
     try:
-        conn.execute(
-            """
-            UPDATE coaching_centres
-            SET code = ?, name = ?, full_name = ?, default_lang = ?, timezone = ?,
-                academic_session = ?, admission_prefix = ?, admission_format = ?
-            WHERE id = 1
-            """,
-            (
-                st["centre_code"],
-                st["centre_name"],
-                st["centre_full_name"],
-                st["default_lang"],
-                st["timezone"],
-                st["academic_session"],
-                st["admission_prefix"],
-                st["admission_format"],
-            ),
-        )
-        conn.execute("UPDATE branches SET code = ?, name = ? WHERE id = 1", (st["branch_code"], st["branch_name"]))
-
         if deferred_admin_tmp and not args.reconfigure:
-            # Leave admins table empty (while keeping initial_admin_seeded=1) so Web /setup creates the first Admin
             conn.execute("DELETE FROM admins")
         elif st["seed_admin_now"] and st["admin_password"]:
             existing_admin = conn.execute("SELECT id FROM admins WHERE LOWER(username)=LOWER(?)", (st["admin_username"],)).fetchone()
             if not existing_admin:
                 conn.execute(
-                    "INSERT INTO admins (username, password_hash, full_name, email, tenant_id, branch_id) VALUES (?, ?, ?, ?, 1, 1)",
-                    (st["admin_username"], hash_password(st["admin_password"]), st["admin_name"], st["admin_email"]),
+                    "INSERT INTO admins (username, password_hash, full_name, email, profile_completed, tenant_id, branch_id) VALUES (?, ?, ?, '', 0, 1, 1)",
+                    (st["admin_username"], hash_password(st["admin_password"]), "Administrator"),
                 )
+            elif is_fresh_db:
+                # Fresh install seeded admin must complete mandatory Web UI profile + institute setup on first login
+                conn.execute("UPDATE admins SET profile_completed = 0 WHERE id = ?", (int(existing_admin["id"]),))
+
+        if is_fresh_db and not args.reconfigure:
+            conn.execute(
+                "INSERT INTO system_meta (meta_key, meta_value) VALUES ('web_setup_completed', '0') "
+                "ON CONFLICT(meta_key) DO UPDATE SET meta_value = '0'"
+            )
+
         existing_dev = conn.execute("SELECT id FROM developers WHERE LOWER(username)=LOWER(?)", (st["dev_username"],)).fetchone()
         if not existing_dev and st["dev_password"]:
             conn.execute(
-                "INSERT INTO developers (username, password_hash, full_name, email) VALUES (?, ?, ?, ?)",
-                (st["dev_username"], hash_password(st["dev_password"]), "Portal Developer", st["admin_email"] or st["email"]),
+                "INSERT INTO developers (username, password_hash, full_name, email) VALUES (?, ?, ?, '')",
+                (st["dev_username"], hash_password(st["dev_password"]), "Portal Developer"),
             )
 
-        set_setting("default_language", st["default_lang"], updated_by="Installer", conn=conn)
-        set_setting("academic_session", st["academic_session"], updated_by="Installer", conn=conn)
-        set_setting("class_options", st["class_options"], updated_by="Installer", conn=conn)
-        set_setting("batch_options", st["batch_options"], updated_by="Installer", conn=conn)
         set_setting("otp_channel_mode", st["otp_mode"], updated_by="Installer", conn=conn)
         set_setting("require_reg_otp", "1" if st["require_reg_otp"] else "0", updated_by="Installer", conn=conn)
         set_setting("app_version", APP_VERSION, updated_by="Installer", conn=conn)
@@ -1323,10 +1132,10 @@ def run_install(args: argparse.Namespace) -> int:
         except Exception as exc:
             print(f"WARNING: WSGI smoke check raised: {exc}")
 
-    _hr(f"SUCCESS — {st['app_name']} v{APP_VERSION} Installed!")
-    print(f"  config/institute.cfg : {inst_cfg_dest}")
+    _hr(f"SUCCESS — Coaching Management Portal v{APP_VERSION} Deployed!")
     print(f"  config/secrets.cfg   : {sec_cfg_dest} (chmod 600)")
     print(f"  .env                 : {env_dest} (chmod 600)")
+    print(f"  config/institute.cfg : {inst_cfg_dest} (configured via Web Admin Panel)")
     print(f"  Main DB              : {st['db_path']}")
     print(f"  Exam DB              : {st['exam_db_path'] if st['enable_mock_tests'] else '(disabled)'}")
     print(f"  Exam Media Dir       : {st['exam_media_dir']}")
@@ -1341,8 +1150,8 @@ def run_install(args: argparse.Namespace) -> int:
 
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Universal interactive installer for Coaching Management Portal.")
-    p.add_argument("--reconfigure", action="store_true", help="Re-open interactive wizard pre-filled with existing settings.")
+    p = argparse.ArgumentParser(description="Universal mandatory-only installer for Coaching Management Portal.")
+    p.add_argument("--reconfigure", action="store_true", help="Re-open interactive setup pre-filled with existing server settings.")
     p.add_argument("--check", action="store_true", help="Verify Python version, dependencies, and config/DB status without modifying files.")
     p.add_argument("--non-interactive", action="store_true", help="Apply values from flags/env without prompts.")
     p.add_argument("--force-reinstall", action="store_true", help="Explicitly re-run even if .installed.lock exists.")
@@ -1350,23 +1159,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--target-dir", default="", help="Optional target installation directory.")
     p.add_argument("--hosting", default="", choices=("", "local", "pythonanywhere", "linux_vps", "cloud"))
     p.add_argument("--env", default="", choices=("", "development", "production"))
-    p.add_argument("--app-name", default="")
-    p.add_argument("--centre-name", default="")
-    p.add_argument("--centre-code", default="")
-    p.add_argument("--branch-name", default="")
-    p.add_argument("--branch-code", default="")
     p.add_argument("--admin-username", default="")
-    p.add_argument("--admin-email", default="")
     p.add_argument("--admin-password", default="")
     p.add_argument("--dev-username", default="")
     p.add_argument("--dev-password", default="")
     p.add_argument("--db-path", default="")
     p.add_argument("--exam-db-path", default="")
-    p.add_argument("--default-lang", default="")
-    p.add_argument("--timezone", default="")
-    p.add_argument("--academic-session", default="")
-    p.add_argument("--admission-prefix", default="")
-    p.add_argument("--admission-format", default="")
     p.add_argument("--timeout-sec", type=int, default=0)
     p.add_argument("--otp-mode", default="", choices=("", "test", "email", "sms", "both", "none"))
     p.add_argument("--test-otp", default="", help="Exact 6-digit numeric Test OTP code (when --otp-mode=test).")
@@ -1374,9 +1172,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--smtp-port", type=int, default=0)
     p.add_argument("--smtp-user", default="")
     p.add_argument("--smtp-from", default="")
-    p.add_argument("--ai-api-key", default="")
     p.add_argument("--disable-mock-tests", action="store_true")
-    p.add_argument("--disable-ai-assistant", action="store_true")
     return p.parse_args()
 
 

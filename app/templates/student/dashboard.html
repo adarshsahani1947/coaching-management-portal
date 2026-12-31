@@ -75,8 +75,36 @@
   </div>
 
   <div class="cmp-card">
-    <div class="cmp-card-title"><h2>Upload Photo &amp; ID Document</h2></div>
-    <p style="font-size:0.83rem;color:var(--text-secondary);margin-top:0;">Keep your passport photo and ID document updated for admit cards and student ID cards.</p>
+    <div class="cmp-card-title">
+      <h2>Photo &amp; ID Document</h2>
+      <a href="{{ url_for('student.student_profile') }}" class="cmp-btn cmp-btn-outline cmp-btn-sm">Full Profile Review</a>
+    </div>
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px;padding:10px;border:1px dashed var(--border-strong);border-radius:10px;background:var(--bg-surface-alt);">
+      {% if student.photo %}
+      <a href="{{ url_for('public.serve_private_media', filename=student.photo) }}" target="_blank" rel="noopener">
+        <img src="{{ url_for('public.serve_private_media', filename=student.photo) }}" alt="{{ student.name }}" style="width:52px;height:62px;object-fit:cover;border-radius:8px;border:1px solid var(--border-subtle);background:#fff;display:block;" />
+      </a>
+      {% endif %}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        {% if student.photo %}
+        <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('public.serve_private_media', filename=student.photo) }}" target="_blank" rel="noopener">🖼️ View Photo</a>
+        {% else %}
+        <span style="font-size:0.8rem;color:var(--text-muted);">No photo uploaded</span>
+        {% endif %}
+        {% if student.id_doc %}
+        <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('public.serve_private_media', filename=student.id_doc) }}" target="_blank" rel="noopener">📄 View Document</a>
+        {% else %}
+        <span style="font-size:0.8rem;color:var(--text-muted);">No ID document uploaded</span>
+        {% endif %}
+      </div>
+    </div>
+    <p style="font-size:0.81rem;color:var(--text-secondary);margin-top:0;">
+      {% if is_pending %}
+      Upload your passport photo and ID document for your pending admission application.
+      {% else %}
+      Uploading a new photo or document submits a verification request — it updates on your profile &amp; ID card after Admin/Faculty approval.
+      {% endif %}
+    </p>
     <form method="POST" action="{{ url_for('student.student_upload_docs') }}" enctype="multipart/form-data">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
       <div class="cmp-field">
@@ -84,10 +112,10 @@
         <input id="stuDashPhoto" type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" class="cmp-input" />
       </div>
       <div class="cmp-field">
-        <label for="stuDashIdDoc">Optional Supporting Document (Marksheet / TC, PDF/JPG/PNG, max 1.5 MB) {% if student.id_doc %}<span class="cmp-badge cmp-badge-success">Uploaded</span>{% endif %}</label>
+        <label for="stuDashIdDoc">Supporting ID Document (Marksheet / TC, PDF/JPG/PNG, max 1.5 MB) {% if student.id_doc %}<span class="cmp-badge cmp-badge-success">Uploaded</span>{% endif %}</label>
         <input id="stuDashIdDoc" type="file" name="id_doc" accept=".pdf,.jpg,.jpeg,.png" class="cmp-input" />
       </div>
-      <button type="submit" class="cmp-btn cmp-btn-primary">⬆️ Upload Documents</button>
+      <button type="submit" class="cmp-btn cmp-btn-primary">⬆️ {{ 'Upload Documents' if is_pending else 'Submit Photo / Doc for Approval' }}</button>
     </form>
   </div>
 </div>

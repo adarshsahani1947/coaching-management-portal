@@ -85,6 +85,31 @@ def is_first_time_setup_needed() -> bool:
     return bool(get_setup_status().get("needs_setup"))
 
 
+def is_admin_mandatory_setup_required(admin_id: int) -> bool:
+    """
+    Return True when an authenticated Admin MUST complete first-time profile & institute setup
+    before accessing the rest of the Admin panel.
+    Triggers on fresh deploys where `install.py` set `web_setup_completed='0'` or `admins.profile_completed=0`.
+    Safe for already-configured live deployments (never locks out existing admins).
+    """
+    try:
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT profile_completed FROM admins WHERE id = ?", (int(admin_id),)).fetchone()
+            if row is not None and int(row["profile_completed"] or 0) == 0:
+                return True
+            meta_row = conn.execute(
+                "SELECT meta_value FROM system_meta WHERE meta_key = 'web_setup_completed'"
+            ).fetchone()
+            if meta_row is not None and str(meta_row["meta_value"] or "").strip() == "0":
+                return True
+        finally:
+            conn.close()
+    except Exception:
+        return False
+    return False
+
+
 def _write_institute_cfg_atomic(values: Dict[str, Any]) -> Tuple[bool, str]:
     """Atomically persist institute settings to `config/institute.cfg` (or `AS_INSTITUTE_CFG_PATH`)."""
     target = os.environ.get("AS_INSTITUTE_CFG_PATH") or os.path.join(CONFIG_DIR, "institute.cfg")
@@ -106,6 +131,8 @@ def _write_institute_cfg_atomic(values: Dict[str, Any]) -> Tuple[bool, str]:
         "INSTITUTE_ADDRESS_HI",
         "INSTITUTE_PHONE",
         "INSTITUTE_EMAIL",
+        "INSTITUTE_WEBSITE",
+        "LOGO_PATH",
         "ABOUT_TEXT",
         "ABOUT_TEXT_HI",
         "COURSES_AND_EXAMS",
@@ -192,6 +219,7 @@ def _apply_setup_submission(*, is_authenticated_admin: bool) -> Tuple[bool, str,
     highlights_hi = str(data.get("portal_highlights_hi") or "").strip()[:600]
     inst_phone = str(data.get("institute_phone") or "").strip()[:30]
     inst_email = str(data.get("institute_email") or "").strip().lower()[:120]
+    inst_website = str(data.get("institute_website") or "").strip()[:180]
     acad_session = str(data.get("academic_session") or "2026-27").strip()[:24]
     default_lang = str(data.get("default_language") or "en").strip().lower()
     if default_lang not in ("en", "hi"):
@@ -206,7 +234,7 @@ def _apply_setup_submission(*, is_authenticated_admin: bool) -> Tuple[bool, str,
     stream_opts = str(data.get("stream_options") or "").strip()[:400]
 
     new_username = str(data.get("admin_username") or data.get("new_username") or data.get("username") or "").strip()
-    admin_full_name = " ".join(str(data.get("admin_full_name") or "Principal Admin").strip().split())[:120]
+    admin_full_name = " ".join(str(data.get("admin_full_name") or "").strip().split())[:120]
     admin_email = str(data.get("admin_email") or "").strip().lower()[:120]
     raw_admin_phone = str(data.get("admin_phone") or "").strip()
     admin_phone, _ = validate_phone(raw_admin_phone, required=False)
@@ -214,6 +242,8 @@ def _apply_setup_submission(*, is_authenticated_admin: bool) -> Tuple[bool, str,
     new_pw = str(data.get("new_password") or data.get("admin_password") or data.get("password") or "")
     confirm_pw = str(data.get("confirm_password") or new_pw)
 
+    if len(admin_full_name) < 2:
+        return False, "Admin Full Name is required (at least 2 characters).", 400
     if len(inst_name) < 2:
         return False, "Institute Short Name must be at least 2 characters.", 400
     if new_username and not USERNAME_RE.match(new_username):
@@ -228,6 +258,8 @@ def _apply_setup_submission(*, is_authenticated_admin: bool) -> Tuple[bool, str,
 
     conn = get_db_connection()
     now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+    existing_cfg = get_institute_config()
+    eff_logo_path = str(existing_cfg.get("LOGO_PATH") or "image/logo.jpg").strip()
     try:
         admin_count = int(conn.execute("SELECT COUNT(*) FROM admins").fetchone()[0])
 
@@ -236,8 +268,8 @@ def _apply_setup_submission(*, is_authenticated_admin: bool) -> Tuple[bool, str,
                 return False, "Admin username and password (min 8 characters) are required for initial setup.", 400
             conn.execute(
                 """
-                INSERT INTO admins (username, password_hash, full_name, email, phone, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO admins (username, password_hash, full_name, email, phone, profile_completed, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?, ?)
                 """,
                 (new_username, hash_password(new_pw), admin_full_name, admin_email, admin_phone, now_str, now_str),
             )
@@ -264,7 +296,7 @@ def _apply_setup_submission(*, is_authenticated_admin: bool) -> Tuple[bool, str,
                         return False, f"Username '{target_username}' is already taken.", 400
             pw_hash = hash_password(new_pw) if new_pw else str(adm["password_hash"])
             conn.execute(
-                "UPDATE admins SET username=?, password_hash=?, full_name=?, email=?, phone=?, updated_at=? WHERE id=?",
+                "UPDATE admins SET username=?, password_hash=?, full_name=?, email=?, phone=?, profile_completed=1, updated_at=? WHERE id=?",
                 (target_username, pw_hash, admin_full_name, admin_email, admin_phone, now_str, aid),
             )
             if changing_creds:
@@ -279,21 +311,25 @@ def _apply_setup_submission(*, is_authenticated_admin: bool) -> Tuple[bool, str,
             if not new_username or not new_pw:
                 return False, "Please choose a new Admin username and strong password (min 8 chars).", 400
             conn.execute(
-                "UPDATE admins SET username=?, password_hash=?, full_name=?, email=?, phone=?, updated_at=? WHERE id=?",
+                "UPDATE admins SET username=?, password_hash=?, full_name=?, email=?, phone=?, profile_completed=1, updated_at=? WHERE id=?",
                 (new_username, hash_password(new_pw), admin_full_name, admin_email, admin_phone, now_str, int(adm["id"])),
             )
             _set_meta(conn, "admin_credentials_customized", "1")
             target_admin_id = int(adm["id"])
             target_username = new_username
 
-        # Optional logo upload
+        # Optional Institute Logo upload (wired live into LOGO_PATH + institute_settings)
         logo_file = request.files.get("institute_logo") if not is_json else None
         if logo_file and logo_file.filename:
             from app.config.settings import UPLOAD_DIR
             from app.services.portal_helpers import ALLOWED_PHOTO_EXTS, MAX_PHOTO_BYTES
             fname, ferr = save_validated_upload(logo_file, "institute_logo", ALLOWED_PHOTO_EXTS, MAX_PHOTO_BYTES, "Institute Logo", UPLOAD_DIR)
-            if not ferr and fname:
+            if ferr:
+                return False, ferr, 400
+            if fname:
+                eff_logo_path = f"uploads/{fname}"
                 _upsert_setting(conn, "institute_logo_file", fname)
+                _upsert_setting(conn, "institute_logo_path", eff_logo_path)
 
         # Persist institute & appearance settings in Main DB
         db_settings = {
@@ -307,6 +343,7 @@ def _apply_setup_submission(*, is_authenticated_admin: bool) -> Tuple[bool, str,
             "institute_address_hi": inst_addr_hi,
             "institute_phone": inst_phone,
             "institute_email": inst_email,
+            "institute_website": inst_website,
             "about_text": about_text,
             "about_text_hi": about_text_hi,
             "courses_and_exams": courses_en,
@@ -371,6 +408,8 @@ def _apply_setup_submission(*, is_authenticated_admin: bool) -> Tuple[bool, str,
         "INSTITUTE_ADDRESS_HI": inst_addr_hi,
         "INSTITUTE_PHONE": inst_phone,
         "INSTITUTE_EMAIL": inst_email,
+        "INSTITUTE_WEBSITE": inst_website,
+        "LOGO_PATH": eff_logo_path,
         "ABOUT_TEXT": about_text,
         "ABOUT_TEXT_HI": about_text_hi,
         "COURSES_AND_EXAMS": courses_en,
@@ -427,6 +466,7 @@ def public_setup_wizard() -> Any:
     return render_template(
         "setup/wizard.html",
         is_admin_mode=False,
+        mandatory_setup=True,
         setup_status=status,
         admin={},
         cfg_data=eff_cfg_data,
@@ -447,9 +487,10 @@ def admin_setup_wizard() -> Any:
         if ok:
             return redirect(url_for("admin.admin_dashboard"))
 
+    aid = int(session["admin_id"])
     conn = get_db_connection()
     try:
-        adm = conn.execute("SELECT * FROM admins WHERE id = ?", (int(session["admin_id"]),)).fetchone()
+        adm = conn.execute("SELECT * FROM admins WHERE id = ?", (aid,)).fetchone()
     finally:
         conn.close()
 
@@ -459,6 +500,7 @@ def admin_setup_wizard() -> Any:
     return render_template(
         "setup/wizard.html",
         is_admin_mode=True,
+        mandatory_setup=is_admin_mandatory_setup_required(aid),
         setup_status=get_setup_status(),
         admin=dict(adm) if adm else {},
         cfg_data=eff_cfg_data,

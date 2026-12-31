@@ -650,7 +650,11 @@ def teacher_admissions() -> Any:
                         (actor, now_str, reg_id),
                     )
                     if cur_e.rowcount == 1:
-                        updates = {col: req[col] for col in ("name", "father_name", "mother_name", "dob", "gender", "school_class", "batch", "stream", "national_id") if req[col]}
+                        updates = {
+                            col: req[col]
+                            for col in ("name", "name_hi", "father_name", "mother_name", "dob", "gender", "school_class", "batch", "stream", "national_id", "photo", "id_doc")
+                            if col in req.keys() and req[col]
+                        }
                         if updates:
                             set_clause = ", ".join(f"{k}=?" for k in updates) + ", updated_at=?"
                             conn.execute(f"UPDATE students SET {set_clause} WHERE id=?", (*updates.values(), now_str, req["student_id"]))
@@ -746,10 +750,12 @@ def teacher_admissions() -> Any:
                 dict(r)
                 for r in conn.execute(
                     """
-                    SELECT e.*, s.username, s.name AS cur_name, s.father_name AS cur_father_name,
+                    SELECT e.*, s.username, s.name AS cur_name, s.name_hi AS cur_name_hi,
+                           s.father_name AS cur_father_name,
                            s.mother_name AS cur_mother_name, s.dob AS cur_dob, s.gender AS cur_gender,
                            s.school_class AS cur_school_class, s.batch AS cur_batch, s.stream AS cur_stream,
                            s.national_id AS cur_national_id, s.phone AS cur_phone, s.email AS cur_email,
+                           s.photo AS cur_photo, s.id_doc AS cur_id_doc,
                            s.admission_number AS cur_admission_number, s.roll_number AS cur_roll_number,
                            s.address_line AS cur_address_line, s.post_office AS cur_post_office,
                            s.police_station AS cur_police_station, s.city_block AS cur_city_block,
@@ -1593,18 +1599,28 @@ def teacher_profile() -> Any:
                 req_nid, nid_err = validate_aadhaar_12(request.form.get("national_id"), required=False)
                 from app.core.encryption_service import encrypt_sensitive as _enc_pii
                 req_nid_enc = _enc_pii(req_nid) if req_nid else ""
-                if p_err or nid_err:
-                    flash(p_err or nid_err, "danger")
-                elif not any((req_name, req_phone, req_email, req_subject, req_qual, req_nid)):
-                    flash("Enter at least one field to request an update.", "warning")
+                photo_name, photo_err = save_validated_upload(
+                    request.files.get("new_photo"), f"tchr_{tid}_req_photo", ALLOWED_PHOTO_EXTS, MAX_PHOTO_BYTES, "Profile Photo", PHOTOS_DIR
+                )
+                doc_name, doc_err = save_validated_upload(
+                    request.files.get("new_id_doc"), f"tchr_{tid}_req_doc", ALLOWED_DOC_EXTS, MAX_DOC_BYTES, "Document / Certificate", PRIVATE_DOCS_DIR
+                )
+                proof_name, proof_err = save_validated_upload(
+                    request.files.get("proof_doc"), f"tchr_{tid}_proof", ALLOWED_DOC_EXTS, MAX_DOC_BYTES, "Supporting Proof", PRIVATE_DOCS_DIR
+                )
+                if p_err or nid_err or photo_err or doc_err or proof_err:
+                    flash(p_err or nid_err or photo_err or doc_err or proof_err, "danger")
+                elif not any((req_name, req_phone, req_email, req_subject, req_qual, req_nid, photo_name, doc_name)):
+                    flash("Enter at least one field or upload a new photo/document to request an update.", "warning")
                 else:
                     conn.execute(
                         """
                         INSERT INTO teacher_edit_requests (
-                            teacher_id, full_name, phone, email, national_id, subject, qualification, status, requested_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending', ?)
+                            teacher_id, full_name, phone, email, national_id, subject, qualification,
+                            photo, id_doc, proof_doc, status, requested_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?)
                         """,
-                        (tid, req_name, req_phone, req_email, req_nid_enc, req_subject, req_qual, now_str),
+                        (tid, req_name, req_phone, req_email, req_nid_enc, req_subject, req_qual, photo_name or "", doc_name or "", proof_name or "", now_str),
                     )
                     conn.commit()
                     flash("Profile update request submitted for Admin approval.", "success")

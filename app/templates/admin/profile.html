@@ -3,10 +3,58 @@
 {% block content %}
 <div class="as-page-head">
   <div>
-    <h1>👤 Administrator Profile &amp; Principal Signature</h1>
-    <p class="as-page-sub">Manage credentials, Principal Signature (Admit Cards, Marksheets &amp; Student ID Cards), and your personal Fee Collector Signature.</p>
+    <h1>👤 Administrator Profile, Photo &amp; Branding</h1>
+    <p class="as-page-sub">Review and update your Admin profile photo, credentials, Institute Logo, Principal Signature, and personal Fee Collector Signature.</p>
   </div>
 </div>
+
+<div class="as-card" style="border-top:4px solid var(--primary);">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+    <h2 style="margin:0;">🪪 Administrator Profile Review &amp; Photo</h2>
+    <span class="as-badge as-badge-success">Administrator</span>
+  </div>
+  <div style="display:grid;grid-template-columns:minmax(160px,200px) 1fr;gap:18px;align-items:start;" class="as-profile-review-grid">
+    <div style="text-align:center;border:1.5px dashed var(--border-strong);border-radius:12px;padding:12px;background:var(--bg-surface-alt);">
+      {% if admin.get('photo') %}
+      <a href="{{ url_for('public.serve_private_media', filename=admin.photo) }}" target="_blank" rel="noopener" title="Open full profile photo">
+        <img src="{{ url_for('public.serve_private_media', filename=admin.photo) }}" alt="{{ admin.full_name }} Photo" style="width:116px;height:134px;object-fit:cover;border-radius:10px;border:2px solid var(--border-subtle);background:#fff;display:block;margin:0 auto 8px;" />
+      </a>
+      <a class="as-btn as-btn-outline as-btn-sm" style="width:100%;justify-content:center;margin-bottom:8px;" href="{{ url_for('public.serve_private_media', filename=admin.photo) }}" target="_blank" rel="noopener">🖼️ View Full Photo</a>
+      {% else %}
+      <div style="width:116px;height:134px;border-radius:10px;border:1px solid var(--border-subtle);background:var(--bg-surface);display:flex;align-items:center;justify-content:center;margin:0 auto 8px;color:var(--text-muted);font-size:0.8rem;padding:8px;">No Photo Uploaded</div>
+      {% endif %}
+      <form method="POST" enctype="multipart/form-data" style="display:flex;flex-direction:column;gap:6px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="upload_admin_photo" />
+        <input type="file" name="admin_photo" accept=".jpg,.jpeg,.png,.webp" required style="font-size:0.75rem;width:100%;" />
+        <button type="submit" class="as-btn as-btn-primary as-btn-sm" style="width:100%;justify-content:center;">⬆️ Update Photo</button>
+      </form>
+      {% if admin.get('photo') %}
+      <form method="POST" style="margin-top:6px;" onsubmit="return confirm('Remove your Admin profile photo?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="remove_admin_photo" />
+        <button type="submit" class="as-btn as-btn-danger as-btn-sm" style="width:100%;justify-content:center;">🗑️ Remove Photo</button>
+      </form>
+      {% endif %}
+    </div>
+
+    <div class="as-table-wrap">
+      <table class="as-table" style="font-size:0.86rem;">
+        <tbody>
+          <tr><th style="width:30%;">Full Name</th><td><strong>{{ admin.full_name }}</strong> &bull; <code>@{{ admin.username }}</code></td></tr>
+          <tr><th>Email / Mobile</th><td>{{ admin.email or '—' }} / {{ admin.phone or '—' }}</td></tr>
+          <tr><th>Postal Address</th><td>{{ [admin.address_line, admin.post_office, admin.police_station, admin.city_block, admin.district, admin.state, admin.postal_code]|select|join(', ') or '—' }}</td></tr>
+          <tr><th>Institute</th><td>{{ cfg.INSTITUTE_FULL_NAME or cfg.INSTITUTE_NAME }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<style>
+  @media (max-width: 720px) {
+    .as-profile-review-grid { grid-template-columns: 1fr !important; }
+  }
+</style>
 
 <div class="as-grid as-grid-2">
   <form method="POST" class="as-card">
@@ -27,8 +75,37 @@
     <button type="submit" class="as-btn as-btn-primary" style="margin-top:12px;">💾 Save Admin Profile</button>
   </form>
 
-  <!-- Signatures Column -->
+  <!-- Branding & Signatures Column -->
   <div style="display:flex;flex-direction:column;gap:18px;">
+    <!-- Institute Logo & Branding Quick Update Card -->
+    <div class="as-card" style="border-top:4px solid var(--primary);margin-bottom:0;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <h2 style="margin:0;">🏫 Institute Logo &amp; Branding</h2>
+        <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('setup.admin_setup_wizard') }}">🧙 Edit Name &amp; Full Setup</a>
+      </div>
+      <p style="font-size:0.84rem;color:var(--as-muted);margin-top:0;">
+        Upload or update your Institute Logo anytime (PNG/JPG/WEBP). Updates the landing page, sidebar, Admit Cards, Report Cards, ID Cards, and Fee Receipt PDFs immediately.
+      </p>
+      <div style="display:flex;align-items:center;gap:14px;border:1.5px dashed var(--border-strong);border-radius:12px;background:var(--bg-surface-alt);padding:12px 14px;margin-bottom:12px;">
+        {% if cfg.LOGO_PATH %}
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.style.display='none';" style="width:54px;height:54px;border-radius:10px;object-fit:cover;background:#fff;border:1px solid var(--border-subtle);flex-shrink:0;" />
+        {% endif %}
+        <div style="min-width:0;">
+          <div style="font-weight:700;font-size:0.9rem;">{{ cfg.INSTITUTE_FULL_NAME or cfg.INSTITUTE_NAME }}</div>
+          <div style="font-size:0.78rem;color:var(--text-muted);">{{ cfg.INSTITUTE_TAGLINE }}</div>
+        </div>
+      </div>
+      <form method="POST" enctype="multipart/form-data">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="upload_institute_logo" />
+        <div class="as-field">
+          <label>Upload New Institute Logo (PNG / JPG / WEBP, max 5MB)</label>
+          <input type="file" name="institute_logo" accept="image/png,image/jpeg,image/webp" required />
+        </div>
+        <button type="submit" class="as-btn as-btn-primary">⬆️ Update Institute Logo</button>
+      </form>
+    </div>
+
     <!-- Principal Signature Image Upload Card -->
     <div class="as-card" style="border-top:4px solid var(--as-primary);margin-bottom:0;">
       <h2>✍️ Principal / Authorized Signatory Signature</h2>

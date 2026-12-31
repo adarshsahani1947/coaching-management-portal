@@ -1,17 +1,60 @@
 {% extends "layout/base.html" %}
 {% block title %}Faculty Profile — {{ cfg.INSTITUTE_NAME }}{% endblock %}
 {% block content %}
-<div class="as-page-head"><div><h1>👤 My Faculty Profile</h1></div></div>
+<div class="as-page-head">
+  <div>
+    <h1>👤 My Faculty Profile, Documents &amp; Security</h1>
+    <p class="as-page-sub">Review your profile photo and uploaded documents, update address/password directly, or request core identity/photo/document updates for Admin approval.</p>
+  </div>
+</div>
+
+<div class="as-card" style="border-top:4px solid var(--primary);">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+    <h2 style="margin:0;">🪪 My Faculty Profile Review, Photo &amp; Uploaded Documents</h2>
+    <span class="as-badge as-badge-info">{{ teacher.status }}</span>
+  </div>
+  <div style="display:grid;grid-template-columns:minmax(150px,190px) 1fr;gap:18px;align-items:start;" class="as-profile-review-grid">
+    <div style="text-align:center;border:1.5px dashed var(--border-strong);border-radius:12px;padding:12px;background:var(--bg-surface-alt);">
+      {% if teacher.photo %}
+      <a href="{{ url_for('public.serve_private_media', filename=teacher.photo) }}" target="_blank" rel="noopener" title="Open full profile photo">
+        <img src="{{ url_for('public.serve_private_media', filename=teacher.photo) }}" alt="{{ teacher.full_name }} Photo" style="width:120px;height:142px;object-fit:cover;border-radius:10px;border:2px solid var(--border-subtle);background:#fff;display:block;margin:0 auto 8px;" />
+      </a>
+      <a class="as-btn as-btn-outline as-btn-sm" style="width:100%;justify-content:center;" href="{{ url_for('public.serve_private_media', filename=teacher.photo) }}" target="_blank" rel="noopener">🖼️ View Full Photo</a>
+      {% else %}
+      <div style="width:120px;height:142px;border-radius:10px;border:1px solid var(--border-subtle);background:var(--bg-surface);display:flex;align-items:center;justify-content:center;margin:0 auto 8px;color:var(--text-muted);font-size:0.8rem;padding:8px;">No Photo Uploaded</div>
+      {% endif %}
+      <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border-subtle);">
+        <div style="font-size:0.76rem;font-weight:700;color:var(--text-secondary);margin-bottom:6px;">Uploaded ID Document</div>
+        {% if teacher.id_doc %}
+        <a class="as-btn as-btn-secondary as-btn-sm" style="width:100%;justify-content:center;" href="{{ url_for('public.serve_private_media', filename=teacher.id_doc) }}" target="_blank" rel="noopener">📄 View / Download Doc</a>
+        {% else %}
+        <span style="font-size:0.78rem;color:var(--text-muted);">No ID document uploaded yet</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="as-table-wrap">
+      <table class="as-table" style="font-size:0.86rem;">
+        <tbody>
+          <tr><th style="width:32%;">Full Name</th><td><strong>{{ teacher.full_name }}</strong> &bull; <code>@{{ teacher.username }}</code></td></tr>
+          <tr><th>Subject / Qualification</th><td>{{ teacher.subject or '—' }} / {{ teacher.qualification or '—' }}</td></tr>
+          <tr><th>Mobile / Email</th><td>{{ teacher.phone|format_mobile10 if teacher.phone else '—' }} / {{ teacher.email or '—' }}</td></tr>
+          <tr><th>Aadhaar / ID</th><td>{% if teacher.national_id %}<code>{{ teacher.national_id|format_aadhaar }}</code>{% else %}—{% endif %}</td></tr>
+          {% if class_assignments %}
+          <tr><th>Class Teacher For</th><td>{% for ca in class_assignments %}<span class="as-badge as-badge-sky">{{ ca.school_class }}{% if ca.batch %} ({{ ca.batch }}){% endif %}</span> {% endfor %}</td></tr>
+          {% endif %}
+          <tr><th>Postal Address</th><td>{{ [teacher.address_line, teacher.post_office, teacher.police_station, teacher.city_block, teacher.district, teacher.state, teacher.postal_code]|select|join(', ') or '—' }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
 
 <div class="as-grid as-grid-2">
   <form method="POST" class="as-card">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
     <input type="hidden" name="action" value="update_profile" />
-    <h2>Address &amp; Password</h2>
-    <p><strong>{{ teacher.full_name }}</strong> (@{{ teacher.username }}) &bull; Subject: {{ teacher.subject }} &bull; Status: <span class="as-badge as-badge-info">{{ teacher.status }}</span></p>
-    {% if class_assignments %}
-    <p style="font-size:0.84rem;"><strong>Class Teacher For:</strong> {% for ca in class_assignments %}<span class="as-badge as-badge-sky">{{ ca.school_class }}{% if ca.batch %} ({{ ca.batch }}){% endif %}</span> {% endfor %}</p>
-    {% endif %}
+    <h2>Address &amp; Password (Instant Update)</h2>
     <div class="as-field">
       <label>Current Password (required to change password)</label>
       <input name="current_password" type="password" autocomplete="current-password" placeholder="Enter current password" />
@@ -30,9 +73,9 @@
   </form>
 
   <div class="as-card">
-    <h2>📝 Request Core Profile Update (Admin Approval)</h2>
-    <p class="as-page-sub" style="margin-bottom:10px;">Changes to name, phone, email, subject, or qualification are reviewed by your Administrator.</p>
-    <form method="POST">
+    <h2>📝 Request Core Profile, Photo or Document Update (Admin Approval)</h2>
+    <p class="as-page-sub" style="margin-bottom:10px;">Changes to name, phone, email, subject, qualification, profile photo, or ID document are reviewed and applied only after Administrator approval.</p>
+    <form method="POST" enctype="multipart/form-data">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
       <input type="hidden" name="action" value="request_core_edit" />
       <div class="as-form-grid">
@@ -41,24 +84,38 @@
         <div class="as-field"><label>New Qualification</label><input name="qualification" placeholder="{{ teacher.qualification or 'e.g. M.Sc' }}" /></div>
         <div class="as-field"><label>New Mobile (Accepts +91 / 0 / 10 digits)</label><input name="phone" data-mobile-input placeholder="{{ teacher.phone|format_mobile10 if teacher.phone else '' }}" /></div>
         <div class="as-field"><label>New Email</label><input name="email" type="email" placeholder="{{ teacher.email }}" /></div>
+        <div class="as-field"><label>New Profile Photo (JPG/PNG/WEBP, max 1 MB)</label><input name="new_photo" type="file" accept=".jpg,.jpeg,.png,.webp" /></div>
+        <div class="as-field"><label>New ID Document (PDF/JPG/PNG, max 1.5 MB)</label><input name="new_id_doc" type="file" accept=".pdf,.jpg,.jpeg,.png" /></div>
+        <div class="as-field"><label>Supporting Proof (Optional, PDF/JPG/PNG)</label><input name="proof_doc" type="file" accept=".pdf,.jpg,.jpeg,.png" /></div>
       </div>
-      <button type="submit" class="as-btn as-btn-secondary" style="margin-top:8px;">📨 Submit Edit Request</button>
+      <button type="submit" class="as-btn as-btn-secondary" style="margin-top:8px;">📨 Submit Approval Request</button>
     </form>
 
     {% if edit_requests %}
     <h3 style="margin-top:18px;">My Recent Edit Requests</h3>
-    <table class="as-table">
-      <thead><tr><th>Requested</th><th>Status</th><th>Date</th></tr></thead>
-      <tbody>
-        {% for er in edit_requests %}
-        <tr>
-          <td>{{ er.full_name or er.subject or er.phone or er.email or er.qualification or '-' }}</td>
-          <td><span class="as-badge as-badge-{{ 'success' if er.status == 'Approved' else ('danger' if er.status == 'Rejected' else 'warning') }}">{{ er.status }}</span></td>
-          <td>{{ er.requested_at }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    <div class="as-table-wrap">
+      <table class="as-table">
+        <thead><tr><th>Requested Changes &amp; Files</th><th>Status</th><th>Date</th></tr></thead>
+        <tbody>
+          {% for er in edit_requests %}
+          <tr>
+            <td>
+              {% if er.full_name %}Name: {{ er.full_name }}; {% endif %}
+              {% if er.subject %}Subject: {{ er.subject }}; {% endif %}
+              {% if er.qualification %}Qual: {{ er.qualification }}; {% endif %}
+              {% if er.phone %}Phone: {{ er.phone }}; {% endif %}
+              {% if er.email %}Email: {{ er.email }}; {% endif %}
+              {% if er.photo %}<a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('public.serve_private_media', filename=er.photo) }}" target="_blank" rel="noopener">🖼️ New Photo</a> {% endif %}
+              {% if er.id_doc %}<a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('public.serve_private_media', filename=er.id_doc) }}" target="_blank" rel="noopener">📄 New ID Doc</a> {% endif %}
+              {% if er.proof_doc %}<a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('public.serve_private_media', filename=er.proof_doc) }}" target="_blank" rel="noopener">📎 Proof</a>{% endif %}
+            </td>
+            <td><span class="as-badge as-badge-{{ 'success' if er.status == 'Approved' else ('danger' if er.status == 'Rejected' else 'warning') }}">{{ er.status }}</span></td>
+            <td>{{ er.requested_at }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
     {% endif %}
 
     <div style="margin-top:20px;padding-top:16px;border-top:2px solid #bae6fd;">
@@ -88,4 +145,9 @@
     </div>
   </div>
 </div>
+<style>
+  @media (max-width: 720px) {
+    .as-profile-review-grid { grid-template-columns: 1fr !important; }
+  }
+</style>
 {% endblock %}
