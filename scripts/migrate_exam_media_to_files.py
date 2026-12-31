@@ -16,8 +16,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from exam_system.database.connection import get_exam_db_path
-from exam_system.services.media_storage import get_exam_media_dir, migrate_exam_db_media_to_files
+from exam_system.services.media_storage import (
+    get_default_exam_db_path,
+    get_exam_media_dir,
+    migrate_exam_db_media_to_files,
+)
 
 
 def main() -> int:
@@ -29,7 +32,7 @@ def main() -> int:
     parser.add_argument("--no-vacuum", action="store_true", help="Skip SQLite VACUUM after migration")
     args = parser.parse_args()
 
-    db_path = os.path.abspath(args.db) if args.db else get_exam_db_path()
+    db_path = os.path.abspath(args.db) if args.db else get_default_exam_db_path()
     media_dir = os.path.abspath(args.media_dir) if args.media_dir else get_exam_media_dir(db_path=db_path)
 
     if not os.path.isfile(db_path):

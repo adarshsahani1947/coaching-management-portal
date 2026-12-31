@@ -25,10 +25,12 @@ import tempfile
 import urllib.parse
 from typing import Any, Dict, Optional, Tuple
 
-from exam_system.database.connection import get_exam_db_path
-
 EXAM_MEDIA_URL_PREFIX = "/exam-media/"
 MAX_EXAM_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MB per image safeguard
+
+_DEFAULT_EXAM_DB_PATH = os.path.abspath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "storage", "as_exams.sqlite3")
+)
 
 _DATA_URI_RE = re.compile(
     r"^data:image/(png|jpeg|jpg|webp|gif|svg\+xml)(?:;charset=[^;,]+)?(;base64)?,(.*)$",
@@ -46,6 +48,12 @@ _EXT_TO_MIME: Dict[str, str] = {
 }
 
 
+def get_default_exam_db_path() -> str:
+    """Resolve exam SQLite path without importing app/Flask (avoids circular imports in standalone scripts)."""
+    raw = (os.environ.get("EXAM_DB_PATH") or "").strip()
+    return os.path.abspath(raw) if raw else _DEFAULT_EXAM_DB_PATH
+
+
 def get_exam_media_dir(db_path: Optional[str] = None) -> str:
     """
     Resolve active exam media directory:
@@ -57,7 +65,7 @@ def get_exam_media_dir(db_path: Optional[str] = None) -> str:
     if env_dir and not db_path:
         target = os.path.abspath(env_dir)
     else:
-        eff_db = os.path.abspath(db_path or get_exam_db_path())
+        eff_db = os.path.abspath(db_path or get_default_exam_db_path())
         target = os.path.join(os.path.dirname(eff_db), "exam_media")
     os.makedirs(target, exist_ok=True)
     return target
@@ -298,7 +306,7 @@ def migrate_exam_db_media_to_files(
       - `mock_question_figures.image_url` (+ updates `mime_type`)
       - `mock_test_attempts.test_snapshot_json` (recursively replaces inline images in snapshots)
     """
-    eff_db = os.path.abspath(db_path or get_exam_db_path())
+    eff_db = os.path.abspath(db_path or get_default_exam_db_path())
     eff_media = os.path.abspath(media_dir or get_exam_media_dir(db_path=eff_db))
     os.makedirs(eff_media, exist_ok=True)
 
