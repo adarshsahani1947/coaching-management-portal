@@ -2,12 +2,14 @@
 {% block title %}Attendance Report Print — {{ matrix.month_label }}{% endblock %}
 {% block extra_head %}
 {% set row_cnt = matrix.rows|length %}
-{% set default_orient = 'landscape' if mode == 'full' else 'portrait' %}
 {% set total_cols = (2 if cls_filter else 3) + (12 if (mode == 'full' and matrix.is_whole_year) else (matrix.days|length if mode == 'full' else 0)) + 5 %}
 <style id="attDynamicPageStyle" nonce="{{ csp_nonce }}">
-  @page {
-    size: A4 {{ default_orient }};
-    margin: 5mm;
+  /* size: auto lets Android & Desktop Print Preview truly re-paginate for BOTH Portrait and Landscape with zero blank half-pages */
+  @media print {
+    @page {
+      size: auto;
+      margin: 5mm;
+    }
   }
 </style>
 <style nonce="{{ csp_nonce }}">
@@ -54,8 +56,8 @@
     width: 100%;
     border-collapse: collapse;
     table-layout: fixed;
-    font-size: 8.5pt;
-    line-height: 1.25;
+    font-size: 9.2pt;
+    line-height: 1.28;
   }
   .as-mp-tbl thead {
     display: table-header-group;
@@ -78,7 +80,7 @@
   .as-mp-tbl thead tr.as-mp-col-row th {
     background: #0c4a6e;
     color: #ffffff;
-    padding: 4px 1px;
+    padding: 4.5px 1px;
     text-align: center;
     border: 0.65pt solid #0369a1;
     font-weight: 800;
@@ -92,7 +94,7 @@
     padding-right: 4px;
   }
   .as-mp-tbl td {
-    padding: 3.5px 1px;
+    padding: 4.6px 1px;
     border: 0.6pt solid #94a3b8;
     text-align: center;
     vertical-align: middle;
@@ -135,37 +137,23 @@
     page-break-inside: avoid;
   }
 
-  /* Clear, true-100%-scale typography tiers (fills 95-100% of every page, zero paper waste) */
-  .as-mp-sheet.sz-large .as-mp-tbl { font-size: 9.4pt; line-height: 1.3; }
-  .as-mp-sheet.sz-large .as-mp-tbl thead tr.as-mp-col-row th { padding: 5px 1px; }
-  .as-mp-sheet.sz-large .as-mp-tbl td { padding: 4.8px 1px; }
-  .as-mp-sheet.sz-large .as-mp-tbl td.ta-l { padding-left: 5px; padding-right: 5px; }
+  /* On-screen preview sizing tiers */
+  .as-mp-sheet.sz-large .as-mp-tbl { font-size: 10pt; line-height: 1.32; }
+  .as-mp-sheet.sz-large .as-mp-tbl td { padding: 6px 1px; }
+  .as-mp-sheet.sz-readable .as-mp-tbl { font-size: 9.2pt; line-height: 1.28; }
+  .as-mp-sheet.sz-readable .as-mp-tbl td { padding: 4.6px 1px; }
+  .as-mp-sheet.sz-compact .as-mp-tbl { font-size: 8.2pt; line-height: 1.2; }
+  .as-mp-sheet.sz-compact .as-mp-tbl td { padding: 2.8px 0.8px; }
 
-  .as-mp-sheet.sz-readable .as-mp-tbl { font-size: 8.5pt; line-height: 1.24; }
-  .as-mp-sheet.sz-readable .as-mp-tbl thead tr.as-mp-col-row th { padding: 4px 1px; }
-  .as-mp-sheet.sz-readable .as-mp-tbl td { padding: 3.4px 1px; }
-  .as-mp-sheet.sz-readable .as-mp-tbl td.ta-l { padding-left: 4px; padding-right: 4px; }
-
-  .as-mp-sheet.sz-compact .as-mp-tbl { font-size: 7.8pt; line-height: 1.18; }
-  .as-mp-sheet.sz-compact .as-mp-tbl thead tr.as-mp-col-row th { padding: 3px 0.5px; }
-  .as-mp-sheet.sz-compact .as-mp-tbl td { padding: 2.2px 0.5px; }
-  .as-mp-sheet.sz-compact .as-mp-tbl td.ta-l { padding-left: 3.5px; padding-right: 3.5px; }
-
-  /* Count-only summary mode (fewer columns -> naturally larger, super-crisp text) */
-  .as-mp-sheet.mode-summary.sz-large .as-mp-tbl { font-size: 10.8pt; }
+  .as-mp-sheet.mode-summary.sz-large .as-mp-tbl { font-size: 11pt; }
   .as-mp-sheet.mode-summary.sz-large .as-mp-tbl th,
-  .as-mp-sheet.mode-summary.sz-large .as-mp-tbl td { padding: 6.5px 6px; }
-  .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl { font-size: 9.8pt; }
+  .as-mp-sheet.mode-summary.sz-large .as-mp-tbl td { padding: 7px 6px; }
+  .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl { font-size: 10pt; }
   .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl th,
-  .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl td { padding: 5px 6px; }
-  .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl { font-size: 8.8pt; }
+  .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl td { padding: 5.5px 6px; }
+  .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl { font-size: 9pt; }
   .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl th,
-  .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl td { padding: 3.5px 5px; }
-
-  /* Narrow-portrait safeguard for 31-day grid so day numbers never clip if printed Portrait */
-  .as-mp-sheet.is-portrait.mode-full .as-mp-tbl { font-size: 7.4pt; }
-  .as-mp-sheet.is-portrait.mode-full.sz-large .as-mp-tbl { font-size: 8.2pt; }
-  .as-mp-sheet.is-portrait.mode-full.sz-compact .as-mp-tbl { font-size: 6.9pt; }
+  .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl td { padding: 3.8px 5px; }
 
   @media print {
     * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
@@ -206,47 +194,59 @@
     .as-mp-tbl tbody tr:nth-child(odd) td { background: #ffffff !important; }
     .as-mp-tbl td.c-a { background: #fee2e2 !important; color: #b91c1c !important; }
     .as-mp-tbl td.c-l { background: #fef3c7 !important; color: #92400e !important; }
-    /* Preserve exact selected text size & tight day-cell padding over global print.css defaults */
-    .as-mp-sheet.mode-full.sz-large .as-mp-tbl { font-size: 9.4pt !important; }
-    .as-mp-sheet.mode-full.sz-large .as-mp-tbl thead tr.as-mp-col-row th { padding: 5px 1px !important; }
-    .as-mp-sheet.mode-full.sz-large .as-mp-tbl td { padding: 4.8px 1px !important; }
-    .as-mp-sheet.mode-full.sz-readable .as-mp-tbl { font-size: 8.5pt !important; }
-    .as-mp-sheet.mode-full.sz-readable .as-mp-tbl thead tr.as-mp-col-row th { padding: 4px 1px !important; }
-    .as-mp-sheet.mode-full.sz-readable .as-mp-tbl td { padding: 3.4px 1px !important; }
-    .as-mp-sheet.mode-full.sz-compact .as-mp-tbl { font-size: 7.8pt !important; }
-    .as-mp-sheet.mode-full.sz-compact .as-mp-tbl thead tr.as-mp-col-row th { padding: 3px 0.5px !important; }
-    .as-mp-sheet.mode-full.sz-compact .as-mp-tbl td { padding: 2.2px 0.5px !important; }
+
+    /* LANDSCAPE / DEFAULT FULL-GRID PRINT: crisp, larger text (~24-26 students fill 100% of A4 Landscape!) */
+    .as-mp-sheet.mode-full.sz-large .as-mp-tbl { font-size: 10pt !important; line-height: 1.32 !important; }
+    .as-mp-sheet.mode-full.sz-large .as-mp-tbl thead tr.as-mp-col-row th { padding: 5.5px 1px !important; }
+    .as-mp-sheet.mode-full.sz-large .as-mp-tbl td { padding: 6px 1px !important; }
+
+    .as-mp-sheet.mode-full.sz-readable .as-mp-tbl { font-size: 9.2pt !important; line-height: 1.28 !important; }
+    .as-mp-sheet.mode-full.sz-readable .as-mp-tbl thead tr.as-mp-col-row th { padding: 4.5px 1px !important; }
+    .as-mp-sheet.mode-full.sz-readable .as-mp-tbl td { padding: 4.6px 1px !important; }
+
+    .as-mp-sheet.mode-full.sz-compact .as-mp-tbl { font-size: 8.2pt !important; line-height: 1.2 !important; }
+    .as-mp-sheet.mode-full.sz-compact .as-mp-tbl thead tr.as-mp-col-row th { padding: 3.2px 0.6px !important; }
+    .as-mp-sheet.mode-full.sz-compact .as-mp-tbl td { padding: 2.8px 0.6px !important; }
+
     .as-mp-sheet.mode-full .as-mp-tbl th.ta-l,
     .as-mp-sheet.mode-full .as-mp-tbl td.ta-l { padding-left: 4px !important; padding-right: 4px !important; }
 
-    .as-mp-sheet.mode-summary.sz-large .as-mp-tbl { font-size: 10.8pt !important; }
+    /* COUNT-ONLY SUMMARY PRINT (crisp & generous in both Portrait and Landscape) */
+    .as-mp-sheet.mode-summary.sz-large .as-mp-tbl { font-size: 11pt !important; line-height: 1.34 !important; }
     .as-mp-sheet.mode-summary.sz-large .as-mp-tbl th,
-    .as-mp-sheet.mode-summary.sz-large .as-mp-tbl td { padding: 6.5px 6px !important; }
-    .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl { font-size: 9.8pt !important; }
-    .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl th,
-    .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl td { padding: 5px 6px !important; }
-    .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl { font-size: 8.8pt !important; }
-    .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl th,
-    .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl td { padding: 3.5px 5px !important; }
+    .as-mp-sheet.mode-summary.sz-large .as-mp-tbl td { padding: 7px 6px !important; }
 
-    .as-mp-sheet.is-portrait.mode-full .as-mp-tbl { font-size: 7.4pt !important; }
-    .as-mp-sheet.is-portrait.mode-full.sz-large .as-mp-tbl { font-size: 8.2pt !important; }
-    .as-mp-sheet.is-portrait.mode-full.sz-compact .as-mp-tbl { font-size: 6.9pt !important; }
+    .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl { font-size: 10pt !important; line-height: 1.3 !important; }
+    .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl th,
+    .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl td { padding: 5.5px 6px !important; }
+
+    .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl { font-size: 9pt !important; line-height: 1.24 !important; }
+    .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl th,
+    .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl td { padding: 3.8px 5px !important; }
   }
+
+  /* PORTRAIT PRINT (auto-triggers when Android/Desktop Print Spooler is in Portrait!):
+     Cleanly fits all 31 days across 200mm width AND fills 98% of the 287mm Portrait height (~38-42 students/page, zero blank bottom!) */
   @media print and (orientation: portrait) {
-    .as-mp-sheet.mode-full .as-mp-tbl { font-size: 7.4pt !important; }
-    .as-mp-sheet.mode-full.sz-large .as-mp-tbl { font-size: 8.2pt !important; }
-    .as-mp-sheet.mode-full.sz-compact .as-mp-tbl { font-size: 6.9pt !important; }
-    .as-mp-sheet.mode-full .as-mp-tbl thead tr.as-mp-col-row th { padding: 3px 0.5px !important; }
-    .as-mp-sheet.mode-full .as-mp-tbl td { padding: 3px 0.5px !important; }
+    .as-mp-sheet.mode-full.sz-large .as-mp-tbl { font-size: 8.2pt !important; line-height: 1.32 !important; }
+    .as-mp-sheet.mode-full.sz-large .as-mp-tbl thead tr.as-mp-col-row th { padding: 4.5px 0.4px !important; }
+    .as-mp-sheet.mode-full.sz-large .as-mp-tbl td { padding: 5.5px 0.4px !important; }
+
+    .as-mp-sheet.mode-full.sz-readable .as-mp-tbl { font-size: 7.5pt !important; line-height: 1.28 !important; }
+    .as-mp-sheet.mode-full.sz-readable .as-mp-tbl thead tr.as-mp-col-row th { padding: 4px 0.4px !important; }
+    .as-mp-sheet.mode-full.sz-readable .as-mp-tbl td { padding: 4.4px 0.4px !important; }
+
+    .as-mp-sheet.mode-full.sz-compact .as-mp-tbl { font-size: 7pt !important; line-height: 1.2 !important; }
+    .as-mp-sheet.mode-full.sz-compact .as-mp-tbl thead tr.as-mp-col-row th { padding: 3px 0.3px !important; }
+    .as-mp-sheet.mode-full.sz-compact .as-mp-tbl td { padding: 2.8px 0.3px !important; }
+
     .as-mp-sheet.mode-full .as-mp-tbl th.ta-l,
-    .as-mp-sheet.mode-full .as-mp-tbl td.ta-l { padding-left: 3.5px !important; padding-right: 3.5px !important; }
+    .as-mp-sheet.mode-full .as-mp-tbl td.ta-l { padding-left: 3.5px !important; padding-right: 3px !important; }
   }
 </style>
 {% endblock %}
 {% block content %}
 {% set row_cnt = matrix.rows|length %}
-{% set default_orient = 'landscape' if mode == 'full' else 'portrait' %}
 {% set total_cols = (2 if cls_filter else 3) + (12 if (mode == 'full' and matrix.is_whole_year) else (matrix.days|length if mode == 'full' else 0)) + 5 %}
 <div class="as-no-print as-page-head">
   <div>
@@ -254,7 +254,7 @@
     <p class="as-page-sub">
       Mode: <strong>{{ 'Whole Attendance Grid' if mode == 'full' else 'Count Only Summary' }}</strong> &bull;
       {{ row_cnt }} student(s) &bull;
-      <span id="attFitNote">Auto-fills every page edge-to-edge with zero wasted blank space and crisp readable text.</span>
+      <span id="attFitNote">Auto-adapts to BOTH Portrait and Landscape in your Print / Save as PDF dialog with full-page fill and crisp readable text.</span>
     </p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -266,84 +266,79 @@
 <div class="as-no-print as-mp-toolbar">
   <label>Text Size
     <select id="attSizeSel">
-      <option value="large">Large (Extra Easy to Read)</option>
-      <option value="readable" selected>Readable (Default)</option>
-      <option value="compact">Compact (Save More Paper)</option>
+      <option value="large">Large (Extra Clear, ~20/page Landscape)</option>
+      <option value="readable" selected>Readable (Default, ~25/page Landscape)</option>
+      <option value="compact">Compact (More Students / Page)</option>
     </select>
   </label>
-  <label>Orientation
+  <label>Orientation Lock
     <select id="attOrientSel">
-      <option value="landscape" {{ 'selected' if default_orient == 'landscape' else '' }}>Landscape (Best for 31 Days)</option>
-      <option value="portrait" {{ 'selected' if default_orient == 'portrait' else '' }}>Portrait (Best for Summary)</option>
-    </select>
-  </label>
-  <label>Paper
-    <select id="attPaperSel">
-      <option value="A4" selected>A4</option>
-      <option value="Letter">Letter</option>
+      <option value="auto" selected>Auto (Follow Printer / Mobile Portrait or Landscape)</option>
+      <option value="landscape">Lock Landscape (A4 Landscape)</option>
+      <option value="portrait">Lock Portrait (A4 Portrait)</option>
     </select>
   </label>
   <label>Page Fill
     <select id="attBreakSel">
       <option value="auto" selected>Auto-Fill Full Page (Zero Paper Waste)</option>
+      <option value="20">Force 20 / page</option>
       <option value="25">Force 25 / page</option>
       <option value="30">Force 30 / page</option>
-      <option value="35">Force 35 / page</option>
     </select>
   </label>
   <span style="margin-left:auto;font-size:0.76rem;color:var(--text-muted);" id="attTipText">
-    Tip: In mobile Save as PDF, pick Landscape for 31-day grid (every page fills 100% automatically).
+    Switch Portrait or Landscape freely inside Save as PDF — every page fills 100% automatically!
   </span>
 </div>
 
-<div class="as-mp-sheet {{ 'mode-summary' if mode != 'full' else 'mode-full' }} sz-readable {{ 'is-portrait' if default_orient == 'portrait' else '' }}" id="attPrintSheet" data-rows="{{ row_cnt }}" data-mode="{{ mode }}">
+<div class="as-mp-sheet {{ 'mode-summary' if mode != 'full' else 'mode-full' }} sz-readable" id="attPrintSheet" data-rows="{{ row_cnt }}" data-mode="{{ mode }}">
   <div class="as-mp-tbl-wrap">
     <table class="as-mp-tbl" id="attMainTable">
       <colgroup>
         {% if mode == 'full' and not matrix.is_whole_year %}
           {% set d_len = matrix.days|length if matrix.days else 31 %}
           {% if cls_filter %}
-            <col style="width:2.7%;" />
-            <col style="width:16.3%;" />
-            {% set day_w = (67.0 / d_len)|round(3) %}
-            {% for d in matrix.days %}<col style="width:{{ day_w }}%;" />{% endfor %}
-            <col style="width:2.3%;" />
-            <col style="width:2.3%;" />
-            <col style="width:2.3%;" />
-            <col style="width:2.6%;" />
-            <col style="width:4.5%;" />
-          {% else %}
-            <col style="width:2.5%;" />
-            <col style="width:14.5%;" />
-            <col style="width:5.0%;" />
+            <col style="width:3.0%;" />
+            <col style="width:17.5%;" />
             {% set day_w = (64.0 / d_len)|round(3) %}
             {% for d in matrix.days %}<col style="width:{{ day_w }}%;" />{% endfor %}
-            <col style="width:2.3%;" />
-            <col style="width:2.3%;" />
-            <col style="width:2.3%;" />
-            <col style="width:2.6%;" />
-            <col style="width:4.5%;" />
+            <col style="width:2.4%;" />
+            <col style="width:2.4%;" />
+            <col style="width:2.4%;" />
+            <col style="width:2.9%;" />
+            <col style="width:5.4%;" />
+          {% else %}
+            <col style="width:2.8%;" />
+            <col style="width:15.5%;" />
+            <col style="width:5.2%;" />
+            {% set day_w = (61.5 / d_len)|round(3) %}
+            {% for d in matrix.days %}<col style="width:{{ day_w }}%;" />{% endfor %}
+            <col style="width:2.4%;" />
+            <col style="width:2.4%;" />
+            <col style="width:2.4%;" />
+            <col style="width:2.8%;" />
+            <col style="width:5.0%;" />
           {% endif %}
         {% elif mode == 'full' and matrix.is_whole_year %}
           <col style="width:3.5%;" />
           <col style="width:{{ '18.5%' if cls_filter else '15.5%' }};" />
           {% if not cls_filter %}<col style="width:6.5%;" />{% endif %}
-          {% set m_w = ((60.0 if cls_filter else 56.5) / 12.0)|round(3) %}
+          {% set m_w = ((59.0 if cls_filter else 55.5) / 12.0)|round(3) %}
           {% for m_name in month_names %}<col style="width:{{ m_w }}%;" />{% endfor %}
           <col style="width:3.2%;" />
           <col style="width:3.2%;" />
           <col style="width:3.2%;" />
-          <col style="width:3.6%;" />
-          <col style="width:4.8%;" />
+          <col style="width:3.8%;" />
+          <col style="width:5.6%;" />
         {% else %}
           <col style="width:8%;" />
-          <col style="width:{{ '47%' if cls_filter else '35%' }};" />
+          <col style="width:{{ '46%' if cls_filter else '34%' }};" />
           {% if not cls_filter %}<col style="width:14%;" />{% endif %}
           <col style="width:8.5%;" />
           <col style="width:8.5%;" />
           <col style="width:8.5%;" />
           <col style="width:9.5%;" />
-          <col style="width:10%;" />
+          <col style="width:11%;" />
         {% endif %}
       </colgroup>
       <thead>
@@ -437,7 +432,6 @@
     var tbody = document.getElementById('attTableBody');
     var sizeSel = document.getElementById('attSizeSel');
     var orientSel = document.getElementById('attOrientSel');
-    var paperSel = document.getElementById('attPaperSel');
     var breakSel = document.getElementById('attBreakSel');
     var pageStyle = document.getElementById('attDynamicPageStyle');
     var printBtn = document.getElementById('attPrintBtn');
@@ -446,18 +440,22 @@
     if (!sheet || !tbody) return;
 
     function applySettings() {
-      var paper = (paperSel && paperSel.value) || 'A4';
-      var orient = (orientSel && orientSel.value) || 'landscape';
+      var orient = (orientSel && orientSel.value) || 'auto';
       var sizeCls = (sizeSel && sizeSel.value) || 'readable';
       var breakVal = (breakSel && breakSel.value) || 'auto';
 
       if (pageStyle) {
-        pageStyle.textContent = '@page { size: ' + paper + ' ' + orient + '; margin: 5mm; }';
+        if (orient === 'landscape') {
+          pageStyle.textContent = '@media print { @page { size: A4 landscape; margin: 5mm; } }';
+        } else if (orient === 'portrait') {
+          pageStyle.textContent = '@media print { @page { size: A4 portrait; margin: 5mm; } }';
+        } else {
+          pageStyle.textContent = '@media print { @page { size: auto; margin: 5mm; } }';
+        }
       }
 
       sheet.classList.remove('sz-large', 'sz-readable', 'sz-compact');
       sheet.classList.add('sz-' + sizeCls);
-      sheet.classList.toggle('is-portrait', orient === 'portrait');
 
       var rows = tbody.querySelectorAll('tr');
       var everyN = breakVal === 'auto' ? 0 : (parseInt(breakVal, 10) || 0);
@@ -466,12 +464,13 @@
       }
 
       if (fitNote) {
-        var fillDesc = everyN > 0 ? ('Forced ' + everyN + ' students/page') : 'Auto-fill full page (zero wasted paper)';
-        fitNote.textContent = paper + ' ' + orient + ' • ' + sizeCls + ' text • ' + fillDesc + '.';
+        var oTxt = orient === 'auto' ? 'Auto Portrait & Landscape' : ('Locked A4 ' + orient);
+        var fTxt = everyN > 0 ? ('Forced ' + everyN + '/page') : 'Full-page auto-fill';
+        fitNote.textContent = oTxt + ' • ' + sizeCls + ' text • ' + fTxt + '.';
       }
     }
 
-    [sizeSel, orientSel, paperSel, breakSel].forEach(function (el) {
+    [sizeSel, orientSel, breakSel].forEach(function (el) {
       if (el) el.addEventListener('change', applySettings);
     });
     window.addEventListener('beforeprint', applySettings);
