@@ -2,13 +2,12 @@
 {% block title %}Attendance Report Print — {{ matrix.month_label }}{% endblock %}
 {% block extra_head %}
 {% set row_cnt = matrix.rows|length %}
-{% set effective_fit = 'single' if (fit == 'single' and row_cnt <= 22) else 'multi' %}
 {% set default_orient = 'landscape' if mode == 'full' else 'portrait' %}
-{% set default_per_page = 20 if mode == 'full' else 25 %}
+{% set total_cols = (2 if cls_filter else 3) + (12 if (mode == 'full' and matrix.is_whole_year) else (matrix.days|length if mode == 'full' else 0)) + 5 %}
 <style id="attDynamicPageStyle" nonce="{{ csp_nonce }}">
   @page {
     size: A4 {{ default_orient }};
-    margin: 7mm;
+    margin: 5mm;
   }
 </style>
 <style nonce="{{ csp_nonce }}">
@@ -39,42 +38,13 @@
     color: var(--text-primary, #0f172a);
     font-size: 0.82rem;
   }
-  .as-mp-auto-notice {
-    padding: 8px 12px;
-    margin-bottom: 10px;
-    border-radius: 8px;
-    background: #eff6ff;
-    border: 1px solid #93c5fd;
-    color: #1e3a8a;
-    font-size: 0.82rem;
-    font-weight: 600;
-  }
-  .as-mp-pages {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-  }
-  .as-mp-page {
+  .as-mp-sheet {
     display: block;
     background: #ffffff;
     color: #0f172a;
-    padding: 10px 12px;
+    padding: 8px;
     border-radius: 8px;
     border: 1px solid #cbd5e1;
-    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
-  }
-  .as-mp-hdr {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    background: linear-gradient(135deg, #0284c7, #0369a1);
-    color: #fff;
-    padding: 8px 12px;
-    border-radius: 6px;
-    margin-bottom: 8px;
-    break-inside: avoid;
-    page-break-inside: avoid;
   }
   .as-mp-tbl-wrap {
     width: 100%;
@@ -83,46 +53,66 @@
   .as-mp-tbl {
     width: 100%;
     border-collapse: collapse;
-    table-layout: auto;
-    font-size: 9pt;
-    line-height: 1.3;
+    table-layout: fixed;
+    font-size: 8.5pt;
+    line-height: 1.25;
   }
-  .as-mp-tbl thead { display: table-header-group; }
-  .as-mp-tbl th {
+  .as-mp-tbl thead {
+    display: table-header-group;
+  }
+  /* Repeating branded institute header inside thead so EVERY printed page gets it with ZERO blank space */
+  .as-mp-tbl thead tr.as-mp-banner-row th {
+    background: linear-gradient(135deg, #0284c7, #0369a1) !important;
+    color: #ffffff !important;
+    border: 0.7pt solid #0369a1 !important;
+    padding: 5px 8px !important;
+    text-align: left !important;
+    font-weight: 400;
+  }
+  .as-mp-hdr-flex {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .as-mp-tbl thead tr.as-mp-col-row th {
     background: #0c4a6e;
     color: #ffffff;
-    padding: 5px 2.5px;
+    padding: 4px 1px;
     text-align: center;
-    border: 0.75pt solid #0369a1;
-    white-space: nowrap;
+    border: 0.65pt solid #0369a1;
     font-weight: 800;
     vertical-align: middle;
+    overflow: hidden;
   }
-  .as-mp-tbl th.ta-l, .as-mp-tbl td.ta-l {
+  .as-mp-tbl th.ta-l,
+  .as-mp-tbl td.ta-l {
     text-align: left;
-    padding-left: 6px;
-    padding-right: 6px;
-  }
-  .as-mp-tbl td.as-mp-name {
-    min-width: 120px;
-    max-width: 185px;
-    white-space: normal;
-    word-break: break-word;
-    line-height: 1.2;
+    padding-left: 4px;
+    padding-right: 4px;
   }
   .as-mp-tbl td {
-    padding: 4.5px 2.5px;
-    border: 0.65pt solid #94a3b8;
+    padding: 3.5px 1px;
+    border: 0.6pt solid #94a3b8;
     text-align: center;
     vertical-align: middle;
+    overflow: hidden;
+  }
+  .as-mp-tbl td.as-mp-name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .as-mp-tbl td.as-mp-day {
-    min-width: 17px;
     font-weight: 800;
   }
   .as-mp-tbl tbody tr {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+  .as-mp-tbl tbody tr.as-mp-page-break {
+    break-before: page;
+    page-break-before: always;
   }
   .as-mp-tbl tbody tr:nth-child(even) td { background: #f0f9ff; }
   .as-mp-tbl tbody tr:nth-child(odd) td { background: #ffffff; }
@@ -130,6 +120,7 @@
   .c-a { color: #b91c1c; font-weight: 900; background: #fee2e2 !important; }
   .c-l { color: #92400e; font-weight: 900; background: #fef3c7 !important; }
   .c-e { color: #94a3b8; font-weight: 400; }
+
   .as-mp-footer {
     margin-top: 8px;
     padding-top: 6px;
@@ -144,44 +135,42 @@
     page-break-inside: avoid;
   }
 
-  /* Clear, paper-friendly text size tiers (never microscopic!) */
-  .as-mp-pages.sz-large .as-mp-tbl { font-size: 10pt; line-height: 1.35; }
-  .as-mp-pages.sz-large .as-mp-tbl th,
-  .as-mp-pages.sz-large .as-mp-tbl td { padding: 6px 3px; }
-  .as-mp-pages.sz-large .as-mp-tbl th.ta-l,
-  .as-mp-pages.sz-large .as-mp-tbl td.ta-l { padding-left: 7px; padding-right: 7px; }
+  /* Clear, true-100%-scale typography tiers (fills 95-100% of every page, zero paper waste) */
+  .as-mp-sheet.sz-large .as-mp-tbl { font-size: 9.4pt; line-height: 1.3; }
+  .as-mp-sheet.sz-large .as-mp-tbl thead tr.as-mp-col-row th { padding: 5px 1px; }
+  .as-mp-sheet.sz-large .as-mp-tbl td { padding: 4.8px 1px; }
+  .as-mp-sheet.sz-large .as-mp-tbl td.ta-l { padding-left: 5px; padding-right: 5px; }
 
-  .as-mp-pages.sz-readable .as-mp-tbl { font-size: 9pt; line-height: 1.3; }
-  .as-mp-pages.sz-readable .as-mp-tbl th,
-  .as-mp-pages.sz-readable .as-mp-tbl td { padding: 4.5px 2.5px; }
-  .as-mp-pages.sz-readable .as-mp-tbl th.ta-l,
-  .as-mp-pages.sz-readable .as-mp-tbl td.ta-l { padding-left: 6px; padding-right: 6px; }
+  .as-mp-sheet.sz-readable .as-mp-tbl { font-size: 8.5pt; line-height: 1.24; }
+  .as-mp-sheet.sz-readable .as-mp-tbl thead tr.as-mp-col-row th { padding: 4px 1px; }
+  .as-mp-sheet.sz-readable .as-mp-tbl td { padding: 3.4px 1px; }
+  .as-mp-sheet.sz-readable .as-mp-tbl td.ta-l { padding-left: 4px; padding-right: 4px; }
 
-  .as-mp-pages.sz-compact .as-mp-tbl { font-size: 8.2pt; line-height: 1.22; }
-  .as-mp-pages.sz-compact .as-mp-tbl th,
-  .as-mp-pages.sz-compact .as-mp-tbl td { padding: 3px 2px; }
-  .as-mp-pages.sz-compact .as-mp-tbl th.ta-l,
-  .as-mp-pages.sz-compact .as-mp-tbl td.ta-l { padding-left: 5px; padding-right: 5px; }
+  .as-mp-sheet.sz-compact .as-mp-tbl { font-size: 7.8pt; line-height: 1.18; }
+  .as-mp-sheet.sz-compact .as-mp-tbl thead tr.as-mp-col-row th { padding: 3px 0.5px; }
+  .as-mp-sheet.sz-compact .as-mp-tbl td { padding: 2.2px 0.5px; }
+  .as-mp-sheet.sz-compact .as-mp-tbl td.ta-l { padding-left: 3.5px; padding-right: 3.5px; }
 
-  /* Count-only summary mode has fewer columns so text can be even larger */
-  .as-mp-pages.mode-summary.sz-large .as-mp-tbl { font-size: 11pt; }
-  .as-mp-pages.mode-summary.sz-large .as-mp-tbl th,
-  .as-mp-pages.mode-summary.sz-large .as-mp-tbl td { padding: 7px 7px; }
-  .as-mp-pages.mode-summary.sz-readable .as-mp-tbl { font-size: 10pt; }
-  .as-mp-pages.mode-summary.sz-readable .as-mp-tbl th,
-  .as-mp-pages.mode-summary.sz-readable .as-mp-tbl td { padding: 5.5px 6px; }
-  .as-mp-pages.mode-summary.sz-compact .as-mp-tbl { font-size: 9pt; }
-  .as-mp-pages.mode-summary.sz-compact .as-mp-tbl th,
-  .as-mp-pages.mode-summary.sz-compact .as-mp-tbl td { padding: 4px 5px; }
+  /* Count-only summary mode (fewer columns -> naturally larger, super-crisp text) */
+  .as-mp-sheet.mode-summary.sz-large .as-mp-tbl { font-size: 10.8pt; }
+  .as-mp-sheet.mode-summary.sz-large .as-mp-tbl th,
+  .as-mp-sheet.mode-summary.sz-large .as-mp-tbl td { padding: 6.5px 6px; }
+  .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl { font-size: 9.8pt; }
+  .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl th,
+  .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl td { padding: 5px 6px; }
+  .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl { font-size: 8.8pt; }
+  .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl th,
+  .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl td { padding: 3.5px 5px; }
+
+  /* Narrow-portrait safeguard for 31-day grid so day numbers never clip if printed Portrait */
+  .as-mp-sheet.is-portrait.mode-full .as-mp-tbl { font-size: 7.4pt; }
+  .as-mp-sheet.is-portrait.mode-full.sz-large .as-mp-tbl { font-size: 8.2pt; }
+  .as-mp-sheet.is-portrait.mode-full.sz-compact .as-mp-tbl { font-size: 6.9pt; }
 
   @media print {
     * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-    .as-mp-toolbar, .as-mp-auto-notice { display: none !important; }
-    .as-mp-pages {
-      display: block !important;
-      gap: 0 !important;
-    }
-    .as-mp-page {
+    .as-mp-toolbar { display: none !important; }
+    .as-mp-sheet {
       display: block !important;
       border: none !important;
       padding: 0 !important;
@@ -189,12 +178,6 @@
       border-radius: 0 !important;
       width: 100% !important;
       box-shadow: none !important;
-      page-break-after: always;
-      break-after: page;
-    }
-    .as-mp-page:last-child {
-      page-break-after: auto;
-      break-after: auto;
     }
     .as-mp-tbl-wrap {
       display: block !important;
@@ -203,39 +186,75 @@
     }
     .as-mp-tbl {
       width: 100% !important;
+      table-layout: fixed !important;
       margin: 0 !important;
     }
-    .as-mp-tbl th {
+    .as-mp-tbl thead { display: table-header-group !important; }
+    .as-mp-tbl thead tr.as-mp-col-row th {
       background: #0c4a6e !important;
       color: #ffffff !important;
-      border: 0.7pt solid #0369a1 !important;
+      border: 0.6pt solid #0369a1 !important;
       text-align: center !important;
       vertical-align: middle !important;
     }
     .as-mp-tbl th.ta-l, .as-mp-tbl td.ta-l { text-align: left !important; }
     .as-mp-tbl td {
-      border: 0.65pt solid #94a3b8 !important;
+      border: 0.55pt solid #94a3b8 !important;
       vertical-align: middle !important;
     }
     .as-mp-tbl tbody tr:nth-child(even) td { background: #f0f9ff !important; }
     .as-mp-tbl tbody tr:nth-child(odd) td { background: #ffffff !important; }
     .as-mp-tbl td.c-a { background: #fee2e2 !important; color: #b91c1c !important; }
     .as-mp-tbl td.c-l { background: #fef3c7 !important; color: #92400e !important; }
+    /* Preserve exact selected text size & tight day-cell padding over global print.css defaults */
+    .as-mp-sheet.mode-full.sz-large .as-mp-tbl { font-size: 9.4pt !important; }
+    .as-mp-sheet.mode-full.sz-large .as-mp-tbl thead tr.as-mp-col-row th { padding: 5px 1px !important; }
+    .as-mp-sheet.mode-full.sz-large .as-mp-tbl td { padding: 4.8px 1px !important; }
+    .as-mp-sheet.mode-full.sz-readable .as-mp-tbl { font-size: 8.5pt !important; }
+    .as-mp-sheet.mode-full.sz-readable .as-mp-tbl thead tr.as-mp-col-row th { padding: 4px 1px !important; }
+    .as-mp-sheet.mode-full.sz-readable .as-mp-tbl td { padding: 3.4px 1px !important; }
+    .as-mp-sheet.mode-full.sz-compact .as-mp-tbl { font-size: 7.8pt !important; }
+    .as-mp-sheet.mode-full.sz-compact .as-mp-tbl thead tr.as-mp-col-row th { padding: 3px 0.5px !important; }
+    .as-mp-sheet.mode-full.sz-compact .as-mp-tbl td { padding: 2.2px 0.5px !important; }
+    .as-mp-sheet.mode-full .as-mp-tbl th.ta-l,
+    .as-mp-sheet.mode-full .as-mp-tbl td.ta-l { padding-left: 4px !important; padding-right: 4px !important; }
+
+    .as-mp-sheet.mode-summary.sz-large .as-mp-tbl { font-size: 10.8pt !important; }
+    .as-mp-sheet.mode-summary.sz-large .as-mp-tbl th,
+    .as-mp-sheet.mode-summary.sz-large .as-mp-tbl td { padding: 6.5px 6px !important; }
+    .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl { font-size: 9.8pt !important; }
+    .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl th,
+    .as-mp-sheet.mode-summary.sz-readable .as-mp-tbl td { padding: 5px 6px !important; }
+    .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl { font-size: 8.8pt !important; }
+    .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl th,
+    .as-mp-sheet.mode-summary.sz-compact .as-mp-tbl td { padding: 3.5px 5px !important; }
+
+    .as-mp-sheet.is-portrait.mode-full .as-mp-tbl { font-size: 7.4pt !important; }
+    .as-mp-sheet.is-portrait.mode-full.sz-large .as-mp-tbl { font-size: 8.2pt !important; }
+    .as-mp-sheet.is-portrait.mode-full.sz-compact .as-mp-tbl { font-size: 6.9pt !important; }
+  }
+  @media print and (orientation: portrait) {
+    .as-mp-sheet.mode-full .as-mp-tbl { font-size: 7.4pt !important; }
+    .as-mp-sheet.mode-full.sz-large .as-mp-tbl { font-size: 8.2pt !important; }
+    .as-mp-sheet.mode-full.sz-compact .as-mp-tbl { font-size: 6.9pt !important; }
+    .as-mp-sheet.mode-full .as-mp-tbl thead tr.as-mp-col-row th { padding: 3px 0.5px !important; }
+    .as-mp-sheet.mode-full .as-mp-tbl td { padding: 3px 0.5px !important; }
+    .as-mp-sheet.mode-full .as-mp-tbl th.ta-l,
+    .as-mp-sheet.mode-full .as-mp-tbl td.ta-l { padding-left: 3.5px !important; padding-right: 3.5px !important; }
   }
 </style>
 {% endblock %}
 {% block content %}
 {% set row_cnt = matrix.rows|length %}
-{% set effective_fit = 'single' if (fit == 'single' and row_cnt <= 22) else 'multi' %}
 {% set default_orient = 'landscape' if mode == 'full' else 'portrait' %}
-{% set default_per_page = 20 if mode == 'full' else 25 %}
+{% set total_cols = (2 if cls_filter else 3) + (12 if (mode == 'full' and matrix.is_whole_year) else (matrix.days|length if mode == 'full' else 0)) + 5 %}
 <div class="as-no-print as-page-head">
   <div>
     <h1>🖨️ Printable Attendance Report &mdash; {{ matrix.month_label }}</h1>
     <p class="as-page-sub">
       Mode: <strong>{{ 'Whole Attendance Grid' if mode == 'full' else 'Count Only Summary' }}</strong> &bull;
       {{ row_cnt }} student(s) &bull;
-      <span id="attFitNote">Split cleanly into readable A4 pages so every name and day mark is crisp on paper.</span>
+      <span id="attFitNote">Auto-fills every page edge-to-edge with zero wasted blank space and crisp readable text.</span>
     </p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -244,33 +263,12 @@
   </div>
 </div>
 
-{% if fit == 'single' and row_cnt > 22 %}
-<div class="as-no-print as-mp-auto-notice">
-  ℹ️ Switched automatically to <strong>Readable Multi-Page</strong> ({{ default_per_page }} students per page) because fitting {{ row_cnt }} students onto 1 sheet would make text too small to read on paper. You can adjust <strong>Students / Page</strong> below anytime.
-</div>
-{% endif %}
-
 <div class="as-no-print as-mp-toolbar">
-  <label>Students / Page
-    <select id="attPerPageSel">
-      <option value="15">15 / page (Extra Clear)</option>
-      <option value="20" {{ 'selected' if (effective_fit == 'multi' and default_per_page == 20) else '' }}>20 / page (Recommended Grid)</option>
-      <option value="25" {{ 'selected' if (effective_fit == 'multi' and default_per_page == 25) else '' }}>25 / page (Recommended Summary)</option>
-      <option value="30">30 / page (Compact)</option>
-      <option value="all" {{ 'selected' if effective_fit == 'single' else '' }}>All on 1 Page (≤22 students)</option>
-    </select>
-  </label>
   <label>Text Size
     <select id="attSizeSel">
-      <option value="large">Large (Easiest to Read)</option>
+      <option value="large">Large (Extra Easy to Read)</option>
       <option value="readable" selected>Readable (Default)</option>
-      <option value="compact">Compact</option>
-    </select>
-  </label>
-  <label>Paper
-    <select id="attPaperSel">
-      <option value="A4" selected>A4</option>
-      <option value="Letter">Letter</option>
+      <option value="compact">Compact (Save More Paper)</option>
     </select>
   </label>
   <label>Orientation
@@ -279,208 +277,211 @@
       <option value="portrait" {{ 'selected' if default_orient == 'portrait' else '' }}>Portrait (Best for Summary)</option>
     </select>
   </label>
-  <span style="margin-left:auto;font-size:0.78rem;color:var(--text-muted);" id="attPageCountBadge">
-    Ready to print
+  <label>Paper
+    <select id="attPaperSel">
+      <option value="A4" selected>A4</option>
+      <option value="Letter">Letter</option>
+    </select>
+  </label>
+  <label>Page Fill
+    <select id="attBreakSel">
+      <option value="auto" selected>Auto-Fill Full Page (Zero Paper Waste)</option>
+      <option value="25">Force 25 / page</option>
+      <option value="30">Force 30 / page</option>
+      <option value="35">Force 35 / page</option>
+    </select>
+  </label>
+  <span style="margin-left:auto;font-size:0.76rem;color:var(--text-muted);" id="attTipText">
+    Tip: In mobile Save as PDF, pick Landscape for 31-day grid (every page fills 100% automatically).
   </span>
 </div>
 
-<!-- Source container (JS paginates this into clean per-page sheets; also prints cleanly as-is if JS is off) -->
-<div class="as-mp-pages {{ 'mode-summary' if mode != 'full' else 'mode-full' }} sz-readable" id="attPagesRoot" data-rows="{{ row_cnt }}" data-mode="{{ mode }}">
-  <div class="as-mp-page" id="attSourcePage">
-    <div class="as-mp-hdr" id="attHeaderTpl">
-      <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:36px;height:36px;border-radius:6px;background:#fff;padding:2px;object-fit:cover;flex-shrink:0;" onerror="this.style.display='none'" />
-        <div style="min-width:0;">
-          <div style="font-size:1.05rem;font-weight:900;line-height:1.15;">{{ cfg.INSTITUTE_FULL_NAME }}</div>
-          <div style="font-size:0.72rem;color:#e0f2fe;line-height:1.15;">{{ cfg.INSTITUTE_TAGLINE }}{% if cfg.INSTITUTE_ADDRESS %} &bull; {{ cfg.INSTITUTE_ADDRESS }}{% endif %}</div>
-        </div>
-      </div>
-      <div style="text-align:right;font-size:0.74rem;line-height:1.25;flex-shrink:0;">
-        <div><strong>{{ 'WHOLE-MONTH ATTENDANCE REGISTER' if mode == 'full' else 'ATTENDANCE COUNT SUMMARY' }}</strong></div>
-        <div>{{ matrix.month_label }}{% if cls_filter %} &bull; {{ cls_filter }}{% endif %}{% if batch_filter %} ({{ batch_filter }}){% endif %}</div>
-        <div>Generated: {{ generated_at }}</div>
-      </div>
-    </div>
-
-    <div class="as-mp-tbl-wrap">
-      <table class="as-mp-tbl" id="attSourceTable">
-        <thead>
-          <tr>
-            <th style="width:30px;">Roll</th>
-            <th class="ta-l" style="min-width:125px;">Student Name</th>
-            {% if not cls_filter %}<th class="ta-l" style="min-width:60px;">Class</th>{% endif %}
-            {% if mode == 'full' %}
-              {% if matrix.is_whole_year %}
-                {% for m_name in month_names %}<th>{{ m_name[:3] }}<br><small>P/A/L</small></th>{% endfor %}
-              {% else %}
-                {% for d in matrix.days %}<th>{{ d }}</th>{% endfor %}
-              {% endif %}
-            {% endif %}
-            <th>P</th>
-            <th>A</th>
-            <th>L</th>
-            <th>Tot</th>
-            <th>%</th>
-          </tr>
-        </thead>
-        <tbody id="attSourceBody">
-          {% for r in matrix.rows %}
-          <tr>
-            <td><strong>{{ r.roll_number or '-' }}</strong></td>
-            <td class="ta-l as-mp-name"><strong>{{ r.name }}</strong></td>
-            {% if not cls_filter %}<td class="ta-l">{{ r.school_class or '-' }}</td>{% endif %}
-            {% if mode == 'full' %}
-              {% if matrix.is_whole_year %}
-                {% for m_name in month_names %}
-                {% set ms = r.month_summary[loop.index] %}
-                <td><span class="c-p">{{ ms.P }}</span>/<span class="c-a">{{ ms.A }}</span>/<span class="c-l">{{ ms.L }}</span></td>
-                {% endfor %}
-              {% else %}
-                {% for d in matrix.days %}
-                {% set code = r.day_codes.get(d, '') %}
-                <td class="as-mp-day {{ 'c-p' if code == 'P' else ('c-a' if code == 'A' else ('c-l' if code == 'L' else 'c-e')) }}">{{ code or '·' }}</td>
-                {% endfor %}
-              {% endif %}
-            {% endif %}
-            <td class="c-p">{{ r.present }}</td>
-            <td class="c-a">{{ r.absent }}</td>
-            <td class="c-l">{{ r.leave }}</td>
-            <td><strong>{{ r.total }}</strong></td>
-            <td><strong>{{ r.pct }}%</strong></td>
-          </tr>
+<div class="as-mp-sheet {{ 'mode-summary' if mode != 'full' else 'mode-full' }} sz-readable {{ 'is-portrait' if default_orient == 'portrait' else '' }}" id="attPrintSheet" data-rows="{{ row_cnt }}" data-mode="{{ mode }}">
+  <div class="as-mp-tbl-wrap">
+    <table class="as-mp-tbl" id="attMainTable">
+      <colgroup>
+        {% if mode == 'full' and not matrix.is_whole_year %}
+          {% set d_len = matrix.days|length if matrix.days else 31 %}
+          {% if cls_filter %}
+            <col style="width:2.7%;" />
+            <col style="width:16.3%;" />
+            {% set day_w = (67.0 / d_len)|round(3) %}
+            {% for d in matrix.days %}<col style="width:{{ day_w }}%;" />{% endfor %}
+            <col style="width:2.3%;" />
+            <col style="width:2.3%;" />
+            <col style="width:2.3%;" />
+            <col style="width:2.6%;" />
+            <col style="width:4.5%;" />
           {% else %}
-          <tr data-empty="1"><td colspan="40" style="text-align:center;color:var(--as-muted);padding:16px;">No attendance records found.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-
-    <div class="as-mp-footer" id="attFooterTpl">
-      <div>
-        Legend: <span class="c-p">P = Present</span> &bull; <span class="c-a" style="padding:0 3px;border-radius:3px;">A = Absent</span> &bull; <span class="c-l" style="padding:0 3px;border-radius:3px;">L = Leave</span> &bull;
-        Total Students: <strong>{{ row_cnt }}</strong>
-        <span class="as-mp-page-label"></span>
-      </div>
-      <div class="as-mp-sig-box" style="text-align:center;">
-        {% if principal_signature_path %}
-        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" style="max-height:30px;display:block;margin:0 auto 2px;" />
+            <col style="width:2.5%;" />
+            <col style="width:14.5%;" />
+            <col style="width:5.0%;" />
+            {% set day_w = (64.0 / d_len)|round(3) %}
+            {% for d in matrix.days %}<col style="width:{{ day_w }}%;" />{% endfor %}
+            <col style="width:2.3%;" />
+            <col style="width:2.3%;" />
+            <col style="width:2.3%;" />
+            <col style="width:2.6%;" />
+            <col style="width:4.5%;" />
+          {% endif %}
+        {% elif mode == 'full' and matrix.is_whole_year %}
+          <col style="width:3.5%;" />
+          <col style="width:{{ '18.5%' if cls_filter else '15.5%' }};" />
+          {% if not cls_filter %}<col style="width:6.5%;" />{% endif %}
+          {% set m_w = ((60.0 if cls_filter else 56.5) / 12.0)|round(3) %}
+          {% for m_name in month_names %}<col style="width:{{ m_w }}%;" />{% endfor %}
+          <col style="width:3.2%;" />
+          <col style="width:3.2%;" />
+          <col style="width:3.2%;" />
+          <col style="width:3.6%;" />
+          <col style="width:4.8%;" />
+        {% else %}
+          <col style="width:8%;" />
+          <col style="width:{{ '47%' if cls_filter else '35%' }};" />
+          {% if not cls_filter %}<col style="width:14%;" />{% endif %}
+          <col style="width:8.5%;" />
+          <col style="width:8.5%;" />
+          <col style="width:8.5%;" />
+          <col style="width:9.5%;" />
+          <col style="width:10%;" />
         {% endif %}
-        <div style="border-top:1px solid #334155;padding-top:2px;min-width:140px;font-weight:700;color:#0f172a;">Principal / Authorized Signatory</div>
-      </div>
+      </colgroup>
+      <thead>
+        <tr class="as-mp-banner-row">
+          <th colspan="{{ total_cols }}">
+            <div class="as-mp-hdr-flex">
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:30px;height:30px;border-radius:5px;background:#fff;padding:1.5px;object-fit:cover;flex-shrink:0;" onerror="this.style.display='none'" />
+                <div style="min-width:0;">
+                  <div style="font-size:10.5pt;font-weight:900;line-height:1.15;">{{ cfg.INSTITUTE_FULL_NAME }}</div>
+                  <div style="font-size:7.2pt;color:#e0f2fe;line-height:1.15;">{{ cfg.INSTITUTE_TAGLINE }}{% if cfg.INSTITUTE_ADDRESS %} &bull; {{ cfg.INSTITUTE_ADDRESS }}{% endif %}</div>
+                </div>
+              </div>
+              <div style="text-align:right;font-size:7.4pt;line-height:1.22;flex-shrink:0;">
+                <div><strong>{{ 'WHOLE-MONTH ATTENDANCE REGISTER' if mode == 'full' else 'ATTENDANCE COUNT SUMMARY' }}</strong></div>
+                <div>{{ matrix.month_label }}{% if cls_filter %} &bull; {{ cls_filter }}{% endif %}{% if batch_filter %} ({{ batch_filter }}){% endif %} &bull; {{ row_cnt }} Students</div>
+                <div>Generated: {{ generated_at }}</div>
+              </div>
+            </div>
+          </th>
+        </tr>
+        <tr class="as-mp-col-row">
+          <th>Roll</th>
+          <th class="ta-l">Student Name</th>
+          {% if not cls_filter %}<th class="ta-l">Class</th>{% endif %}
+          {% if mode == 'full' %}
+            {% if matrix.is_whole_year %}
+              {% for m_name in month_names %}<th>{{ m_name[:3] }}<br><small>P/A/L</small></th>{% endfor %}
+            {% else %}
+              {% for d in matrix.days %}<th>{{ d }}</th>{% endfor %}
+            {% endif %}
+          {% endif %}
+          <th>P</th>
+          <th>A</th>
+          <th>L</th>
+          <th>Tot</th>
+          <th>%</th>
+        </tr>
+      </thead>
+      <tbody id="attTableBody">
+        {% for r in matrix.rows %}
+        <tr>
+          <td><strong>{{ r.roll_number or '-' }}</strong></td>
+          <td class="ta-l as-mp-name"><strong>{{ r.name }}</strong></td>
+          {% if not cls_filter %}<td class="ta-l">{{ r.school_class or '-' }}</td>{% endif %}
+          {% if mode == 'full' %}
+            {% if matrix.is_whole_year %}
+              {% for m_name in month_names %}
+              {% set ms = r.month_summary[loop.index] %}
+              <td><span class="c-p">{{ ms.P }}</span>/<span class="c-a">{{ ms.A }}</span>/<span class="c-l">{{ ms.L }}</span></td>
+              {% endfor %}
+            {% else %}
+              {% for d in matrix.days %}
+              {% set code = r.day_codes.get(d, '') %}
+              <td class="as-mp-day {{ 'c-p' if code == 'P' else ('c-a' if code == 'A' else ('c-l' if code == 'L' else 'c-e')) }}">{{ code or '·' }}</td>
+              {% endfor %}
+            {% endif %}
+          {% endif %}
+          <td class="c-p">{{ r.present }}</td>
+          <td class="c-a">{{ r.absent }}</td>
+          <td class="c-l">{{ r.leave }}</td>
+          <td><strong>{{ r.total }}</strong></td>
+          <td><strong>{{ r.pct|int if r.pct == (r.pct|int) else r.pct }}%</strong></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="{{ total_cols }}" style="text-align:center;color:var(--as-muted);padding:16px;">No attendance records found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="as-mp-footer">
+    <div>
+      Legend: <span class="c-p">P = Present</span> &bull;
+      <span class="c-a" style="padding:0 3px;border-radius:3px;">A = Absent</span> &bull;
+      <span class="c-l" style="padding:0 3px;border-radius:3px;">L = Leave</span> &bull;
+      Total Students: <strong>{{ row_cnt }}</strong>
+    </div>
+    <div style="text-align:center;">
+      {% if principal_signature_path %}
+      <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" style="max-height:28px;display:block;margin:0 auto 2px;" />
+      {% endif %}
+      <div style="border-top:1px solid #334155;padding-top:2px;min-width:140px;font-weight:700;color:#0f172a;">Principal / Authorized Signatory</div>
     </div>
   </div>
 </div>
 
 <script nonce="{{ csp_nonce }}">
   (function () {
-    var pagesRoot = document.getElementById('attPagesRoot');
-    var headerTpl = document.getElementById('attHeaderTpl');
-    var sourceTable = document.getElementById('attSourceTable');
-    var sourceBody = document.getElementById('attSourceBody');
-    var footerTpl = document.getElementById('attFooterTpl');
-    var perPageSel = document.getElementById('attPerPageSel');
+    var sheet = document.getElementById('attPrintSheet');
+    var tbody = document.getElementById('attTableBody');
     var sizeSel = document.getElementById('attSizeSel');
-    var paperSel = document.getElementById('attPaperSel');
     var orientSel = document.getElementById('attOrientSel');
+    var paperSel = document.getElementById('attPaperSel');
+    var breakSel = document.getElementById('attBreakSel');
     var pageStyle = document.getElementById('attDynamicPageStyle');
     var printBtn = document.getElementById('attPrintBtn');
     var fitNote = document.getElementById('attFitNote');
-    var pageCountBadge = document.getElementById('attPageCountBadge');
 
-    if (!pagesRoot || !sourceTable || !sourceBody || !headerTpl || !footerTpl) return;
+    if (!sheet || !tbody) return;
 
-    var theadHtml = sourceTable.querySelector('thead') ? sourceTable.querySelector('thead').outerHTML : '';
-    var headerCloneBase = headerTpl.cloneNode(true);
-    var footerCloneBase = footerTpl.cloneNode(true);
-    var allRows = Array.prototype.slice.call(sourceBody.querySelectorAll('tr'));
-    var isEmpty = allRows.length === 1 && allRows[0].getAttribute('data-empty') === '1';
-
-    function renderPages() {
+    function applySettings() {
       var paper = (paperSel && paperSel.value) || 'A4';
       var orient = (orientSel && orientSel.value) || 'landscape';
       var sizeCls = (sizeSel && sizeSel.value) || 'readable';
-      var perPageRaw = (perPageSel && perPageSel.value) || '20';
+      var breakVal = (breakSel && breakSel.value) || 'auto';
 
       if (pageStyle) {
-        pageStyle.textContent = '@page { size: ' + paper + ' ' + orient + '; margin: 7mm; }';
+        pageStyle.textContent = '@page { size: ' + paper + ' ' + orient + '; margin: 5mm; }';
       }
 
-      pagesRoot.classList.remove('sz-large', 'sz-readable', 'sz-compact');
-      pagesRoot.classList.add('sz-' + sizeCls);
+      sheet.classList.remove('sz-large', 'sz-readable', 'sz-compact');
+      sheet.classList.add('sz-' + sizeCls);
+      sheet.classList.toggle('is-portrait', orient === 'portrait');
 
-      var totalStudents = isEmpty ? 0 : allRows.length;
-      var perPage = perPageRaw === 'all' ? Math.max(1, totalStudents) : Math.max(1, parseInt(perPageRaw, 10) || 20);
-      var totalPages = totalStudents === 0 ? 1 : Math.ceil(totalStudents / perPage);
-
-      pagesRoot.innerHTML = '';
-
-      for (var p = 0; p < totalPages; p++) {
-        var pageDiv = document.createElement('div');
-        pageDiv.className = 'as-mp-page';
-
-        var hdr = headerCloneBase.cloneNode(true);
-        hdr.removeAttribute('id');
-        pageDiv.appendChild(hdr);
-
-        var wrap = document.createElement('div');
-        wrap.className = 'as-mp-tbl-wrap';
-
-        var tbl = document.createElement('table');
-        tbl.className = 'as-mp-tbl';
-        tbl.innerHTML = theadHtml;
-
-        var tbody = document.createElement('tbody');
-        if (isEmpty) {
-          tbody.appendChild(allRows[0].cloneNode(true));
-        } else {
-          var start = p * perPage;
-          var end = Math.min(totalStudents, start + perPage);
-          for (var i = start; i < end; i++) {
-            tbody.appendChild(allRows[i].cloneNode(true));
-          }
-        }
-        tbl.appendChild(tbody);
-        wrap.appendChild(tbl);
-        pageDiv.appendChild(wrap);
-
-        var ftr = footerCloneBase.cloneNode(true);
-        ftr.removeAttribute('id');
-        var pgLbl = ftr.querySelector('.as-mp-page-label');
-        if (pgLbl) {
-          var rangeTxt = totalStudents > 0
-            ? ' &bull; Showing ' + (p * perPage + 1) + '–' + Math.min(totalStudents, (p + 1) * perPage)
-            : '';
-          pgLbl.innerHTML = rangeTxt + ' &bull; <strong>Page ' + (p + 1) + ' of ' + totalPages + '</strong>';
-        }
-        // Show Principal signature cleanly on the last page only
-        var sigBox = ftr.querySelector('.as-mp-sig-box');
-        if (sigBox && p < totalPages - 1) {
-          sigBox.innerHTML = '<div style="font-size:8pt;color:#64748b;font-weight:700;">Continued on Page ' + (p + 2) + ' &rarr;</div>';
-        }
-        pageDiv.appendChild(ftr);
-
-        pagesRoot.appendChild(pageDiv);
+      var rows = tbody.querySelectorAll('tr');
+      var everyN = breakVal === 'auto' ? 0 : (parseInt(breakVal, 10) || 0);
+      for (var i = 0; i < rows.length; i++) {
+        rows[i].classList.toggle('as-mp-page-break', everyN > 0 && i > 0 && (i % everyN === 0));
       }
 
-      if (pageCountBadge) {
-        pageCountBadge.innerHTML = '<strong>' + totalPages + ' page' + (totalPages === 1 ? '' : 's') + '</strong> (' + (perPageRaw === 'all' ? 'All on 1 sheet' : 'max ' + perPage + ' students/page') + ')';
-      }
       if (fitNote) {
-        fitNote.textContent = paper + ' ' + orient + ' • ' + totalPages + ' page' + (totalPages === 1 ? '' : 's') + ' • ' + sizeCls + ' text (no microscopic shrinking).';
+        var fillDesc = everyN > 0 ? ('Forced ' + everyN + ' students/page') : 'Auto-fill full page (zero wasted paper)';
+        fitNote.textContent = paper + ' ' + orient + ' • ' + sizeCls + ' text • ' + fillDesc + '.';
       }
     }
 
-    [perPageSel, sizeSel, paperSel, orientSel].forEach(function (el) {
-      if (el) el.addEventListener('change', renderPages);
+    [sizeSel, orientSel, paperSel, breakSel].forEach(function (el) {
+      if (el) el.addEventListener('change', applySettings);
     });
-    window.addEventListener('beforeprint', renderPages);
+    window.addEventListener('beforeprint', applySettings);
     if (printBtn) {
       printBtn.addEventListener('click', function () {
-        renderPages();
+        applySettings();
         window.print();
       });
     }
-    renderPages();
+    applySettings();
   })();
 </script>
 {% endblock %}
