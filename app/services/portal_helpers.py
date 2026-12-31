@@ -379,6 +379,13 @@ def save_validated_upload(
         return "", f"{label} exceeds maximum size of {max_bytes // 1024} KB."
     if not validate_file_magic_bytes(data, ext):
         return "", f"{label} file content does not match a valid {ext.upper().lstrip('.')} file."
+    if ext in (".jpg", ".jpeg", ".png", ".webp"):
+        from app.core.security import sanitize_and_reencode_image
+
+        cleaned, img_err = sanitize_and_reencode_image(data, ext)
+        if img_err or not cleaned:
+            return "", img_err or f"{label} could not be processed safely."
+        data = cleaned
     os.makedirs(dest_dir, exist_ok=True)
     safe_prefix = re.sub(r"[^a-zA-Z0-9_-]", "_", prefix)[:32] or "upload"
     fname = f"{safe_prefix}_{uuid.uuid4().hex[:8]}{ext}"

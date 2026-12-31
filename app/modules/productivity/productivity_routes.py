@@ -59,14 +59,12 @@ from app.core.security import (
 from app.database.schema import db_transaction, get_all_settings, get_db_connection, get_db_path, set_setting
 from app.services.portal_helpers import (
     ALLOWED_DOC_EXTS,
-    MAX_DOC_BYTES,
     MONTH_NAMES,
     csv_safe,
     generate_next_roll_number,
     get_teacher_class_assignments,
     invalidate_search_cache,
     is_female_record,
-    paginate_items,
     resolve_per_page,
     safe_float,
     safe_whatsapp_phone,
@@ -1090,6 +1088,8 @@ def download_study_material(material_id: int) -> Any:
     role, uid, _, _, _ = get_active_web_session()
     if not role:
         return "Authentication required", 401
+    if role == "pending_student":
+        return "Forbidden", 403
     conn = get_db_connection()
     try:
         mat = conn.execute("SELECT * FROM study_materials WHERE id=?", (material_id,)).fetchone()
@@ -1104,7 +1104,10 @@ def download_study_material(material_id: int) -> Any:
             if not _matches_allowed_pairs(sc, sb, allowed):
                 return "Forbidden", 403
         elif role == "student":
-            stu = conn.execute("SELECT school_class, batch FROM students WHERE id=?", (int(uid or 0),)).fetchone()
+            sid = session.get("student_id")
+            if not sid:
+                return "Forbidden", 403
+            stu = conn.execute("SELECT school_class, batch FROM students WHERE id=?", (int(sid),)).fetchone()
             if not stu or str(stu["school_class"] or "").strip().lower() != sc.strip().lower():
                 return "Forbidden", 403
             if sb.strip() and str(stu["batch"] or "").strip().lower() != sb.strip().lower():
@@ -1118,7 +1121,13 @@ def download_study_material(material_id: int) -> Any:
     cand = os.path.realpath(os.path.join(real_dir, fname))
     if not fname or not cand.startswith(real_dir + os.sep) or not os.path.isfile(cand):
         return "File not found", 404
-    return send_from_directory(PRIVATE_DOCS_DIR, fname)
+    ext = os.path.splitext(fname)[1].lower()
+    is_img = ext in (".jpg", ".jpeg", ".png", ".webp", ".gif")
+    resp = send_from_directory(PRIVATE_DOCS_DIR, fname, as_attachment=not is_img)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    if not is_img:
+        resp.headers["Content-Security-Policy"] = "sandbox"
+    return resp
 
 
 # ------------------------------------------------------------------------------

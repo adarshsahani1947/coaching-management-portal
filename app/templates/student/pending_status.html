@@ -1,0 +1,69 @@
+{% extends "layout/base.html" %}
+{% block title %}Application Under Review — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🕒 Admission Application Under Review</h1>
+    <p class="as-page-sub">Your application has been received and is waiting for Administrator/Faculty verification. Full Student Portal features unlock automatically once approved.</p>
+  </div>
+  <a class="as-btn as-btn-outline" href="{{ url_for('public.logout') }}">Sign Out</a>
+</div>
+
+<div class="as-card" style="border-top:4px solid var(--warning, #d97706);">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+    <h2 style="margin:0;">📋 Submitted Application Summary</h2>
+    <span class="as-badge as-badge-warning">Status: {{ student.status or 'Pending' }}</span>
+  </div>
+  <div style="display:grid;grid-template-columns:minmax(150px,190px) 1fr;gap:18px;align-items:start;">
+    <div style="text-align:center;border:1.5px dashed var(--border-strong);border-radius:12px;padding:12px;background:var(--bg-surface-alt);">
+      {% if student.photo %}
+      <a href="{{ url_for('public.serve_private_media', filename=student.photo) }}" target="_blank" rel="noopener">
+        <img src="{{ url_for('public.serve_private_media', filename=student.photo) }}" alt="Applicant Photo" style="width:116px;height:136px;object-fit:cover;border-radius:10px;border:1px solid var(--border-subtle);display:block;margin:0 auto 8px;" />
+      </a>
+      <a class="as-btn as-btn-outline as-btn-sm" style="width:100%;justify-content:center;" href="{{ url_for('public.serve_private_media', filename=student.photo) }}" target="_blank" rel="noopener">🖼️ View Photo</a>
+      {% else %}
+      <div style="width:116px;height:136px;border-radius:10px;border:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:center;margin:0 auto 8px;color:var(--text-muted);font-size:0.8rem;">No Photo Yet</div>
+      {% endif %}
+      <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border-subtle);">
+        {% if student.id_doc %}
+        <a class="as-btn as-btn-secondary as-btn-sm" style="width:100%;justify-content:center;" href="{{ url_for('public.serve_private_media', filename=student.id_doc) }}" target="_blank" rel="noopener">📄 View Uploaded Doc</a>
+        {% else %}
+        <span style="font-size:0.78rem;color:var(--text-muted);">No supporting document uploaded</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="as-table-wrap">
+      <table class="as-table" style="font-size:0.86rem;">
+        <tbody>
+          <tr><th style="width:34%;">Applicant Name</th><td><strong>{{ student.name }}</strong> (<code>@{{ student.username }}</code>)</td></tr>
+          <tr><th>Provisional Adm No</th><td>{{ student.admission_number or 'Assigned on approval' }}</td></tr>
+          <tr><th>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</th><td>{{ student.school_class or '—' }} / {{ student.batch or '—' }}</td></tr>
+          <tr><th>Father / Mother</th><td>{{ student.father_name or '—' }} / {{ student.mother_name or '—' }}</td></tr>
+          <tr><th>Mobile / Email</th><td>{{ student.phone|format_mobile10 if student.phone else '—' }} / {{ student.email or '—' }}</td></tr>
+          <tr><th>Submitted At</th><td>{{ student.submitted_at or '—' }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="as-card">
+  <h2>⬆️ Upload Missing Photo or Supporting Document</h2>
+  <p class="as-page-sub" style="margin-bottom:12px;">You can upload or update your passport photo and optional supporting document while your application is under review.</p>
+  <form method="POST" action="{{ url_for('student.student_upload_docs') }}" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <div class="as-form-grid">
+      <div class="as-field">
+        <label for="pendPhoto">Passport Photo (JPG/PNG/WEBP, max 1 MB)</label>
+        <input id="pendPhoto" type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" />
+      </div>
+      <div class="as-field">
+        <label for="pendDoc">Supporting Document (PDF/JPG/PNG, max 1.5 MB)</label>
+        <input id="pendDoc" type="file" name="id_doc" accept=".pdf,.jpg,.jpeg,.png" />
+      </div>
+    </div>
+    <button type="submit" class="as-btn as-btn-primary" style="margin-top:8px;">⬆️ Save Application Documents</button>
+  </form>
+</div>
+{% endblock %}

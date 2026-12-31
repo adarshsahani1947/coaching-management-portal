@@ -49,7 +49,6 @@ from app.core.security import (
 from app.services.portal_helpers import (
     ALLOWED_DOC_EXTS,
     ALLOWED_PHOTO_EXTS,
-    DEFAULT_PAGE_SIZE,
     resolve_per_page,
     MAX_DOC_BYTES,
     MAX_PHOTO_BYTES,
@@ -3913,13 +3912,16 @@ def admin_profile() -> Any:
                 UPDATE admins SET
                     username=?, password_hash=?, full_name=?, email=?, phone=?,
                     address_line=?, post_office=?, police_station=?, city_block=?, subdivision=?,
-                    district=?, state=?, country=?, postal_code=?, profile_completed=1, updated_at=?
+                    district=?, state=?, country=?, postal_code=?, profile_completed=1,
+                    must_change_password=CASE WHEN ? THEN 0 ELSE COALESCE(must_change_password, 0) END,
+                    updated_at=?
                 WHERE id=?
                 """,
                 (
                     username, pw_hash, full_name, email, phone,
                     addr["address_line"], addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
-                    addr["district"], addr["state"], addr["country"], addr["postal_code"], now_str, aid,
+                    addr["district"], addr["state"], addr["country"], addr["postal_code"],
+                    1 if pw_changed else 0, now_str, aid,
                 ),
             )
             conn.commit()

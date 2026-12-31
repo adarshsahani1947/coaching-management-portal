@@ -32,32 +32,62 @@ def _derive_fernet_key(secret_material: str, purpose: str) -> bytes:
 
 
 def _get_encryption_secret() -> str:
-    """Resolve dedicated encryption key from environment, falling back to app secret key."""
+    """
+    Resolve dedicated field encryption key (`AS_DATA_ENCRYPTION_KEY`) strictly decoupled
+    from `FLASK_SECRET_KEY`.
+      - Production: fails fast with RuntimeError if `AS_DATA_ENCRYPTION_KEY` is missing or placeholder.
+      - Local dev/testing: reads env/`config/secrets.cfg`, or atomically creates `.data_encryption_key` (0o600).
+    """
+    from pathlib import Path
+    from app.config.settings import BASE_DIR, is_production_env, load_secrets
+
     explicit = (os.environ.get("AS_DATA_ENCRYPTION_KEY") or "").strip()
-    if explicit and not explicit.startswith("CHANGE_THIS"):
+    if not explicit:
+        sec = load_secrets()
+        explicit = (sec.get("AS_DATA_ENCRYPTION_KEY") or "").strip()
+    if explicit and not explicit.upper().startswith("CHANGE_THIS"):
         return explicit
-    # Defer import to avoid circular imports during early startup
+
+    if is_production_env():
+        raise RuntimeError(
+            "AS_DATA_ENCRYPTION_KEY is required in production and must be set independently of FLASK_SECRET_KEY."
+        )
+
+    key_file = Path(BASE_DIR) / ".data_encryption_key"
+    if key_file.exists():
+        saved = key_file.read_text(encoding="utf-8").strip()
+        if saved:
+            return saved
+    generated = secrets.token_hex(32)
     try:
-        from app.config.settings import resolve_flask_secret_key
-        return resolve_flask_secret_key()
-    except Exception:
-        from app.config.settings import resolve_flask_secret_key  # type: ignore[no-redef]
-        return resolve_flask_secret_key()
+        fd = os.open(str(key_file), os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, generated.encode("utf-8"))
+        finally:
+            os.close(fd)
+    except FileExistsError:
+        saved = key_file.read_text(encoding="utf-8").strip()
+        if saved:
+            return saved
+    except OSError:
+        pass
+    return generated
 
 
-def encrypt_sensitive(plaintext: str, *, purpose: str = "pii") -> str:
+def encrypt_sensitive(plaintext: str, *, purpose: str = "pii", secret_override: Optional[str] = None) -> str:
     """Encrypt a non-empty string at rest using Fernet authenticated encryption."""
     raw = (plaintext or "").strip()
     if not raw:
         return ""
     if raw.startswith(_ENC_PREFIX):
         return raw
-    f = Fernet(_derive_fernet_key(_get_encryption_secret(), purpose))
+    key_mat = secret_override if secret_override is not None else _get_encryption_secret()
+    f = Fernet(_derive_fernet_key(key_mat, purpose))
     token = f.encrypt(raw.encode("utf-8")).decode("ascii")
     return f"{_ENC_PREFIX}{token}"
 
 
-def decrypt_sensitive(stored: str, *, purpose: str = "pii") -> str:
+def decrypt_sensitive(stored: str, *, purpose: str = "pii", secret_override: Optional[str] = None) -> str:
     """Decrypt an `enc:v1:...` string; returns legacy plaintext values unchanged."""
     val = (stored or "").strip()
     if not val:
@@ -66,10 +96,22 @@ def decrypt_sensitive(stored: str, *, purpose: str = "pii") -> str:
         return val
     token = val[len(_ENC_PREFIX) :].encode("ascii")
     try:
-        f = Fernet(_derive_fernet_key(_get_encryption_secret(), purpose))
+        key_mat = secret_override if secret_override is not None else _get_encryption_secret()
+        f = Fernet(_derive_fernet_key(key_mat, purpose))
         return f.decrypt(token).decode("utf-8")
     except (InvalidToken, ValueError):
         return ""
+
+
+def rotate_encrypted_value(stored: str, *, old_secret: str, new_secret: str, purpose: str = "pii") -> str:
+    """Re-encrypt an `enc:v1:...` value from `old_secret` to `new_secret`."""
+    val = (stored or "").strip()
+    if not val or not val.startswith(_ENC_PREFIX):
+        return val
+    plain = decrypt_sensitive(val, purpose=purpose, secret_override=old_secret)
+    if not plain:
+        raise ValueError("Unable to decrypt stored ciphertext with old_secret.")
+    return encrypt_sensitive(plain, purpose=purpose, secret_override=new_secret)
 
 
 def is_encrypted_value(val: str) -> bool:

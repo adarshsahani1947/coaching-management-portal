@@ -133,11 +133,13 @@ _FAQ_ENTRIES: List[Dict[str, Any]] = [
 
 
 def _resolve_ai_actor() -> Optional[Dict[str, Any]]:
-    """Authenticate via Web session (never allows anonymous DB context)."""
+    """Authenticate via Web session (never allows anonymous or pending-applicant DB context)."""
     role, uid, _, _, _ = get_active_web_session()
     if not role or not uid:
         return None
-    if role == "student" and session.get("pending_reg_id") and not session.get("student_id"):
+    if role == "pending_student":
+        return None
+    if role == "student" and not session.get("student_id"):
         return None
     if role == "teacher" and session.get("teacher_pending"):
         return None

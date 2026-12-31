@@ -1,0 +1,64 @@
+{% extends "layout/base.html" %}
+{% block title %}Homework &amp; Assignments — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>📚 Homework &amp; Assignments</h1>
+    <p class="as-page-sub">{% if portal_role == 'teacher' %}Assign homework to classes and track student completion.{% else %}View assigned homework and submit your work online.{% endif %}</p>
+  </div>
+</div>
+
+{% if portal_role == 'teacher' %}
+<form method="POST" enctype="multipart/form-data" class="as-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="create" />
+  <h2>➕ Publish New Homework</h2>
+  <div class="as-form-grid">
+    <div class="as-field"><label>Title *</label><input name="title" required placeholder="e.g. Chapter 4 Exercise 4.2" /></div>
+    <div class="as-field"><label>Subject</label><input name="subject" placeholder="Mathematics" /></div>
+    <div class="as-field"><label>{{ cfg.CLASS_LABEL }} *</label><select name="school_class" required>{% for c in class_options %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></div>
+    <div class="as-field"><label>{{ cfg.GROUP_LABEL }}</label><select name="batch"><option value="">All</option>{% for b in batch_options %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</select></div>
+    <div class="as-field"><label>Due Date</label><input name="due_date" type="date" /></div>
+    <div class="as-field"><label>Attachment (PDF/JPG/PNG)</label><input name="attachment" type="file" accept=".pdf,.jpg,.jpeg,.png" /></div>
+  </div>
+  <div class="as-field"><label>Instructions</label><textarea name="description" rows="2"></textarea></div>
+  <button type="submit" class="as-btn as-btn-primary">Publish Assignment</button>
+</form>
+{% endif %}
+
+<div class="as-card">
+  <h2>Assigned Homework</h2>
+  {% if assignments %}
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Title &amp; Subject</th><th>Class</th><th>Due Date</th><th>{% if portal_role == 'student' %}Submit / Status{% else %}Published{% endif %}</th></tr></thead>
+      <tbody>
+        {% for a in assignments %}
+        <tr>
+          <td><strong>{{ a.title }}</strong> <span class="as-badge as-badge-info">{{ a.subject }}</span>{% if a.description %}<div style="font-size:0.8rem;color:var(--text-muted);">{{ a.description }}</div>{% endif %}</td>
+          <td>{{ a.school_class }}{% if a.batch %} ({{ a.batch }}){% endif %}</td>
+          <td>{{ a.due_date or '—' }}</td>
+          <td>
+            {% if portal_role == 'student' %}
+              {% if a.sub_status %}<span class="as-badge as-badge-success">{{ a.sub_status }}</span>{% if a.grade_note %} — {{ a.grade_note }}{% endif %}{% endif %}
+              <form method="POST" enctype="multipart/form-data" style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                <input type="hidden" name="assignment_id" value="{{ a.id }}" />
+                <input type="file" name="submission_file" accept=".pdf,.jpg,.jpeg,.png" aria-label="Upload homework for {{ a.title }}" />
+                <input name="remarks" placeholder="Note (optional)" style="max-width:160px;" />
+                <button type="submit" class="as-btn as-btn-primary as-btn-sm">Submit</button>
+              </form>
+            {% else %}
+              {{ a.created_at }}
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="as-page-sub">No homework assignments yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

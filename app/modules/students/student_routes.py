@@ -29,6 +29,7 @@ from app.services.qr_generator import generate_qr_svg
 from app.core.security import (
     hash_password,
     is_api_request,
+    pending_student_or_student_required,
     require_module,
     student_required,
     verify_password,
@@ -90,6 +91,22 @@ def _student_matches_exam(stu: Dict[str, Any], exam_row: Dict[str, Any]) -> bool
         return True
     s_cls = (stu.get("school_class") or "").strip().lower()
     return s_cls in {t.lower() for t in targets}
+
+
+@student_bp.route("/application-status")
+@pending_student_or_student_required
+def application_status() -> Any:
+    """Dedicated 'Application Under Review' page for pending registrants (zero access to approved routes)."""
+    if session.get("student_id"):
+        return redirect(url_for("student.student_dashboard"))
+    conn = get_db_connection()
+    try:
+        stu, is_pending = _load_current_student(conn)
+        if not stu or not is_pending:
+            return redirect(url_for("public.logout"))
+    finally:
+        conn.close()
+    return render_template("student/pending_status.html", student=stu, is_pending=True)
 
 
 @student_bp.route("/dashboard")
@@ -168,9 +185,10 @@ def student_id_card() -> Any:
 
 
 @student_bp.route("/upload-docs", methods=["POST"])
-@student_required
+@pending_student_or_student_required
 def student_upload_docs() -> Any:
     conn = get_db_connection()
+    is_pending = False
     try:
         stu, is_pending = _load_current_student(conn)
         if not stu:
@@ -185,10 +203,10 @@ def student_upload_docs() -> Any:
         )
         if photo_err or doc_err:
             flash(" ".join(e for e in (photo_err, doc_err) if e), "danger")
-            return redirect(url_for("student.student_dashboard"))
+            return redirect(url_for("student.application_status" if is_pending else "student.student_profile"))
         if not photo_name and not doc_name:
             flash("Select a photo or ID document file to upload.", "warning")
-            return redirect(url_for("student.student_dashboard"))
+            return redirect(url_for("student.application_status" if is_pending else "student.student_profile"))
 
         if is_pending:
             new_photo = photo_name or stu.get("photo") or ""
@@ -210,7 +228,7 @@ def student_upload_docs() -> Any:
             flash("Photo / ID document update request submitted for Admin/Faculty approval.", "success")
     finally:
         conn.close()
-    return redirect(url_for("student.student_profile"))
+    return redirect(url_for("student.application_status" if is_pending else "student.student_profile"))
 
 
 @student_bp.route("/request-edit", methods=["POST"])
@@ -640,7 +658,10 @@ def student_profile() -> Any:
                     flash("Current password is incorrect.", "danger")
                 else:
                     tbl = "pending_registrations" if is_pending else "students"
-                    conn.execute(f"UPDATE {tbl} SET password_hash=? WHERE id=?", (hash_password(new_pw), sid))
+                    if is_pending:
+                        conn.execute(f"UPDATE {tbl} SET password_hash=? WHERE id=?", (hash_password(new_pw), sid))  # nosec B608
+                    else:
+                        conn.execute("UPDATE students SET password_hash=?, must_change_password=0 WHERE id=?", (hash_password(new_pw), sid))
                     if not is_pending:
                         from app.core.sessions import create_server_session
                         new_sid = create_server_session(

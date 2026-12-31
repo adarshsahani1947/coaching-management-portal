@@ -114,9 +114,10 @@ def open_sqlite_connection(target: str, timeout: float = 30.0, *, reuse_request:
     conn.execute("PRAGMA synchronous = NORMAL;")
 
     if abs_target not in _JOURNAL_INITIALIZED_PATHS:
-        desired_mode = (os.environ.get("SQLITE_JOURNAL_MODE") or "WAL").strip().upper()
+        default_mode = "DELETE" if os.environ.get("PYTHONANYWHERE_DOMAIN") else "WAL"
+        desired_mode = (os.environ.get("SQLITE_JOURNAL_MODE") or default_mode).strip().upper()
         if desired_mode not in ("WAL", "DELETE", "TRUNCATE", "MEMORY"):
-            desired_mode = "WAL"
+            desired_mode = default_mode
         try:
             conn.execute(f"PRAGMA journal_mode = {desired_mode};")
             _JOURNAL_INITIALIZED_PATHS.add(abs_target)

@@ -122,6 +122,7 @@
           {{ nav_item('adm_acad', url_for('productivity.academic_structure'), '🏫', 'Classes & Batches', ep == 'productivity.academic_structure') }}
           {{ nav_item('adm_diag', url_for('productivity.system_diagnostics'), '🩺', 'Diagnostics', ep == 'productivity.system_diagnostics') }}
           {{ nav_item('adm_app', url_for('platform_ext.admin_appearance'), '🎨', 'Appearance', ep == 'platform_ext.admin_appearance') }}
+          {{ nav_item('adm_mfa', url_for('upgrades.admin_mfa_compliance'), '🔐', 'MFA & Sub-Admins', ep == 'upgrades.admin_mfa_compliance') }}
           {{ nav_item('adm_priv', url_for('privacy.admin_privacy_console'), '🛡️', 'Privacy & DPDP', ep == 'privacy.admin_privacy_console') }}
           {{ nav_item('adm_logs', url_for('admin.admin_activity_log'), '📜', 'Audit Logs', ep == 'admin.admin_activity_log') }}
           {{ nav_item('adm_prof', url_for('admin.admin_profile'), '👤', 'Admin Profile', ep == 'admin.admin_profile') }}
@@ -139,6 +140,8 @@
           {% if modules.module_admissions %}
             {{ nav_item('tch_adm', url_for('teacher.teacher_admissions'), '📥', 'Admissions', ep == 'teacher.teacher_admissions') }}
           {% endif %}
+          {{ nav_item('tch_hw', url_for('upgrades.teacher_homework'), '📚', 'Homework', ep == 'upgrades.teacher_homework') }}
+          {{ nav_item('tch_doubts', url_for('upgrades.teacher_doubts'), '💬', 'Doubt Queue', ep == 'upgrades.teacher_doubts') }}
           {{ nav_item('tch_docs', url_for('teacher.teacher_documents'), '🗂️', 'Student Documents', ep == 'teacher.teacher_documents') }}
           {{ nav_item('tch_mats', url_for('productivity.teacher_study_materials'), '📘', 'Study Materials', ep == 'productivity.teacher_study_materials') }}
           {% if modules.module_fees %}
@@ -151,7 +154,7 @@
       </div>
       {% if modules.module_exams %}
       <div data-nav-group="tch_exams">
-        <button type="button" class="cmp-nav-section-head" data-toggle-group="tch_exams"><span>Examinations</span><span>▾</span></button>
+        <button type="button" class="cmp-nav-section-head" data-toggle-group="tch_exams"><span>Assessment Hub</span><span>▾</span></button>
         <div class="cmp-nav-group-items">
           {{ nav_item('tch_exams', url_for('teacher.teacher_exams'), '📝', 'Marks & Exams', ep == 'teacher.teacher_exams') }}
           {{ nav_item('tch_mock', url_for('mocktest.manage_console'), '🎯', 'Online CBT Tests', ep.startswith('mocktest.') and ep not in ('mocktest.question_bank_view', 'mocktest.error_reports_console')) }}
@@ -181,19 +184,31 @@
         <button type="button" class="cmp-nav-section-head" data-toggle-group="stu_main"><span>Student Portal</span><span>▾</span></button>
         <div class="cmp-nav-group-items">
           {{ nav_item('stu_dash', url_for('student.student_dashboard'), '🏠', 'Dashboard', ep == 'student.student_dashboard') }}
+          {{ nav_item('stu_tt', url_for('upgrades.student_timetable'), '📅', 'Class Timetable', ep == 'upgrades.student_timetable') }}
+          {{ nav_item('stu_hw', url_for('upgrades.student_homework'), '📚', 'Homework', ep == 'upgrades.student_homework') }}
+          {{ nav_item('stu_doubts', url_for('upgrades.student_doubts'), '💬', 'Ask a Doubt', ep == 'upgrades.student_doubts') }}
+          {{ nav_item('stu_leaves', url_for('upgrades.student_leave_requests'), '🗓️', 'Leave Requests', ep == 'upgrades.student_leave_requests') }}
           {{ nav_item('stu_id', url_for('student.student_id_card'), '🪪', 'ID Card', ep == 'student.student_id_card') }}
           {% if modules.module_exams %}
             {{ nav_item('stu_mock', url_for('mocktest.student_dashboard'), '🎯', 'Online Mock Tests', ep.startswith('mocktest.')) }}
             {{ nav_item('stu_exams', url_for('student.student_exams'), '📊', 'Results & Marks', ep == 'student.student_exams') }}
             {{ nav_item('stu_admit', url_for('student.student_admit_cards'), '🎫', 'Admit Cards', ep == 'student.student_admit_cards') }}
+            {{ nav_item('stu_mist', url_for('productivity.student_mistakes'), '🔁', 'Mistake Notebook', ep == 'productivity.student_mistakes') }}
           {% endif %}
           {% if modules.module_fees %}
             {{ nav_item('stu_fees', url_for('student.student_fees'), '💳', 'Fees & Receipts', ep == 'student.student_fees') }}
           {% endif %}
           {{ nav_item('stu_mats', url_for('productivity.student_study_materials'), '📘', 'Study Materials', ep == 'productivity.student_study_materials') }}
-          {{ nav_item('stu_mist', url_for('productivity.student_mistakes'), '🔁', 'Mistake Notebook', ep == 'productivity.student_mistakes') }}
           {{ nav_item('stu_prog', url_for('productivity.student_progress_card'), '📈', 'Progress Card', ep == 'productivity.student_progress_card') }}
           {{ nav_item('stu_prof', url_for('student.student_profile'), '👤', 'My Profile', ep == 'student.student_profile') }}
+        </div>
+      </div>
+
+    {% elif effective_nav_role == 'pending_student' %}
+      <div data-nav-group="pend_main">
+        <button type="button" class="cmp-nav-section-head" data-toggle-group="pend_main"><span>Application</span><span>▾</span></button>
+        <div class="cmp-nav-group-items">
+          {{ nav_item('pend_status', url_for('student.application_status'), '🕒', 'Application Status', ep == 'student.application_status') }}
         </div>
       </div>
 
@@ -223,10 +238,14 @@
       <div class="cmp-sidebar-cta-title">Question Bank</div>
       <div class="cmp-sidebar-cta-sub">Manage bilingual questions &amp; online assessments.</div>
       <a class="cmp-sidebar-cta-btn" href="{{ url_for('mocktest.question_bank_view') }}">Open Bank</a>
-    {% else %}
+    {% elif effective_nav_role == 'pending_student' %}
+      <div class="cmp-sidebar-cta-title">Admission Status</div>
+      <div class="cmp-sidebar-cta-sub">Your application is under review by Administration.</div>
+      <a class="cmp-sidebar-cta-btn" href="{{ url_for('student.application_status') }}">View Status</a>
+    {% elif effective_nav_role == 'developer' %}
       <div class="cmp-sidebar-cta-title">System Health</div>
       <div class="cmp-sidebar-cta-sub">Inspect database diagnostics &amp; runtime telemetry.</div>
-      <a class="cmp-sidebar-cta-btn" href="/health" target="_blank">Check /health</a>
+      <a class="cmp-sidebar-cta-btn" href="/readyz" target="_blank">Check /readyz</a>
     {% endif %}
   </div>
 

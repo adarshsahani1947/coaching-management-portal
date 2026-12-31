@@ -1,0 +1,81 @@
+{% extends "layout/base.html" %}
+{% block title %}MFA Compliance & Security Alerts — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>🛡️ MFA Compliance &amp; Sub-Admin RBAC</h1>
+    <p class="as-page-sub">Monitor mandatory Authenticator MFA enrollment for Administrators &amp; Developers, manage granular sub-admin permissions, and review privileged Developer activity alerts.</p>
+  </div>
+</div>
+
+<div class="as-grid as-grid-2">
+  <div class="as-card">
+    <h2>Administrators ({{ admins|length }})</h2>
+    <div class="as-table-wrap">
+      <table class="as-table">
+        <thead><tr><th>Admin</th><th>Role / Centre</th><th>MFA</th><th>Update Role</th></tr></thead>
+        <tbody>
+          {% for a in admins %}
+          <tr>
+            <td><strong>{{ a.full_name }}</strong><br/><code>@{{ a.username }}</code></td>
+            <td><span class="as-badge as-badge-info">{{ a.admin_role or 'super_admin' }}</span>{% if a.centre_id %} (Centre #{{ a.centre_id }}){% endif %}</td>
+            <td><span class="as-badge as-badge-{{ 'success' if a.mfa_enabled else 'danger' }}">{{ 'Enabled' if a.mfa_enabled else 'Not Enrolled' }}</span></td>
+            <td>
+              <form method="POST" action="{{ url_for('upgrades.admin_update_sub_admin_role') }}" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                <input type="hidden" name="target_admin_id" value="{{ a.id }}" />
+                <select name="admin_role" aria-label="Role for {{ a.username }}">
+                  {% for rp in role_presets %}<option value="{{ rp }}" {{ 'selected' if (a.admin_role or 'super_admin') == rp else '' }}>{{ rp }}</option>{% endfor %}
+                </select>
+                <button type="submit" class="as-btn as-btn-secondary as-btn-sm">Save</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="as-card">
+    <h2>Developers ({{ devs|length }})</h2>
+    <div class="as-table-wrap">
+      <table class="as-table">
+        <thead><tr><th>Developer</th><th>Status</th><th>MFA</th></tr></thead>
+        <tbody>
+          {% for d in devs %}
+          <tr>
+            <td><strong>{{ d.full_name }}</strong> (<code>@{{ d.username }}</code>)</td>
+            <td>{{ d.status or 'Active' }}</td>
+            <td><span class="as-badge as-badge-{{ 'success' if d.mfa_enabled else 'danger' }}">{{ 'Enabled' if d.mfa_enabled else 'Required' }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="as-card">
+  <h2>🚨 Privileged Developer Security Alerts</h2>
+  {% if alerts %}
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Event</th><th>Actor</th><th>Summary</th><th>Time (UTC)</th></tr></thead>
+      <tbody>
+        {% for al in alerts %}
+        <tr>
+          <td><span class="as-badge as-badge-warning">{{ al.event_type }}</span></td>
+          <td>{{ al.actor_name }}</td>
+          <td>{{ al.summary }}</td>
+          <td>{{ al.created_at_utc }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="as-page-sub">No privileged Developer bridge or emergency reset alerts recorded.</p>
+  {% endif %}
+</div>
+{% endblock %}

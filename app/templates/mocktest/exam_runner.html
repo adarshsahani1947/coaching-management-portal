@@ -51,13 +51,13 @@
     </header>
 
     <!-- Offline Retry Banner -->
-    <div id="cbtOfflineBanner" class="as-alert as-alert-warning" style="display:none;margin:0;border-radius:0;padding:7px 18px;font-size:0.8rem;">
+    <div id="cbtOfflineBanner" class="as-alert as-alert-warning" role="alert" style="display:none;margin:0;border-radius:0;padding:7px 18px;font-size:0.8rem;">
       <span>⚠ Connection interrupted — your responses are queued locally and will auto-sync when reconnected.</span>
     </div>
 
     <!-- Split Workspace -->
     <div class="cbt-workspace" id="cbtWorkspace">
-      <div class="cbt-left">
+      <div class="cbt-left" role="main" aria-label="Exam Question Workspace">
         <!-- Tier-1 Section Tabs (Multi-section or single-section) -->
         <div class="cbt-sections-bar" id="cbtTier1Bar" role="tablist" aria-label="Exam Sections"></div>
 
@@ -85,9 +85,9 @@
               <option value="hi">हिं</option>
             </select>
             <div class="cbt-font-controls cbt-desktop-only">
-              <button type="button" class="cbt-mini-btn" id="cbtFontDec" title="Smaller text">A-</button>
-              <button type="button" class="cbt-mini-btn" id="cbtFontReset" title="Default text">A</button>
-              <button type="button" class="cbt-mini-btn" id="cbtFontInc" title="Larger text">A+</button>
+              <button type="button" class="cbt-mini-btn" id="cbtFontDec" title="Smaller text" aria-label="Decrease question font size">A-</button>
+              <button type="button" class="cbt-mini-btn" id="cbtFontReset" title="Default text" aria-label="Reset question font size">A</button>
+              <button type="button" class="cbt-mini-btn" id="cbtFontInc" title="Larger text" aria-label="Increase question font size">A+</button>
             </div>
             <button type="button" class="cbt-sub-icon-btn" id="cbtReportBtn" title="Report Question Error" aria-label="Report Question Error">⚠</button>
             <button type="button" class="cbt-sub-icon-btn" id="cbtBookmarkBtn" title="Bookmark Question" aria-label="Bookmark Question" aria-pressed="false">🔖</button>
@@ -120,7 +120,7 @@
         </div>
 
         <!-- Mid-height Collapse Palette Handle (Desktop) -->
-        <button type="button" class="cbt-pal-handle" id="cbtPalToggleHandle" title="Toggle question palette">›</button>
+        <button type="button" class="cbt-pal-handle" id="cbtPalToggleHandle" title="Toggle question palette" aria-label="Toggle question palette">›</button>
 
         <!-- Action Footer -->
         <div class="cbt-bottombar cbt-bottombar-modern">

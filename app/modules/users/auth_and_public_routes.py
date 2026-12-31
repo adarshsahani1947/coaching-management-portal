@@ -13,7 +13,7 @@ import re
 import secrets as py_secrets
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from flask import (
     Blueprint,
@@ -296,8 +296,8 @@ def _process_login(expected_role: str = "any") -> Any:
                 session["student_pending"] = True
                 session["student_name"] = pend["name"]
                 session["student_last_activity"] = time.time()
-                flash("Your admission application is pending approval.", "warning")
-                return redirect(url_for("student.student_dashboard"))
+                flash("Your admission application is under review.", "info")
+                return redirect(url_for("student.application_status"))
             record_bruteforce_failure(bf_scope, identifier)
             flash("Invalid Student credentials.", "danger")
             return redirect(url_for("public.portal_home", role="student"))
@@ -1627,99 +1627,196 @@ def draft_load() -> Any:
         return jsonify({"ok": True, "payload": None})
 
 
+_SAFE_INLINE_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+
+
+def _send_private_media_file(folder: str, safe_name: str) -> Response:
+    """Serve private media with strict nosniff/private caching and sandbox+attachment for non-images."""
+    ext = os.path.splitext(safe_name)[1].lower()
+    is_raster_img = ext in _SAFE_INLINE_IMAGE_EXTS
+    resp = send_from_directory(folder, safe_name, as_attachment=not is_raster_img)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "private, no-store, max-age=0"
+    if not is_raster_img:
+        resp.headers["Content-Security-Policy"] = "sandbox"
+    return resp
+
+
+def _resolve_media_owner_target(conn: Any, safe_name: str) -> Tuple[str, int]:
+    """Resolve actual `(target_role, target_id)` owning a private media file for accurate audit trails."""
+    row = conn.execute("SELECT id FROM students WHERE id_doc = ? OR photo = ? LIMIT 1", (safe_name, safe_name)).fetchone()
+    if row:
+        return "student", int(row["id"])
+    row = conn.execute("SELECT id FROM pending_registrations WHERE id_doc = ? OR photo = ? LIMIT 1", (safe_name, safe_name)).fetchone()
+    if row:
+        return "pending_registration", int(row["id"])
+    row = conn.execute("SELECT student_id FROM profile_edit_requests WHERE proof_doc = ? OR id_doc = ? OR photo = ? LIMIT 1", (safe_name, safe_name, safe_name)).fetchone()
+    if row:
+        return "student", int(row["student_id"])
+    row = conn.execute("SELECT id FROM teachers WHERE id_doc = ? OR photo = ? OR signature_path = ? LIMIT 1", (safe_name, safe_name, safe_name)).fetchone()
+    if row:
+        return "teacher", int(row["id"])
+    row = conn.execute("SELECT teacher_id FROM teacher_edit_requests WHERE proof_doc = ? OR id_doc = ? OR photo = ? LIMIT 1", (safe_name, safe_name, safe_name)).fetchone()
+    if row:
+        return "teacher", int(row["teacher_id"])
+    return "document", 0
+
+
 @public_bp.route("/media/<path:filename>")
 def serve_private_media(filename: str) -> Any:
+    import sqlite3 as _sq3
     from app.config.settings import LEGACY_PHOTOS_DIR
     from app.core.audit.service import record_sensitive_access
+
     role, uid, _, _, _ = get_active_web_session()
     if not role:
         return "Authentication required", 401
+    # Developers NEVER access student/teacher photos, uploads, or private documents
+    if role == "developer":
+        return "Forbidden", 403
     safe = secure_filename(os.path.basename(filename or ""))
     if not safe:
         return "Invalid filename", 400
+
     for folder in (PHOTOS_DIR, PRIVATE_DOCS_DIR, LEGACY_PHOTOS_DIR, UPLOAD_DIR):
         real_folder = os.path.realpath(folder)
         cand = os.path.realpath(os.path.join(real_folder, safe))
         if not cand.startswith(real_folder + os.sep):
             return "Invalid filename", 400
-        if os.path.isfile(cand):
-            if role == "admin":
-                if folder == PRIVATE_DOCS_DIR:
-                    record_sensitive_access(
-                        actor_role="admin", actor_id=uid, actor_name=str(session.get("admin_username") or "admin"),
-                        target_role="document", target_id=0, field_accessed="private_doc_view", reason=safe[:120],
-                    )
-                return send_from_directory(folder, safe)
-            if role == "developer":
-                if folder == PRIVATE_DOCS_DIR:
-                    return "Forbidden", 403
-                return send_from_directory(folder, safe)
-            if role == "teacher":
+        if not os.path.isfile(cand):
+            continue
+
+        if role == "admin":
+            if folder == PRIVATE_DOCS_DIR:
                 conn = get_db_connection()
                 try:
-                    tid = int(session.get("teacher_id") or 0)
-                    # Always allow a teacher (active or pending) to view their OWN photo, document, signature, or edit-request uploads
-                    own_t = conn.execute(
-                        "SELECT 1 FROM teachers WHERE id=? AND (photo=? OR id_doc=? OR signature_path=?)",
-                        (tid, safe, safe, safe),
-                    ).fetchone()
-                    if not own_t:
-                        try:
-                            own_t = conn.execute(
-                                "SELECT 1 FROM teacher_edit_requests WHERE teacher_id=? AND (photo=? OR id_doc=? OR proof_doc=?)",
-                                (tid, safe, safe, safe),
-                            ).fetchone()
-                        except Exception:
-                            own_t = None
-                    if own_t:
-                        return send_from_directory(folder, safe)
-
-                    if session.get("teacher_pending"):
-                        return "Forbidden", 403
-                    trow = conn.execute("SELECT status, can_approve_admissions FROM teachers WHERE id=?", (tid,)).fetchone()
-                    if not trow or str(trow["status"] or "") != "Active":
-                        return "Forbidden", 403
-                    if folder != PRIVATE_DOCS_DIR:
-                        return send_from_directory(folder, safe)
-                    if int(trow["can_approve_admissions"] or 0) == 1:
-                        pend_doc = conn.execute(
-                            "SELECT 1 FROM pending_registrations WHERE status='Pending' AND (id_doc=? OR photo=?) "
-                            "UNION SELECT 1 FROM profile_edit_requests WHERE status='Pending' AND (proof_doc=? OR id_doc=? OR photo=?)",
-                            (safe, safe, safe, safe, safe),
-                        ).fetchone()
-                        if pend_doc:
-                            record_sensitive_access(
-                                actor_role="teacher", actor_id=tid, actor_name=str(session.get("teacher_username") or "teacher"),
-                                target_role="admission_doc", target_id=0, field_accessed="pending_doc_view", reason=safe[:120], conn=conn,
-                            )
-                            conn.commit()
-                            return send_from_directory(folder, safe)
-                    assigned = conn.execute(
-                        "SELECT school_class, batch FROM class_teacher_assignments WHERE teacher_id=?",
-                        (tid,),
-                    ).fetchall()
-                    allowed_pairs = {(str(r["school_class"]), str(r["batch"] or "").strip().lower()) for r in assigned}
-                    stu = conn.execute("SELECT id, school_class, batch FROM students WHERE id_doc = ?", (safe,)).fetchone()
-                    if stu:
-                        sc = str(stu["school_class"])
-                        sb = str(stu["batch"] or "").strip().lower()
-                        if (sc, "") in allowed_pairs or (sc, sb) in allowed_pairs:
-                            record_sensitive_access(
-                                actor_role="teacher", actor_id=tid, actor_name=str(session.get("teacher_username") or "teacher"),
-                                target_role="student", target_id=int(stu["id"]), field_accessed="id_doc_view", reason=safe[:120], conn=conn,
-                            )
-                            conn.commit()
-                            return send_from_directory(folder, safe)
+                    t_role, t_id = _resolve_media_owner_target(conn, safe)
+                    record_sensitive_access(
+                        actor_role="admin",
+                        actor_id=uid,
+                        actor_name=str(session.get("admin_username") or "admin"),
+                        target_role=t_role,
+                        target_id=t_id,
+                        field_accessed="private_doc_view",
+                        reason=safe[:120],
+                        conn=conn,
+                    )
+                    conn.commit()
                 finally:
                     conn.close()
-                return "Forbidden", 403
+            return _send_private_media_file(folder, safe)
+
+        if role == "teacher":
             conn = get_db_connection()
             try:
+                tid = int(session.get("teacher_id") or 0)
+                if not tid:
+                    return "Forbidden", 403
+                # Own files (photo, id_doc, signature, edit request uploads)
+                own_t = conn.execute(
+                    "SELECT 1 FROM teachers WHERE id=? AND (photo=? OR id_doc=? OR signature_path=?)",
+                    (tid, safe, safe, safe),
+                ).fetchone()
+                if not own_t:
+                    try:
+                        own_t = conn.execute(
+                            "SELECT 1 FROM teacher_edit_requests WHERE teacher_id=? AND (photo=? OR id_doc=? OR proof_doc=?)",
+                            (tid, safe, safe, safe),
+                        ).fetchone()
+                    except _sq3.Error:
+                        own_t = None
+                if own_t:
+                    return _send_private_media_file(folder, safe)
+
+                if session.get("teacher_pending"):
+                    return "Forbidden", 403
+                trow = conn.execute("SELECT status, can_approve_admissions FROM teachers WHERE id=?", (tid,)).fetchone()
+                if not trow or str(trow["status"] or "") != "Active":
+                    return "Forbidden", 403
+
+                # Allow official Principal Signature for admit cards/marksheets
                 settings_map = get_all_settings(conn)
                 sig_base = secure_filename(os.path.basename(str(settings_map.get("principal_signature_path") or "")))
                 if sig_base and safe == sig_base:
-                    return send_from_directory(folder, safe)
-                if session.get("student_id"):
+                    return _send_private_media_file(folder, safe)
+
+                # Pending admission / edit-request files ONLY if teacher has can_approve_admissions=1
+                if int(trow["can_approve_admissions"] or 0) == 1:
+                    pend_reg = conn.execute(
+                        "SELECT id FROM pending_registrations WHERE status='Pending' AND (id_doc=? OR photo=?) LIMIT 1",
+                        (safe, safe),
+                    ).fetchone()
+                    if pend_reg:
+                        record_sensitive_access(
+                            actor_role="teacher",
+                            actor_id=tid,
+                            actor_name=str(session.get("teacher_username") or "teacher"),
+                            target_role="pending_registration",
+                            target_id=int(pend_reg["id"]),
+                            field_accessed="pending_doc_view",
+                            reason=safe[:120],
+                            conn=conn,
+                        )
+                        conn.commit()
+                        return _send_private_media_file(folder, safe)
+                    pend_edit = conn.execute(
+                        "SELECT student_id FROM profile_edit_requests WHERE status='Pending' AND (proof_doc=? OR id_doc=? OR photo=?) LIMIT 1",
+                        (safe, safe, safe),
+                    ).fetchone()
+                    if pend_edit:
+                        record_sensitive_access(
+                            actor_role="teacher",
+                            actor_id=tid,
+                            actor_name=str(session.get("teacher_username") or "teacher"),
+                            target_role="student",
+                            target_id=int(pend_edit["student_id"]),
+                            field_accessed="pending_edit_doc_view",
+                            reason=safe[:120],
+                            conn=conn,
+                        )
+                        conn.commit()
+                        return _send_private_media_file(folder, safe)
+
+                # Strictly scope student photo & id_doc access to assigned class_teacher_assignments
+                assigned = conn.execute(
+                    "SELECT school_class, batch FROM class_teacher_assignments WHERE teacher_id=?",
+                    (tid,),
+                ).fetchall()
+                allowed_pairs = {(str(r["school_class"]), str(r["batch"] or "").strip().lower()) for r in assigned}
+                stu = conn.execute(
+                    "SELECT id, school_class, batch FROM students WHERE id_doc = ? OR photo = ? LIMIT 1",
+                    (safe, safe),
+                ).fetchone()
+                if stu:
+                    sc = str(stu["school_class"])
+                    sb = str(stu["batch"] or "").strip().lower()
+                    if (sc, "") in allowed_pairs or (sc, sb) in allowed_pairs:
+                        if folder == PRIVATE_DOCS_DIR:
+                            record_sensitive_access(
+                                actor_role="teacher",
+                                actor_id=tid,
+                                actor_name=str(session.get("teacher_username") or "teacher"),
+                                target_role="student",
+                                target_id=int(stu["id"]),
+                                field_accessed="id_doc_view",
+                                reason=safe[:120],
+                                conn=conn,
+                            )
+                            conn.commit()
+                        return _send_private_media_file(folder, safe)
+            finally:
+                conn.close()
+            return "Forbidden", 403
+
+        if role in ("student", "pending_student"):
+            conn = get_db_connection()
+            try:
+                own = None
+                if role == "student" and session.get("student_id"):
+                    settings_map = get_all_settings(conn)
+                    sig_base = secure_filename(os.path.basename(str(settings_map.get("principal_signature_path") or "")))
+                    if sig_base and safe == sig_base:
+                        return _send_private_media_file(folder, safe)
                     sid = int(session["student_id"])
                     own = conn.execute(
                         "SELECT 1 FROM students WHERE id = ? AND (photo = ? OR id_doc = ?)",
@@ -1731,31 +1828,63 @@ def serve_private_media(filename: str) -> Any:
                                 "SELECT 1 FROM profile_edit_requests WHERE student_id = ? AND (photo = ? OR id_doc = ? OR proof_doc = ?)",
                                 (sid, safe, safe, safe),
                             ).fetchone()
-                        except Exception:
+                        except _sq3.Error:
                             own = None
-                elif session.get("pending_reg_id"):
+                elif role == "pending_student" and session.get("pending_reg_id"):
                     own = conn.execute(
                         "SELECT 1 FROM pending_registrations WHERE id = ? AND (photo = ? OR id_doc = ?)",
                         (int(session["pending_reg_id"]), safe, safe),
                     ).fetchone()
-                else:
-                    own = None
             finally:
                 conn.close()
             if own:
-                return send_from_directory(folder, safe)
+                return _send_private_media_file(folder, safe)
             return "Forbidden", 403
+
+        return "Forbidden", 403
     return "Not found", 404
 
 
 @public_bp.route("/exam-media/<filename>")
 def serve_exam_media(filename: str) -> Any:
-    """Serve content-addressed exam images stored under `storage/exam_media/` (never inside SQLite)."""
+    """Serve exam media requiring authentication, active guest exam session, or short-lived HMAC signature."""
+    from app.core.security import verify_exam_media_signature
     from exam_system.services.media_storage import get_exam_media_dir, is_safe_exam_media_filename
 
     clean = str(filename or "").strip()
     if not is_safe_exam_media_filename(clean):
         return "Not found", 404
+
+    # Authorize via (1) authenticated portal role, (2) active guest exam session, or (3) valid short-lived HMAC URL
+    role, uid, _, _, _ = get_active_web_session()
+    authorized = bool(role and uid and role != "pending_student")
+    if not authorized and session.get("guest_exam_sid"):
+        try:
+            from exam_system.database.connection import get_exam_db_connection
+
+            econn = get_exam_db_connection()
+            try:
+                grow = econn.execute(
+                    "SELECT expires_at_ts FROM guest_exam_sessions WHERE session_uid = ? AND revoked = 0",
+                    (str(session.get("guest_exam_sid")),),
+                ).fetchone()
+                if grow and time.time() < float(grow["expires_at_ts"] or 0.0):
+                    authorized = True
+            finally:
+                econn.close()
+        except Exception as exc:
+            log_app(f"serve_exam_media guest session check error: {exc}", level="warning")
+
+    if not authorized:
+        exp_raw = (request.args.get("exp") or "").strip()
+        sig = (request.args.get("sig") or "").strip()
+        if exp_raw or sig:
+            if not verify_exam_media_signature(clean, exp_raw, sig):
+                return "Forbidden", 403
+            authorized = True
+        else:
+            return "Authentication required", 401
+
     media_dir = get_exam_media_dir()
     real_dir = os.path.realpath(media_dir)
     cand = os.path.realpath(os.path.join(real_dir, clean))
@@ -1764,9 +1893,9 @@ def serve_exam_media(filename: str) -> Any:
 
     resp = send_from_directory(real_dir, clean)
     resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    resp.headers["Cache-Control"] = "private, max-age=3600"
     if clean.lower().endswith(".svg"):
-        resp.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        resp.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     return resp
 
 
@@ -1782,14 +1911,18 @@ def pwa_service_worker() -> Any:
     js = (
         f"const CACHE='cmp-v{APP_VERSION}';"
         "const PRECACHE=['/static/css/core/tokens.css','/static/css/core/base.css','/static/css/core/layout.css','/static/css/components/ui.css','/static/js/core/app.js'];"
+        "const OFFLINE_PAGES=['/','/exam/scan','/student/timetable','/student/admit-cards','/student/study-materials','/student/homework'];"
         "self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(PRECACHE)).catch(()=>{}));self.skipWaiting();});"
         "self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))));self.clients.claim();});"
         "self.addEventListener('fetch',e=>{"
         "if(e.request.method!=='GET')return;"
         "const u=new URL(e.request.url);"
-        "if(u.pathname.startsWith('/static/uploads/')||u.pathname.startsWith('/media/'))return;"
-        "if(u.pathname.startsWith('/static/css/')||u.pathname.startsWith('/static/js/')||u.pathname.startsWith('/static/image/')||u.pathname==='/exam/scan'){"
-        "e.respondWith(fetch(e.request).then(r=>{if(r&&r.ok){const cl=r.clone();caches.open(CACHE).then(c=>c.put(e.request,cl)).catch(()=>{});}return r;}).catch(()=>caches.match(e.request)));"
+        "if(u.origin!==self.location.origin)return;"
+        "if(u.pathname.startsWith('/static/uploads/')||u.pathname.startsWith('/media/')||u.pathname.startsWith('/exam-media/')||u.pathname.startsWith('/api/'))return;"
+        "const isAsset=u.pathname.startsWith('/static/css/')||u.pathname.startsWith('/static/js/')||u.pathname.startsWith('/static/image/');"
+        "const isOfflinePage=OFFLINE_PAGES.indexOf(u.pathname)!==-1;"
+        "if(isAsset||isOfflinePage){"
+        "e.respondWith(fetch(e.request).then(r=>{if(r&&r.ok&&r.type==='basic'){const cl=r.clone();caches.open(CACHE).then(c=>c.put(e.request,cl)).catch(()=>{});}return r;}).catch(()=>caches.match(e.request)));"
         "}});"
     )
     return Response(js, mimetype="application/javascript", headers={"Service-Worker-Allowed": "/"})

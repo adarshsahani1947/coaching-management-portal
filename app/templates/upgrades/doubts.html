@@ -1,0 +1,49 @@
+{% extends "layout/base.html" %}
+{% block title %}Subject Doubt Queue — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>💬 Subject Doubt Queue</h1>
+    <p class="as-page-sub">{% if portal_role == 'student' %}Ask subject-wise academic doubts and get verified answers from your teachers.{% else %}Review and resolve student subject doubts.{% endif %}</p>
+  </div>
+</div>
+
+{% if portal_role == 'student' %}
+<form method="POST" class="as-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <h2>Ask a Doubt</h2>
+  <div class="as-form-grid">
+    <div class="as-field"><label>Subject *</label><input name="subject" required placeholder="e.g. Physics" /></div>
+  </div>
+  <div class="as-field"><label>Your Question *</label><textarea name="question_text" rows="3" required placeholder="Describe your question clearly..."></textarea></div>
+  <button type="submit" class="as-btn as-btn-primary">Submit Doubt</button>
+</form>
+{% endif %}
+
+<div class="as-card">
+  <h2>Doubts ({{ doubts|length }})</h2>
+  {% for d in doubts %}
+  <div style="border:1px solid var(--border-subtle);border-radius:10px;padding:12px;margin-bottom:10px;">
+    <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+      <strong>{{ d.subject }}{% if d.student_name %} — {{ d.student_name }}{% endif %}</strong>
+      <span class="as-badge as-badge-{{ 'success' if d.status == 'Resolved' else 'warning' }}">{{ d.status }}</span>
+    </div>
+    <p style="margin:4px 0 8px;">{{ d.question_text }}</p>
+    {% if d.reply_text %}
+    <div style="padding:8px 10px;background:var(--bg-surface-alt);border-radius:8px;font-size:0.88rem;">
+      <strong>{{ d.replied_by_name or 'Faculty' }}:</strong> {{ d.reply_text }}
+    </div>
+    {% elif portal_role == 'teacher' %}
+    <form method="POST" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="doubt_id" value="{{ d.id }}" />
+      <input name="reply_text" required placeholder="Write clear explanation..." style="flex:1;min-width:220px;" />
+      <button type="submit" class="as-btn as-btn-primary as-btn-sm">Reply &amp; Resolve</button>
+    </form>
+    {% endif %}
+  </div>
+  {% else %}
+  <p class="as-page-sub">No doubts submitted yet.</p>
+  {% endfor %}
+</div>
+{% endblock %}

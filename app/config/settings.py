@@ -368,11 +368,15 @@ def get_config_setup_status() -> Dict[str, Any]:
 
 
 def resolve_flask_secret_key() -> str:
-    """Resolve Flask signing secret key from env/secrets.cfg or a local fallback."""
+    """Resolve Flask signing secret key from env/secrets.cfg; fail fast in production if missing."""
     sec = load_secrets()
     cand = (sec.get("FLASK_SECRET_KEY") or sec.get("SECRET_KEY") or "").strip()
-    if cand and not cand.startswith("CHANGE_THIS"):
+    if cand and not cand.upper().startswith("CHANGE_THIS"):
         return cand
+    if is_production_env():
+        raise RuntimeError(
+            "FLASK_SECRET_KEY must be explicitly configured via environment variable or config/secrets.cfg in production."
+        )
     key_file = Path(BASE_DIR) / ".secret_key"
     if key_file.exists():
         saved = key_file.read_text(encoding="utf-8").strip()
@@ -380,8 +384,15 @@ def resolve_flask_secret_key() -> str:
             return saved
     generated = py_secrets.token_hex(32)
     try:
-        key_file.write_text(generated, encoding="utf-8")
-        os.chmod(key_file, 0o600)
+        fd = os.open(str(key_file), os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, generated.encode("utf-8"))
+        finally:
+            os.close(fd)
+    except FileExistsError:
+        saved = key_file.read_text(encoding="utf-8").strip()
+        if saved:
+            return saved
     except OSError:
         pass
     return generated

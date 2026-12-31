@@ -84,7 +84,9 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
         template_folder=os.path.join(BASE_DIR, "app", "templates"),
         static_folder=os.path.join(BASE_DIR, "app", "static"),
     )
-    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)  # type: ignore[method-assign]
+    if os.environ.get("TRUST_PROXY", "").strip() == "1":
+        # Never trust X-Forwarded-Host unconditionally (x_host=0); validate ALLOWED_HOSTS below.
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=0)  # type: ignore[method-assign]
     app.secret_key = resolve_flask_secret_key()
 
     is_https = (
@@ -104,9 +106,10 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
     if test_config:
         app.config.update(test_config)
 
-    init_db()
-    from exam_system.database.migrations import init_exam_db
-    init_exam_db()
+    if os.environ.get("SKIP_STARTUP_MIGRATIONS", "").strip() != "1":
+        init_db()
+        from exam_system.database.migrations import init_exam_db
+        init_exam_db()
     from app.database.connection import close_request_connections
     app.teardown_appcontext(close_request_connections)
 
@@ -118,6 +121,9 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
     app.register_blueprint(developer_bp)
     app.register_blueprint(mocktest_bp)
     app.register_blueprint(ai_bp)
+    from app.core.observability import init_optional_sentry
+    init_optional_sentry()
+
     from app.modules.administration.platform_settings_routes import platform_ext_bp
     from app.modules.privacy.privacy_routes import privacy_bp
     from app.modules.administration.feature_control_center import control_bp
@@ -126,6 +132,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
     from exam_system.exam_hub_routes import exams_hub_bp
     from app.modules.setup.setup_wizard_routes import setup_bp
     from app.modules.productivity.productivity_routes import productivity_bp
+    from app.modules.upgrades.portal_upgrades_routes import upgrades_bp
     app.register_blueprint(platform_ext_bp)
     app.register_blueprint(privacy_bp)
     app.register_blueprint(control_bp)
@@ -134,6 +141,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
     app.register_blueprint(exams_hub_bp)
     app.register_blueprint(setup_bp)
     app.register_blueprint(productivity_bp)
+    app.register_blueprint(upgrades_bp)
 
     # Register localization & formatting filters
     from app.services.localization_service import format_indian_date, format_inr, normalize_lang, translate
@@ -181,10 +189,27 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
         g._db_query_count = 0
         g._db_query_ms = 0.0
         g.csp_nonce = _sec.token_urlsafe(16)
+        g.request_id = (request.headers.get("X-Request-ID") or "").strip()[:64] or _sec.token_hex(8)
+
+        # Validate Host header against ALLOWED_HOSTS when explicitly configured
+        allowed_hosts_raw = (app.config.get("ALLOWED_HOSTS") or os.environ.get("ALLOWED_HOSTS") or "").strip()
+        if allowed_hosts_raw:
+            allowed_set = {h.strip().lower() for h in allowed_hosts_raw.split(",") if h.strip()}
+            req_host = (request.host or "").split(":", 1)[0].strip().lower()
+            if allowed_set and req_host not in allowed_set:
+                log_app(f"Blocked untrusted Host header: {req_host!r}", level="warning")
+                if is_api_request():
+                    return jsonify({"ok": False, "error": "Invalid Host header."}), 400
+                return Response("Invalid Host header.", status=400, mimetype="text/plain")
+
         if request.endpoint == "static":
             return None
 
-        if request.method in ("POST", "PUT", "PATCH", "DELETE") and not app.config.get("WTF_CSRF_DISABLED"):
+        if (
+            request.method in ("POST", "PUT", "PATCH", "DELETE")
+            and not app.config.get("WTF_CSRF_DISABLED")
+            and request.path != "/api/webhooks/payment"
+        ):
             sent = (
                 request.form.get("csrf_token")
                 or request.form.get("_csrf_token")
@@ -272,11 +297,14 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                 flash(msg, "warning")
                 return redirect(url_for("developer.developer_console"))
 
-        # Single-session enforcement: detect if another browser confirmed session takeover
+        # Single-session enforcement + forced password-change enforcement after emergency reset
         if uid and tbl and tok_key and session.get(tok_key):
             try:
                 conn = get_db_connection()
-                row = conn.execute(f"SELECT active_session_token FROM {tbl} WHERE id = ?", (uid,)).fetchone()
+                row = conn.execute(
+                    f"SELECT active_session_token, COALESCE(must_change_password, 0) AS must_change_password FROM {tbl} WHERE id = ?",  # nosec B608
+                    (uid,),
+                ).fetchone()
                 conn.close()
                 db_tok = (row["active_session_token"] or "") if row else ""
                 sess_tok = session.get(tok_key) or ""
@@ -287,6 +315,31 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                         return jsonify({"ok": False, "kicked_out": True, "error": msg}), 401
                     flash(msg, "warning")
                     return redirect(url_for("public.portal_home"))
+                if row and int(row["must_change_password"] or 0) == 1:
+                    pw_target_map = {
+                        "admin": "admin.admin_profile",
+                        "teacher": "teacher.teacher_profile",
+                        "student": "student.student_profile",
+                        "developer": "developer.developer_console",
+                    }
+                    target_ep = pw_target_map.get(role)
+                    allowed_pw_eps = {
+                        target_ep,
+                        "public.logout",
+                        "developer.developer_logout",
+                        "public.session_clock",
+                        "public.session_heartbeat",
+                        "health_check",
+                        "healthz",
+                        "readyz",
+                        "static",
+                    }
+                    if target_ep and request.endpoint not in allowed_pw_eps:
+                        msg = "Your password was reset by an administrator/developer. Please set a new password before continuing."
+                        if is_api_request():
+                            return jsonify({"ok": False, "password_change_required": True, "error": msg}), 428
+                        flash(msg, "warning")
+                        return redirect(url_for(target_ep))
             except Exception as exc:
                 log_app(f"Single-session token check error: {exc}", level="warning")
                 clear_web_role_session(role)
@@ -312,6 +365,8 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                 "public.serve_exam_media",
                 "switch_language",
                 "health_check",
+                "healthz",
+                "readyz",
                 "static",
             }
             if request.endpoint not in allowed_setup_eps:
@@ -333,31 +388,38 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
 
     @app.after_request
     def _security_headers_and_log(response: Response) -> Response:
+        nonce = getattr(g, "csp_nonce", "")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=(self)")
+        response.headers.setdefault("X-Request-ID", str(getattr(g, "request_id", "")))
+        script_src = f"script-src 'self' 'nonce-{nonce}'; " if nonce else "script-src 'self'; "
         response.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline'; "
-            "worker-src 'self' blob:; "
-            "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: blob:; "
-            "media-src 'self' blob:; "
-            "font-src 'self' data:; "
-            "connect-src 'self'; "
-            "object-src 'none'; "
-            "frame-ancestors 'self'; "
-            "base-uri 'self'; "
-            "form-action 'self';",
+            + script_src
+            + "worker-src 'self' blob:; "
+            + "style-src 'self' 'unsafe-inline'; "
+            + "img-src 'self' data: blob:; "
+            + "media-src 'self' blob:; "
+            + "font-src 'self' data:; "
+            + "connect-src 'self'; "
+            + "object-src 'none'; "
+            + "frame-ancestors 'self'; "
+            + "base-uri 'self'; "
+            + "form-action 'self';",
         )
         if request.is_secure or os.environ.get("PYTHONANYWHERE_DOMAIN"):
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-        if request.endpoint != "static":
+        if request.endpoint == "static":
+            response.headers.setdefault("Vary", "Accept-Encoding")
+            if request.args.get("v"):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        else:
             elapsed_ms = (time.perf_counter() - getattr(g, "_req_start", time.perf_counter())) * 1000.0
             role, _, _, _, _ = get_active_web_session()
-            if app.debug or app.testing or role in ("admin", "developer"):
+            if app.debug or app.testing:
                 response.headers["X-Response-Time-Ms"] = f"{elapsed_ms:.1f}"
                 response.headers["X-Query-Count"] = str(getattr(g, "_db_query_count", 0))
             if (role or request.path.startswith("/api/v1/")) and not request.path.startswith("/exam-media/"):
@@ -366,6 +428,40 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                 response.headers["Expires"] = "0"
             log_access(request.method, request.path, response.status_code, elapsed_ms, role or "guest", request.remote_addr or "-")
         return response
+
+    @app.route("/healthz")
+    def healthz() -> Any:
+        """Fast liveness probe (zero DB dependency)."""
+        return jsonify({"ok": True, "status": "alive"}), 200
+
+    @app.route("/readyz")
+    def readyz() -> Any:
+        """Readiness probe verifying connectivity to BOTH Main SQLite DB and Exam SQLite DB."""
+        checks: Dict[str, str] = {}
+        ok = True
+        try:
+            conn = get_db_connection(reuse_request=False)
+            try:
+                conn.execute("SELECT 1").fetchone()
+                checks["main_db"] = "ok"
+            finally:
+                conn.close()
+        except Exception as exc:  # noqa: BLE001
+            ok = False
+            checks["main_db"] = f"error: {type(exc).__name__}"
+        try:
+            from exam_system.database.connection import get_exam_db_connection
+
+            econn = get_exam_db_connection(reuse_request=False)
+            try:
+                econn.execute("SELECT 1").fetchone()
+                checks["exam_db"] = "ok"
+            finally:
+                econn.close()
+        except Exception as exc:  # noqa: BLE001
+            ok = False
+            checks["exam_db"] = f"error: {type(exc).__name__}"
+        return jsonify({"ok": ok, "status": "ready" if ok else "degraded", "checks": checks}), (200 if ok else 503)
 
     def _log_route_error(status_code: int, err: Any, error_type: str = "route_error") -> None:
         try:

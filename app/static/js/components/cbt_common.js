@@ -23,7 +23,10 @@
   function safeUrl(u) {
     var s = String(u || '').trim();
     if (!s) return '';
-    if (s.startsWith('/') || s.startsWith('https://') || s.startsWith('http://') || s.startsWith('data:image/')) {
+    if (s.startsWith('/') || s.startsWith('https://') || s.startsWith('http://')) {
+      return s;
+    }
+    if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(s)) {
       return s;
     }
     return '';

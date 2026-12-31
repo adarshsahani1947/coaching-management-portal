@@ -1,0 +1,51 @@
+{% extends "layout/base.html" %}
+{% block title %}Class Timetable — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head">
+  <div>
+    <h1>📅 Class Timetable</h1>
+    <p class="as-page-sub">Upcoming class schedule for {{ student.school_class or 'your class' }}{% if student.batch %} · {{ student.batch }}{% endif %}.</p>
+  </div>
+  <div class="as-actions as-no-print">
+    <button type="button" class="as-btn as-btn-secondary" data-print-btn="1">🖨️ Print</button>
+  </div>
+</div>
+
+<div class="as-card">
+  {% if slots %}
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead>
+        <tr>
+          <th>Day</th>
+          <th>Time</th>
+          <th>Subject</th>
+          <th>Faculty</th>
+          <th>Room</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in slots %}
+        <tr>
+          <td><strong>{{ s.day_of_week }}</strong></td>
+          <td>{{ s.start_time }} – {{ s.end_time }}</td>
+          <td>{{ s.subject }}</td>
+          <td>{{ s.teacher_name or '—' }}</td>
+          <td>{{ s.room_name or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="as-page-sub">No timetable slots have been published for your class yet.</p>
+  {% endif %}
+</div>
+{% endblock %}
+{% block extra_js %}
+<script nonce="{{ csp_nonce }}">
+document.querySelectorAll('[data-print-btn]').forEach(function(b){
+  b.addEventListener('click', function(){ window.print(); });
+});
+</script>
+{% endblock %}

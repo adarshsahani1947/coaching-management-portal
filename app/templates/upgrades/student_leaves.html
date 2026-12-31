@@ -1,0 +1,37 @@
+{% extends "layout/base.html" %}
+{% block title %}My Leave Applications — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block content %}
+<div class="as-page-head"><div><h1>🗓️ Leave Applications</h1><p class="as-page-sub">Apply for leave and track approval status online.</p></div></div>
+<form method="POST" class="as-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <h2>Request Leave</h2>
+  <div class="as-form-grid">
+    <div class="as-field"><label>From Date *</label><input name="from_date" type="date" required /></div>
+    <div class="as-field"><label>To Date</label><input name="to_date" type="date" /></div>
+  </div>
+  <div class="as-field"><label>Reason *</label><textarea name="reason" rows="2" required placeholder="Brief reason for absence..."></textarea></div>
+  <button type="submit" class="as-btn as-btn-primary">Submit Leave Request</button>
+</form>
+<div class="as-card">
+  <h2>My Leave History</h2>
+  {% if leaves %}
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Dates</th><th>Reason</th><th>Status</th><th>Reviewed By</th></tr></thead>
+      <tbody>
+        {% for lv in leaves %}
+        <tr>
+          <td>{{ lv.from_date }} → {{ lv.to_date }}</td>
+          <td>{{ lv.reason }}</td>
+          <td><span class="as-badge as-badge-{{ 'success' if lv.status == 'Approved' else ('danger' if lv.status == 'Rejected' else 'warning') }}">{{ lv.status }}</span></td>
+          <td>{{ lv.reviewed_by or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="as-page-sub">No leave requests submitted yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

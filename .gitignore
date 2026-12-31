@@ -30,8 +30,10 @@ config/secrets.cfg
 config/firebase-service-account.json
 config.toml
 .installed.lock
+storage/.migrations.lock
 secrets.txt
 .secret_key
+.data_encryption_key
 .env
 .env.*
 !.env.example

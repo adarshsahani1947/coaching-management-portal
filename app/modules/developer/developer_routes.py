@@ -161,18 +161,44 @@ _PRAGMA_TABLE_ARG_ALLOWLIST = {
 _SQL_TABLE_REF_RE = re.compile(r"\b(?:FROM|JOIN)\s+([`\"\[\]]?[a-zA-Z_][a-zA-Z0-9_]*[`\"\[\]]?)", re.IGNORECASE)
 
 
-def _read_tail(filepath: str, limit: int = 200, query: str = "") -> List[str]:
+def _read_tail(filepath: str, limit: int = 200, query: str = "", max_bytes: int = 2 * 1024 * 1024) -> List[str]:
+    """Read tail lines by seeking backwards from EOF in 16 KB blocks (bounded RAM usage)."""
     if not os.path.isfile(filepath):
         return []
+    q = (query or "").strip().lower()
+    block_size = 16384
+    collected: List[str] = []
     try:
-        with open(filepath, "r", encoding="utf-8", errors="replace") as fh:
-            lines = fh.readlines()
+        with open(filepath, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            pos = fh.tell()
+            bytes_read = 0
+            remainder = b""
+            while pos > 0 and len(collected) < limit and bytes_read < max_bytes:
+                read_sz = min(block_size, pos)
+                pos -= read_sz
+                fh.seek(pos, os.SEEK_SET)
+                chunk = fh.read(read_sz)
+                bytes_read += read_sz
+                data = chunk + remainder
+                parts = data.split(b"\n")
+                remainder = parts[0]
+                for raw_ln in reversed(parts[1:]):
+                    text = raw_ln.decode("utf-8", errors="replace").rstrip("\r\n")
+                    if not text and not collected:
+                        continue
+                    if not q or q in text.lower():
+                        collected.append(text)
+                        if len(collected) >= limit:
+                            break
+            if remainder and len(collected) < limit:
+                text = remainder.decode("utf-8", errors="replace").rstrip("\r\n")
+                if text and (not q or q in text.lower()):
+                    collected.append(text)
     except OSError:
         return []
-    q = (query or "").strip().lower()
-    if q:
-        lines = [ln for ln in lines if q in ln.lower()]
-    return [ln.rstrip("\r\n") for ln in lines[-limit:]]
+    collected.reverse()
+    return collected
 
 
 def _is_logs_authorized() -> bool:
@@ -193,7 +219,12 @@ def _strip_sql_comments(sql_raw: str) -> str:
     return no_line.strip()
 
 
-def _run_safe_readonly_sql(conn: Any, sql_raw: str, blocked_tables: set[str] | None = None) -> Dict[str, Any]:
+def _run_safe_readonly_sql(
+    conn: Any,
+    sql_raw: str,
+    blocked_tables: set[str] | None = None,
+    timeout_sec: float = 1.0,
+) -> Dict[str, Any]:
     q = _strip_sql_comments(sql_raw).rstrip(";").strip()
     if not q:
         return {"ok": False, "error": "Enter a SELECT or PRAGMA query."}
@@ -256,12 +287,19 @@ def _run_safe_readonly_sql(conn: Any, sql_raw: str, blocked_tables: set[str] | N
             if pn in _PRAGMA_TABLE_ARG_ALLOWLIST and str(arg2 or "").lower() not in blocked_norm:
                 return sqlite3.SQLITE_OK
             return sqlite3.SQLITE_DENY
+        # Recursive CTEs are denied by default to prevent CPU exhaustion DoS
         if action_code == sqlite3.SQLITE_RECURSIVE:
-            return sqlite3.SQLITE_OK
+            return sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_DENY
+
+    deadline = time.monotonic() + max(0.1, float(timeout_sec))
+
+    def _progress_guard() -> int:
+        return 1 if time.monotonic() > deadline else 0
 
     try:
         raw_conn.set_authorizer(_authorizer)
+        raw_conn.set_progress_handler(_progress_guard, 10000)
         cur = conn.execute(q)
         cols = [d[0] for d in (cur.description or [])]
         raw_rows = cur.fetchmany(50)
@@ -275,12 +313,20 @@ def _run_safe_readonly_sql(conn: Any, sql_raw: str, blocked_tables: set[str] | N
                 row_vals.append(val)
             safe_rows.append(row_vals)
         return {"ok": True, "columns": cols, "rows": safe_rows, "row_count": len(safe_rows)}
-    except Exception:
+    except sqlite3.OperationalError as exc:
+        if "interrupted" in str(exc).lower():
+            return {"ok": False, "error": "Query aborted: exceeded 1-second CPU execution limit."}
+        return {"ok": False, "error": "Query blocked by read-only security policy or invalid SQL syntax."}
+    except sqlite3.DatabaseError:
         return {"ok": False, "error": "Query blocked by read-only security policy or invalid SQL syntax."}
     finally:
         try:
+            raw_conn.set_progress_handler(None, 0)
+        except sqlite3.Error:
+            pass
+        try:
             raw_conn.set_authorizer(None)
-        except Exception:
+        except sqlite3.Error:
             pass
 
 
@@ -413,14 +459,51 @@ def developer_console() -> Any:
     sql_query = (request.form.get("sql_query") or "").strip() if request.method == "POST" else ""
     integrity_report = ""
 
-    def _require_dev_mfa_if_enabled(conn_obj: Any, action_label: str) -> bool:
+    def _require_mandatory_dev_mfa(conn_obj: Any, action_label: str) -> bool:
+        """Enforce mandatory TOTP MFA on privileged Developer actions (blocks if MFA not enrolled or code invalid)."""
         if not is_mfa_enabled("developer", did, conn=conn_obj):
-            return True
+            flash(
+                f"Mandatory TOTP MFA is required before {action_label}. Enroll an authenticator app on your Developer account first.",
+                "danger",
+            )
+            record_audit_event(
+                "developer_mfa_blocked_action",
+                actor_role="developer",
+                actor_id=did,
+                actor_name=dev_user,
+                summary=f"Blocked {action_label}: Developer MFA not enrolled.",
+            )
+            return False
         code = (request.form.get("mfa_code") or "").strip()
         if not code or not verify_mfa_challenge("developer", did, code):
-            flash(f"Developer MFA verification code is required for {action_label}.", "danger")
+            flash(f"Valid Developer TOTP MFA code is required for {action_label}.", "danger")
             return False
         return True
+
+    def _notify_privileged_event(conn_obj: Any, event_title: str, detail: str) -> None:
+        """Record an admin-visible security alert + best-effort email alert on privileged developer actions."""
+        now_al = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+        log_app(f"SECURITY ALERT [{event_title}]: {detail}", level="warning")
+        try:
+            conn_obj.execute(
+                """
+                INSERT INTO announcements (title, message, target_audience, publish_web, created_by_role, created_by_name, is_active, created_at)
+                VALUES (?, ?, 'admin', 0, 'system', 'Security Monitor', 1, ?)
+                """,
+                (event_title[:160], detail[:500], now_al),
+            )
+            conn_obj.commit()
+        except sqlite3.Error as exc:
+            log_app(f"Failed recording security alert announcement: {exc}", level="warning")
+        try:
+            from app.services.notifications.service import send_email_notification
+
+            adm_row = conn_obj.execute("SELECT email FROM admins WHERE TRIM(COALESCE(email,'')) != '' ORDER BY id ASC LIMIT 1").fetchone()
+            target_email = str(adm_row["email"] or "").strip() if adm_row else ""
+            if target_email:
+                send_email_notification(target_email, f"[Security Alert] {event_title}", detail)
+        except (ImportError, OSError, ValueError):
+            pass
 
     conn = get_db_connection()
     try:
@@ -431,14 +514,12 @@ def developer_console() -> Any:
             if action == "open_principal_bridge":
                 import secrets as _sec
                 from datetime import datetime as _dt, timezone as _tz
+                if not _require_mandatory_dev_mfa(conn, "opening Principal Bridge"):
+                    return redirect(url_for("developer.developer_console"))
                 reason = (request.form.get("bridge_reason") or "").strip()
-                if not reason and request.form.get("confirm_emergency") != "1":
-                    reason = "Audited developer diagnostics"
-                dev_mfa_ok = 0
-                if is_mfa_enabled("developer", did, conn=conn):
-                    if not _require_dev_mfa_if_enabled(conn, "Principal Bridge"):
-                        return redirect(url_for("developer.developer_console"))
-                    dev_mfa_ok = 1
+                if len(reason) < 6:
+                    flash("A valid support ticket / incident reason (min 6 chars) is required to open Principal Bridge.", "danger")
+                    return redirect(url_for("developer.developer_console"))
                 adm = conn.execute("SELECT * FROM admins ORDER BY id ASC LIMIT 1").fetchone()
                 if not adm:
                     flash("No Institute Admin account found to open Principal Bridge.", "danger")
@@ -450,9 +531,9 @@ def developer_console() -> Any:
                     """
                     INSERT INTO emergency_access_grants
                         (grant_uid, developer_id, target_role, target_user_id, reason, mfa_verified, expires_at_ts, revoked, created_at_utc)
-                    VALUES (?, ?, 'admin', ?, ?, ?, ?, 0, ?)
+                    VALUES (?, ?, 'admin', ?, ?, 1, ?, 0, ?)
                     """,
-                    (grant_uid, did, aid, reason[:240], dev_mfa_ok, exp_ts, _dt.now(_tz.utc).strftime("%Y-%m-%dT%H:%M:%SZ")),
+                    (grant_uid, did, aid, reason[:240], exp_ts, _dt.now(_tz.utc).strftime("%Y-%m-%dT%H:%M:%SZ")),
                 )
                 conn.commit()
                 record_audit_event(
@@ -463,7 +544,12 @@ def developer_console() -> Any:
                     target_type="admin",
                     target_id=aid,
                     summary=f"Emergency bridge {grant_uid} requested: {reason[:160]}",
-                    metadata={"grant_uid": grant_uid, "dev_mfa_verified": dev_mfa_ok},
+                    metadata={"grant_uid": grant_uid, "dev_mfa_verified": 1},
+                )
+                _notify_privileged_event(
+                    conn,
+                    f"Principal Bridge Opened ({grant_uid})",
+                    f"Developer @{dev_user} opened a 30-minute audited Principal Bridge to admin @{adm['username']}. Ticket/Reason: {reason[:240]}",
                 )
                 # Always require independent Admin MFA verification if enabled on the target Admin account
                 if is_mfa_enabled("admin", aid, conn=conn):
@@ -492,19 +578,19 @@ def developer_console() -> Any:
                 return redirect(url_for("admin.admin_dashboard"))
 
             if action == "add_developer":
-                if not _require_dev_mfa_if_enabled(conn, "adding a developer"):
+                if not _require_mandatory_dev_mfa(conn, "adding a developer"):
                     return redirect(url_for("developer.developer_console"))
                 new_u = (request.form.get("username") or "").strip()
-                new_p = (request.form.get("password") or "").strip()
+                new_p = (request.form.get("password") or "")
                 new_n = (request.form.get("full_name") or "").strip() or new_u
                 new_e = (request.form.get("email") or "").strip().lower()
-                if not new_u or len(new_p) < 8:
+                if not new_u or len(new_p) < 8 or not new_p.strip():
                     flash("Developer username and password (min 8 chars) are required.", "danger")
                 elif conn.execute("SELECT 1 FROM developers WHERE LOWER(username)=LOWER(?)", (new_u,)).fetchone():
                     flash(f"Developer username '{new_u}' already exists.", "danger")
                 else:
                     conn.execute(
-                        "INSERT INTO developers (username, password_hash, full_name, email, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        "INSERT INTO developers (username, password_hash, full_name, email, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'Active', ?, ?)",
                         (new_u, hash_password(new_p), new_n, new_e, now_str, now_str),
                     )
                     conn.commit()
@@ -515,18 +601,18 @@ def developer_console() -> Any:
 
             if action == "update_profile":
                 new_name = (request.form.get("full_name") or "").strip() or "System Developer"
-                new_pw = (request.form.get("new_password") or "").strip()
-                cur_pw = (request.form.get("current_password") or "").strip()
+                new_pw = request.form.get("new_password") or ""
+                cur_pw = request.form.get("current_password") or ""
                 if new_pw:
                     dev_row = conn.execute("SELECT password_hash FROM developers WHERE id = ?", (did,)).fetchone()
                     if not dev_row or not cur_pw or not verify_password(dev_row["password_hash"], cur_pw):
                         flash("Current password is required to set a new Developer password.", "danger")
                         return redirect(url_for("developer.developer_console"))
-                    if len(new_pw) < 8:
+                    if len(new_pw) < 8 or not new_pw.strip():
                         flash("New Developer password must be at least 8 characters.", "danger")
                         return redirect(url_for("developer.developer_console"))
                     conn.execute(
-                        "UPDATE developers SET full_name = ?, password_hash = ?, updated_at = ? WHERE id = ?",
+                        "UPDATE developers SET full_name = ?, password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?",
                         (new_name, hash_password(new_pw), now_str, did),
                     )
                     conn.commit()
@@ -543,12 +629,14 @@ def developer_console() -> Any:
                 return redirect(url_for("developer.developer_console"))
 
             if action == "update_otp_channel":
-                if not _require_dev_mfa_if_enabled(conn, "updating OTP channel"):
+                if not _require_mandatory_dev_mfa(conn, "updating OTP channel"):
                     return redirect(url_for("developer.developer_console"))
                 mode = (request.form.get("otp_channel_mode") or "email").strip().lower()
                 req_reg = "1" if request.form.get("require_reg_otp") == "1" else "0"
-                if mode in ("email", "sms", "both", "test"):
-                    set_setting("otp_channel_mode", mode, updated_by=dev_user, conn=conn)
+                if mode not in ("email", "sms", "both"):
+                    flash("Invalid OTP channel. Allowed channels are: email, sms, both.", "danger")
+                    return redirect(url_for("developer.developer_console"))
+                set_setting("otp_channel_mode", mode, updated_by=dev_user, conn=conn)
                 set_setting("require_reg_otp", req_reg, updated_by=dev_user, conn=conn)
                 conn.commit()
                 record_audit_event("developer_otp_settings_updated", actor_role="developer", actor_id=did, actor_name=dev_user, summary=f"OTP channel={mode}, require_reg_otp={req_reg}")
@@ -568,7 +656,7 @@ def developer_console() -> Any:
                 return redirect(url_for("developer.developer_console"))
 
             if action == "unlock_rate_limit":
-                if not _require_dev_mfa_if_enabled(conn, "clearing rate-limit lockouts"):
+                if not _require_mandatory_dev_mfa(conn, "clearing rate-limit lockouts"):
                     return redirect(url_for("developer.developer_console"))
                 lock_id = request.form.get("lock_id", type=int)
                 if lock_id:
@@ -583,21 +671,24 @@ def developer_console() -> Any:
                 return redirect(url_for("developer.developer_console"))
 
             if action == "emergency_reset_password":
-                if not _require_dev_mfa_if_enabled(conn, "emergency password reset"):
+                if not _require_mandatory_dev_mfa(conn, "emergency password reset"):
                     return redirect(url_for("developer.developer_console"))
                 target_role = (request.form.get("target_role") or "").strip().lower()
                 target_username = (request.form.get("target_username") or "").strip()
-                new_pw = (request.form.get("new_password") or "").strip()
+                new_pw = request.form.get("new_password") or ""
+                reason = (request.form.get("reset_reason") or request.form.get("reason") or "").strip()
                 tbl = ROLE_TABLE_MAP.get(target_role)
-                if not tbl or target_role not in ("admin", "teacher", "student") or not target_username or len(new_pw) < 8:
+                if len(reason) < 6:
+                    flash("A valid support ticket / incident reason (min 6 chars) is required for emergency password reset.", "danger")
+                elif not tbl or target_role not in ("admin", "teacher", "student") or not target_username or len(new_pw) < 8 or not new_pw.strip():
                     flash("Provide valid role (admin/teacher/student), username, and password (min 8 chars).", "danger")
                 else:
-                    row = conn.execute(f"SELECT id, username FROM {tbl} WHERE LOWER(TRIM(username))=LOWER(?)", (target_username,)).fetchone()
+                    row = conn.execute(f"SELECT id, username FROM {tbl} WHERE LOWER(TRIM(username))=LOWER(?)", (target_username,)).fetchone()  # nosec B608
                     if not row:
                         flash(f"No {target_role} account found with username '{target_username}'.", "danger")
                     else:
                         conn.execute(
-                            f"UPDATE {tbl} SET password_hash=?, active_session_token='', updated_at=? WHERE id=?",
+                            f"UPDATE {tbl} SET password_hash=?, active_session_token='', must_change_password=1, updated_at=? WHERE id=?",  # nosec B608
                             (hash_password(new_pw), now_str, int(row["id"])),
                         )
                         conn.commit()
@@ -610,10 +701,14 @@ def developer_console() -> Any:
                             actor_name=dev_user,
                             target_type=target_role,
                             target_id=int(row["id"]),
-                            summary=f"Emergency password reset for {target_role}:@{row['username']}",
+                            summary=f"Emergency password reset for {target_role}:@{row['username']} (reason: {reason[:160]})",
                         )
-                        log_app(f"AUDITED EMERGENCY RESET: Developer {dev_user} reset password for {target_role}:@{row['username']}.")
-                        flash(f"Password reset for {target_role} @{row['username']} and all active sessions revoked.", "success")
+                        _notify_privileged_event(
+                            conn,
+                            f"Emergency Password Reset ({target_role}:@{row['username']})",
+                            f"Developer @{dev_user} performed an emergency password reset for {target_role}:@{row['username']}. Reason: {reason[:240]}. Password change will be enforced on next login.",
+                        )
+                        flash(f"Password reset for {target_role} @{row['username']}; all sessions revoked and password change required on next login.", "success")
                 return redirect(url_for("developer.developer_console"))
 
             if action == "toggle_maintenance":
@@ -649,11 +744,11 @@ def developer_console() -> Any:
         if browse_table and browse_table.lower() in _DEV_BLOCKED_TABLES:
             browse_blocked = browse_table
         elif browse_table and browse_table in SCHEMA_TABLES:
-            total_b = int(conn.execute(f"SELECT COUNT(*) FROM {browse_table}").fetchone()[0])
+            total_b = int(conn.execute(f"SELECT COUNT(*) FROM {browse_table}").fetchone()[0])  # nosec B608
             tp = max(1, (total_b + DEFAULT_PAGE_SIZE - 1) // DEFAULT_PAGE_SIZE)
             cur_p = max(1, min(tp, browse_page))
             offset = (cur_p - 1) * DEFAULT_PAGE_SIZE
-            cur_q = conn.execute(f"SELECT * FROM {browse_table} ORDER BY 1 DESC LIMIT ? OFFSET ?", (DEFAULT_PAGE_SIZE, offset))
+            cur_q = conn.execute(f"SELECT * FROM {browse_table} ORDER BY 1 DESC LIMIT ? OFFSET ?", (DEFAULT_PAGE_SIZE, offset))  # nosec B608
             b_cols = [d[0] for d in (cur_q.description or [])]
             b_rows = []
             for r in cur_q.fetchall():
@@ -677,13 +772,15 @@ def developer_console() -> Any:
                 },
             }
 
-        dev = dict(conn.execute("SELECT * FROM developers WHERE id = ?", (did,)).fetchone())
-        all_devs = [dict(r) for r in conn.execute("SELECT id, username, full_name, email, last_login, created_at FROM developers ORDER BY id ASC").fetchall()]
+        # Strip password_hash, active_session_token, and internal secrets before passing dev dict to template
+        dev_raw = dict(conn.execute("SELECT id, username, full_name, email, phone, status, last_login, created_at, updated_at FROM developers WHERE id = ?", (did,)).fetchone())
+        dev = {k: v for k, v in dev_raw.items() if k not in _REDACTED_COLS and not k.endswith("_enc")}
+        all_devs = [dict(r) for r in conn.execute("SELECT id, username, full_name, email, status, last_login, created_at FROM developers ORDER BY id ASC").fetchall()]
         table_counts: Dict[str, int] = {}
         for tbl in sorted(SCHEMA_TABLES.keys()):
             try:
-                table_counts[tbl] = int(conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0])
-            except Exception:
+                table_counts[tbl] = int(conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0])  # nosec B608
+            except sqlite3.Error:
                 table_counts[tbl] = 0
         settings = get_all_settings(conn)
         rate_locks = [
@@ -698,7 +795,7 @@ def developer_console() -> Any:
     db_sz = os.path.getsize(db_path) if os.path.isfile(db_path) else 0
     try:
         flask_ver = importlib.metadata.version("flask")
-    except Exception:
+    except importlib.metadata.PackageNotFoundError:
         flask_ver = "3.x"
     sys_info = {
         "python": sys.version.split()[0],
@@ -783,11 +880,30 @@ def developer_logs() -> Any:
             search_q="",
         )
 
-    if request.method == "POST" and request.form.get("action") == "clear":
-        target = LOG_FILES.get(request.form.get("log_type", "error"))
+    if request.method == "POST" and request.form.get("action") in ("clear", "rotate"):
+        # Append-only log rotation (never destructively wipe audit/error logs) + mandatory immutable audit event
+        log_type = (request.form.get("log_type") or "error").strip().lower()
+        target = LOG_FILES.get(log_type)
         if target and os.path.isfile(target):
-            open(target, "w", encoding="utf-8").close()
-            flash("Log file cleared.", "info")
+            from datetime import datetime as _dt, timezone as _tz
+            ts_tag = _dt.now(_tz.utc).strftime("%Y%m%dT%H%M%SZ")
+            rotated_path = f"{target}.{ts_tag}.rotated"
+            try:
+                os.replace(target, rotated_path)
+                open(target, "a", encoding="utf-8").close()
+                record_audit_event(
+                    "developer_log_rotated",
+                    actor_role="developer",
+                    actor_id=int(session.get("developer_id") or 0),
+                    actor_name=str(session.get("developer_username") or "developer"),
+                    target_type="log",
+                    target_id=log_type,
+                    summary=f"Rotated {log_type} log to {os.path.basename(rotated_path)} (append-only archival).",
+                )
+                flash(f"Log rotated safely to archival file ({os.path.basename(rotated_path)}).", "info")
+            except OSError as exc:
+                log_app(f"Log rotation failed for {log_type}: {exc}", level="error")
+                flash("Could not rotate log file.", "danger")
         return redirect(url_for("developer.developer_logs", tab=tab))
 
     q = (request.args.get("q") or "").strip()
@@ -809,16 +925,30 @@ def developer_logs() -> Any:
 
 @developer_bp.route("/developer/logs/download/<log_type>")
 def developer_logs_download(log_type: str) -> Any:
+    from flask import stream_with_context
+
     if not _is_logs_authorized():
-        flash("Sign in as Developer or unlock with MASTER_KEY to download logs.", "warning")
+        flash("Sign in as Developer to download logs.", "warning")
         return redirect(url_for("developer.developer_logs"))
     fp = LOG_FILES.get(log_type)
     if not fp or not os.path.isfile(fp):
         return Response("", mimetype="text/plain")
+
+    def _stream_chunks() -> Any:
+        with open(fp, "rb") as fh:
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+
     return Response(
-        open(fp, "rb").read(),
+        stream_with_context(_stream_chunks()),
         mimetype="text/plain; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{log_type}.log"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{log_type}.log"',
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

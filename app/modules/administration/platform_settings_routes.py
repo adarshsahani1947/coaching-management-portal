@@ -42,6 +42,10 @@ def _current_user() -> Tuple[Optional[str], Optional[int]]:
     from app.core.security import get_active_web_session
     role, uid, _, _, _ = get_active_web_session()
     if role and uid:
+        if role == "pending_student":
+            return None, None
+        if role == "student" and not session.get("student_id"):
+            return None, None
         if role == "teacher" and session.get("teacher_pending"):
             return None, None
         return role, int(uid)

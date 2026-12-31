@@ -12,12 +12,16 @@ Eliminates reliance on browser-close events or client-side timers:
 from __future__ import annotations
 
 import hashlib
+import logging
 import secrets
+import sqlite3
 import time
 from typing import Any, Optional, Tuple
 
 from app.config.settings import get_institute_config
 from app.database.schema import get_db_connection
+
+_sess_log = logging.getLogger("as_sessions")
 
 _ROLE_TABLE = {
     "admin": "admins",
@@ -42,7 +46,8 @@ def _default_idle_timeout_sec() -> int:
         cfg = get_institute_config()
         val = int(cfg.get("INACTIVITY_TIMEOUT_SEC", 600))
         return max(60, min(86400, val))
-    except Exception:
+    except (TypeError, ValueError) as exc:
+        _sess_log.warning("Invalid INACTIVITY_TIMEOUT_SEC config: %s", exc)
         return 600
 
 
@@ -63,7 +68,8 @@ def purge_expired_web_sessions(conn: Any = None, *, force: bool = False) -> int:
         if owns:
             c.commit()
         return int(cur.rowcount or 0)
-    except Exception:
+    except sqlite3.Error as exc:
+        _sess_log.warning("purge_expired_web_sessions error: %s", exc)
         return 0
     finally:
         if owns:
@@ -121,9 +127,8 @@ def validate_and_touch_server_session(
     now_ts: Optional[float] = None,
 ) -> Tuple[bool, str, int]:
     """
-    Validate a server-side web session against the authoritative server clock.
-
-    Returns `(is_valid, reason, remaining_sec)`.
+    Validate a server-side web session against the authoritative server clock
+    and enforce active account status across ALL roles (`admins`, `developers`, `teachers`, `students`).
     """
     if not session_id:
         return False, "missing", 0
@@ -147,9 +152,9 @@ def validate_and_touch_server_session(
             conn.commit()
             return False, "expired", 0
 
-        # Ensure account has not been disabled/suspended
+        # Ensure account has not been disabled/suspended across ALL 4 account tables
         tbl = _ROLE_TABLE.get(user_role)
-        if tbl in ("students", "teachers"):
+        if tbl in ("admins", "developers", "students", "teachers"):
             acc = conn.execute(f"SELECT status FROM {tbl} WHERE id = ?", (int(user_id),)).fetchone()  # nosec B608
             if not acc or str(acc["status"] or "Active") in ("Disabled", "Suspended", "Inactive", "Rejected"):
                 conn.execute("UPDATE web_sessions SET revoked = 1 WHERE session_id = ?", (session_id,))
@@ -167,8 +172,8 @@ def validate_and_touch_server_session(
             conn.commit()
             remaining = ttl
         return True, "ok", remaining
-    except Exception:
-        # Fail closed on unexpected session errors? Return False so protected data stays safe.
+    except (sqlite3.Error, ValueError, TypeError) as exc:
+        _sess_log.error("Session validation error (%s/%s): %s", user_role, user_id, exc)
         return False, "error", 0
     finally:
         conn.close()
@@ -183,7 +188,8 @@ def revoke_server_session(session_id: str) -> bool:
         cur = conn.execute("UPDATE web_sessions SET revoked = 1 WHERE session_id = ?", (session_id,))
         conn.commit()
         return int(cur.rowcount or 0) > 0
-    except Exception:
+    except sqlite3.Error as exc:
+        _sess_log.warning("revoke_server_session error: %s", exc)
         return False
     finally:
         conn.close()
@@ -199,7 +205,8 @@ def revoke_all_user_web_sessions(user_role: str, user_id: int) -> int:
         )
         conn.commit()
         return int(cur.rowcount or 0)
-    except Exception:
+    except sqlite3.Error as exc:
+        _sess_log.warning("revoke_all_user_web_sessions error (%s/%s): %s", user_role, user_id, exc)
         return 0
     finally:
         conn.close()
@@ -215,7 +222,8 @@ def get_active_session_count(conn: Any = None) -> int:
             (time.time(),),
         ).fetchone()
         return int(row[0] if row else 0)
-    except Exception:
+    except sqlite3.Error as exc:
+        _sess_log.warning("get_active_session_count error: %s", exc)
         return 0
     finally:
         if owns:

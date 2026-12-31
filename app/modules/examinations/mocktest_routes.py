@@ -8,7 +8,7 @@ and role-based access control.
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from flask import (
     Blueprint,
