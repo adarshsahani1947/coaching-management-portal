@@ -24,7 +24,7 @@ from app.modules.examinations.engine import (
 )
 
 
-def _svg_to_safe_data_uri(raw_svg: Any) -> str:
+def svg_to_safe_data_uri(raw_svg: Any) -> str:
     """Convert inline SVG markup into a safe base64 data URI for <img> rendering (strips scripts & event handlers)."""
     s = str(raw_svg or "").strip()
     if not s or "<svg" not in s.lower():
@@ -32,9 +32,61 @@ def _svg_to_safe_data_uri(raw_svg: Any) -> str:
     s = re.sub(r"<script\b[^>]*>.*?</script>", "", s, flags=re.I | re.S)
     s = re.sub(r"<foreignObject\b[^>]*>.*?</foreignObject>", "", s, flags=re.I | re.S)
     s = re.sub(r"\son[a-z]+\s*=\s*(['\"]).*?\1", "", s, flags=re.I | re.S)
+    s = re.sub(r"\son[a-z]+\s*=\s*[^\s>]+", "", s, flags=re.I)
+    s = re.sub(r"\b(?:xlink:)?href\s*=\s*(['\"])\s*(?:javascript:|https?:|//).*?\1", "", s, flags=re.I | re.S)
     s = re.sub(r"javascript\s*:", "", s, flags=re.I)
+    # Ensure intrinsic width/height and preserveAspectRatio exist so Chromium <img> inside flex never collapses to 0px
+    m_svg = re.search(r"<svg\b[^>]*>", s, flags=re.I)
+    if m_svg:
+        tag = m_svg.group(0)
+        new_tag = tag
+        if not re.search(r"\bpreserveAspectRatio\s*=", new_tag, flags=re.I):
+            new_tag = new_tag[:-1] + ' preserveAspectRatio="xMidYMid meet">'
+        has_w = bool(re.search(r"\swidth\s*=", new_tag, flags=re.I))
+        has_h = bool(re.search(r"\sheight\s*=", new_tag, flags=re.I))
+        if not (has_w and has_h):
+            m_vb = re.search(r'viewBox\s*=\s*["\']?\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)', new_tag, flags=re.I)
+            if m_vb:
+                vw, vh = float(m_vb.group(1) or 120), float(m_vb.group(2) or 120)
+                if vw > 0 and vh > 0:
+                    scale = max(1.0, 180.0 / max(vw, vh))
+                    iw, ih = int(round(vw * scale)), int(round(vh * scale))
+                    attrs = ("" if has_w else f' width="{iw}"') + ("" if has_h else f' height="{ih}"')
+                    new_tag = new_tag[:-1] + attrs + ">"
+        if new_tag != tag:
+            s = s[: m_svg.start()] + new_tag + s[m_svg.end() :]
     encoded = base64.b64encode(s.encode("utf-8")).decode("ascii")
     return f"data:image/svg+xml;base64,{encoded}"
+
+
+# Backwards-compatible alias for internal callers
+_svg_to_safe_data_uri = svg_to_safe_data_uri
+
+
+def normalize_option_key(raw_key: Any, idx: int = 1) -> str:
+    """Normalize option keys to uppercase letters (A, B, C, D...); maps numeric 1..26 -> A..Z."""
+    s = str(raw_key if raw_key is not None else "").strip().upper()
+    s = s.strip("()[]{}.:- ")
+    if s.isdigit():
+        num = int(s)
+        if 1 <= num <= 26:
+            return chr(64 + num)
+    if s:
+        return s[:8]
+    return chr(64 + idx) if 1 <= idx <= 26 else f"OPT{idx}"
+
+
+def _resolve_media_or_svg(raw_url: Any, *svg_candidates: Any) -> str:
+    """Return a clean image URL/data URI, converting raw inline SVG strings safely when supplied."""
+    u = str(raw_url or "").strip()
+    if u:
+        if u.lower().startswith("<svg"):
+            return svg_to_safe_data_uri(u)
+        return u
+    for cand in svg_candidates:
+        if cand and "<svg" in str(cand).lower():
+            return svg_to_safe_data_uri(cand)
+    return ""
 
 
 def _normalize_options(raw_options: List[Dict[str, Any]], q_type: str) -> Tuple[List[Dict[str, Any]], Optional[str]]:
@@ -49,16 +101,20 @@ def _normalize_options(raw_options: List[Dict[str, Any]], q_type: str) -> Tuple[
     for idx, opt in enumerate(raw_options, start=1):
         if not isinstance(opt, dict):
             continue
-        key = str(opt.get("option_key") or chr(64 + idx)).strip().upper()[:8]
+        key = normalize_option_key(opt.get("option_key") or opt.get("key"), idx)
         if not key or key in seen_keys:
             key = chr(64 + idx) if idx <= 26 else f"OPT{idx}"
         seen_keys.add(key)
         text_en = str(opt.get("option_text_en") or opt.get("text_en") or opt.get("text") or "").strip()
         text_hi = str(opt.get("option_text_hi") or opt.get("text_hi") or "").strip()
         # Do NOT truncate base64 data URIs! Also convert inline AI SVG diagrams safely.
-        img = str(opt.get("image_url") or "").strip()
-        if not img and (opt.get("svg") or opt.get("figure_svg")):
-            img = _svg_to_safe_data_uri(opt.get("svg") or opt.get("figure_svg"))
+        img = _resolve_media_or_svg(
+            opt.get("image_url") or opt.get("img"),
+            opt.get("svg"),
+            opt.get("figure_svg"),
+            opt.get("diagram_svg"),
+            opt.get("image_svg"),
+        )
         if not text_en and not text_hi and not img:
             return [], f"Option {key} cannot be empty."
         is_corr = 1 if bool(opt.get("is_correct")) else 0
@@ -168,12 +224,18 @@ def _sync_question_tables_and_figures(
         for f in figures:
             if not isinstance(f, dict):
                 continue
-            u = str(f.get("image_url") or f.get("data_uri") or f.get("url") or "").strip()
+            u = _resolve_media_or_svg(
+                f.get("image_url") or f.get("data_uri") or f.get("url"),
+                f.get("svg"),
+                f.get("figure_svg"),
+                f.get("diagram_svg"),
+                f.get("image_svg"),
+            )
             if not u:
                 continue
             fig_entries.append({
                 "role": str(f.get("figure_role") or f.get("role") or "question").strip().lower(),
-                "option_key": str(f.get("option_key") or "").strip().upper(),
+                "option_key": normalize_option_key(f.get("option_key"), 0) if f.get("option_key") else "",
                 "caption_en": str(f.get("caption_en") or f.get("caption") or "").strip(),
                 "caption_hi": str(f.get("caption_hi") or "").strip(),
                 "image_url": u,
@@ -327,7 +389,13 @@ def insert_question_in_conn(
     text_hi = str(data.get("question_text_hi") or "").strip()
     direction_en = str(data.get("direction_text_en") or "").strip()
     direction_hi = str(data.get("direction_text_hi") or "").strip()
-    image_url = str(data.get("image_url") or "").strip()
+    image_url = _resolve_media_or_svg(
+        data.get("image_url") or data.get("img"),
+        data.get("svg"),
+        data.get("figure_svg"),
+        data.get("diagram_svg"),
+        data.get("image_svg"),
+    )
     if not text_en and not text_hi and not image_url:
         return None, "Question text (English or Hindi) is required."
 
@@ -345,7 +413,10 @@ def insert_question_in_conn(
     neg_marks = max(0.0, min(100.0, float(data.get("neg_marks") if data.get("neg_marks") is not None else 1.0)))
     explanation_en = str(data.get("explanation_en") or data.get("explanation") or "").strip()
     explanation_hi = str(data.get("explanation_hi") or "").strip()
-    solution_image_url = str(data.get("solution_image_url") or "").strip()
+    solution_image_url = _resolve_media_or_svg(
+        data.get("solution_image_url") or data.get("sol_img"),
+        data.get("solution_svg"),
+    )
     passage_text = str(data.get("passage_text") or "").strip()
     passage_text_hi = str(data.get("passage_text_hi") or "").strip()
     if not passage_text and data.get("passage_en"):
@@ -484,7 +555,18 @@ def update_question(question_id: int, data: Dict[str, Any], actor_role: str, act
         return None, f"Invalid question_type '{q_type}'."
     text_en = str(data.get("question_text_en") if "question_text_en" in data else existing["question_text_en"]).strip()
     text_hi = str(data.get("question_text_hi") if "question_text_hi" in data else existing["question_text_hi"]).strip()
-    if not text_en and not text_hi:
+    eff_img = _resolve_media_or_svg(
+        data.get("image_url") if "image_url" in data else existing.get("image_url", ""),
+        data.get("svg"),
+        data.get("figure_svg"),
+        data.get("diagram_svg"),
+        data.get("image_svg"),
+    )
+    eff_simg = _resolve_media_or_svg(
+        data.get("solution_image_url") if "solution_image_url" in data else existing.get("solution_image_url", ""),
+        data.get("solution_svg"),
+    )
+    if not text_en and not text_hi and not eff_img:
         return None, "Question text (English or Hindi) is required."
 
     options = None
@@ -526,8 +608,8 @@ def update_question(question_id: int, data: Dict[str, Any], actor_role: str, act
                 str(data.get("difficulty") or existing["difficulty"]).strip().lower(),
                 max(0.0, min(100.0, float(data.get("pos_marks") if data.get("pos_marks") is not None else existing["pos_marks"]))),
                 max(0.0, min(100.0, float(data.get("neg_marks") if data.get("neg_marks") is not None else existing["neg_marks"]))),
-                str(data.get("image_url") if "image_url" in data else existing["image_url"]).strip(),
-                str(data.get("solution_image_url") if "solution_image_url" in data else existing.get("solution_image_url", "")).strip(),
+                eff_img,
+                eff_simg,
                 eff_passage,
                 eff_passage_hi,
                 str(data.get("table_en_json") if "table_en_json" in data else existing.get("table_en_json", "")).strip(),
@@ -567,8 +649,6 @@ def update_question(question_id: int, data: Dict[str, Any], actor_role: str, act
                 )
         eff_t_en = str(data.get("table_en_json") if "table_en_json" in data else existing.get("table_en_json", "")).strip()
         eff_t_hi = str(data.get("table_hi_json") if "table_hi_json" in data else existing.get("table_hi_json", "")).strip()
-        eff_img = str(data.get("image_url") if "image_url" in data else existing.get("image_url", "")).strip()
-        eff_simg = str(data.get("solution_image_url") if "solution_image_url" in data else existing.get("solution_image_url", "")).strip()
         eff_opts = options if options is not None else existing.get("options")
         eff_figs = data["figures"] if "figures" in data else existing.get("figures")
         _sync_question_tables_and_figures(

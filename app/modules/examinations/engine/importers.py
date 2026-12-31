@@ -17,7 +17,12 @@ import re
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from app.modules.examinations.engine import VALID_TEST_TYPES, VALID_UI_MODES
-from app.modules.examinations.engine.question_bank import create_question, list_questions
+from app.modules.examinations.engine.question_bank import (
+    _resolve_media_or_svg,
+    create_question,
+    list_questions,
+    normalize_option_key,
+)
 
 _TYPE_ALIASES = {
     "match": "match_following",
@@ -90,11 +95,11 @@ def _normalize_table_json(val: Any) -> str:
 
 def _parse_correct_keys(val: Any) -> set:
     if isinstance(val, (list, tuple, set)):
-        return {str(k).strip().upper() for k in val if str(k).strip()}
+        return {normalize_option_key(k) for k in val if str(k).strip()}
     s = str(val or "").strip().upper()
     if not s:
         return set()
-    return {k.strip() for k in re.split(r"[,;\s]+", s) if k.strip()}
+    return {normalize_option_key(k) for k in re.split(r"[,;\s]+", s) if k.strip()}
 
 
 def _apply_ai_explanation_tag(
@@ -272,7 +277,7 @@ def _row_to_question_payload(
         any_opt_flag = False
         for idx, opt in enumerate(raw_opts, start=1):
             if isinstance(opt, dict):
-                key = str(opt.get("option_key") or opt.get("key") or chr(64 + idx)).strip().upper()[:8]
+                key = normalize_option_key(opt.get("option_key") or opt.get("key"), idx)
                 te = str(opt.get("option_text_en") or opt.get("text_en") or opt.get("en") or "").strip()
                 th = str(opt.get("option_text_hi") or opt.get("text_hi") or opt.get("hi") or "").strip()
                 raw_single_opt = str(opt.get("text") or "").strip()
@@ -281,7 +286,13 @@ def _row_to_question_payload(
                         th = raw_single_opt
                     else:
                         te = raw_single_opt
-                img = str(opt.get("image_url") or opt.get("img") or "").strip()
+                img = _resolve_media_or_svg(
+                    opt.get("image_url") or opt.get("img"),
+                    opt.get("svg"),
+                    opt.get("figure_svg"),
+                    opt.get("diagram_svg"),
+                    opt.get("image_svg"),
+                )
                 has_flag = "is_correct" in opt
                 if has_flag:
                     any_opt_flag = True
@@ -339,6 +350,17 @@ def _row_to_question_payload(
             str(row.get("math_enabled") or "").strip().lower() in ("1", "true", "yes")
             or _has_latex_math(q_en, q_hi, exp_en, exp_hi, passage_text, table_en_json, table_hi_json, *[o.get("option_text_en") for o in options])
         )
+        stem_img = _resolve_media_or_svg(
+            row.get("image_url") or row.get("img"),
+            row.get("svg"),
+            row.get("figure_svg"),
+            row.get("diagram_svg"),
+            row.get("image_svg"),
+        )
+        sol_img = _resolve_media_or_svg(
+            row.get("solution_image_url") or row.get("sol_img"),
+            row.get("solution_svg"),
+        )
         return {
             "question_type": _normalize_q_type(row.get("question_type"), corr_count, has_table=False if row.get("question_type") else bool(table_en_json)),
             "question_text_en": q_en,
@@ -355,8 +377,8 @@ def _row_to_question_payload(
             "difficulty": str(row.get("difficulty") or "medium").strip().lower(),
             "pos_marks": pos_val,
             "neg_marks": neg_val,
-            "image_url": str(row.get("image_url") or row.get("img") or "").strip(),
-            "solution_image_url": str(row.get("solution_image_url") or row.get("sol_img") or "").strip(),
+            "image_url": stem_img,
+            "solution_image_url": sol_img,
             "passage_text": passage_text,
             "passage_text_hi": p_hi,
             "table_en_json": table_en_json,
@@ -376,15 +398,19 @@ def _row_to_question_payload(
         opts_en = row.get("opts_en") or []
         opts_hi = row.get("opts_hi") or []
         opts_img = row.get("opts_img") or []
+        opts_svg = row.get("opts_svg") or []
         raw_ans = row.get("ans") or row.get("correct_options") or row.get("correct_key") or row.get("correct_answer")
         ans_keys = _parse_correct_keys(raw_ans) if raw_ans not in (None, "") else set()
         options = []
-        max_len = max(len(opts_en), len(opts_hi), len(opts_img), 4)
+        max_len = max(len(opts_en), len(opts_hi), len(opts_img), len(opts_svg), 4)
         for i in range(max_len):
             key = chr(65 + i)
             te = str(opts_en[i]).strip() if i < len(opts_en) and opts_en[i] is not None else ""
             th = str(opts_hi[i]).strip() if i < len(opts_hi) and opts_hi[i] is not None else ""
-            oimg = str(opts_img[i]).strip() if i < len(opts_img) and opts_img[i] else ""
+            oimg = _resolve_media_or_svg(
+                opts_img[i] if i < len(opts_img) and opts_img[i] else "",
+                opts_svg[i] if i < len(opts_svg) and opts_svg[i] else "",
+            )
             if not te and not th and not oimg:
                 continue
             options.append({
@@ -431,8 +457,17 @@ def _row_to_question_payload(
             "difficulty": str(row.get("difficulty") or "medium").strip().lower(),
             "pos_marks": pos_val,
             "neg_marks": neg_val,
-            "image_url": str(row.get("image_url") or row.get("img") or "").strip(),
-            "solution_image_url": str(row.get("solution_image_url") or row.get("sol_img") or "").strip(),
+            "image_url": _resolve_media_or_svg(
+                row.get("image_url") or row.get("img"),
+                row.get("svg"),
+                row.get("figure_svg"),
+                row.get("diagram_svg"),
+                row.get("image_svg"),
+            ),
+            "solution_image_url": _resolve_media_or_svg(
+                row.get("solution_image_url") or row.get("sol_img"),
+                row.get("solution_svg"),
+            ),
             "passage_text": passage_text,
             "passage_text_hi": p_hi,
             "table_en_json": table_en_json,
@@ -597,8 +632,14 @@ def _build_normalized_figures(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
             if isinstance(fg, dict):
                 _add(
                     str(fg.get("figure_role") or fg.get("role") or "question"),
-                    str(fg.get("option_key") or ""),
-                    str(fg.get("image_url") or fg.get("data_uri") or fg.get("url") or ""),
+                    normalize_option_key(fg.get("option_key"), 0) if fg.get("option_key") else "",
+                    _resolve_media_or_svg(
+                        fg.get("image_url") or fg.get("data_uri") or fg.get("url"),
+                        fg.get("svg"),
+                        fg.get("figure_svg"),
+                        fg.get("diagram_svg"),
+                        fg.get("image_svg"),
+                    ),
                     str(fg.get("caption_en") or fg.get("caption") or "").strip(),
                     str(fg.get("caption_hi") or "").strip(),
                 )
@@ -1006,7 +1047,8 @@ def normalize_staged_question(
             for idx, opt in enumerate(qc["options"], start=1):
                 if isinstance(opt, dict):
                     oc = dict(opt)
-                    k = str(oc.get("option_key") or oc.get("key") or chr(64 + idx)).strip().upper()[:8]
+                    k = normalize_option_key(oc.get("option_key") or oc.get("key"), idx)
+                    oc["option_key"] = k
                     oc["is_correct"] = k in ck_set
                     new_opts.append(oc)
                 else:

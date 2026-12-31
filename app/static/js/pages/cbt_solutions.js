@@ -323,8 +323,20 @@
       var corrKeys = q.correct_options || [];
       var newPick = reattemptPick[String(q.question_id)] || '';
 
-      (q.options || []).forEach(function (opt) {
+      var optLetterFn = (window.CBTCommon && typeof window.CBTCommon.optionLetter === 'function')
+        ? window.CBTCommon.optionLetter
+        : function (k, i) {
+            var s = String(k == null ? '' : k).trim().toUpperCase().replace(/^[\(\[\{\.\:\-\s]+|[\)\]\}\.\:\-\s]+$/g, '');
+            if (/^\d+$/.test(s)) {
+              var n = parseInt(s, 10);
+              if (n >= 1 && n <= 26) return String.fromCharCode(64 + n);
+            }
+            return s ? s.slice(0, 8) : String.fromCharCode(65 + (i || 0));
+          };
+
+      (q.options || []).forEach(function (opt, oIdx) {
         var key = opt.option_key;
+        var dispKey = optLetterFn(key, oIdx);
         var isOrig = origSel.indexOf(key) !== -1;
         var isCorr = EXPL_VISIBLE && corrKeys.indexOf(key) !== -1;
         var isNewPick = newPick === key;
@@ -345,13 +357,25 @@
           if (isCorr) iconHtml = '<span class="sol-opt-mark">✓</span>';
           else if (reattemptOn && isNewPick && !isCorr) iconHtml = '<span class="sol-opt-mark">↺</span>';
           else if (isOrig && !isCorr) iconHtml = '<span class="sol-opt-mark">✗</span>';
-          else iconHtml = '<span class="sol-opt-key">' + esc(key) + '</span>';
+          else iconHtml = '<span class="sol-opt-key">' + esc(dispKey) + '</span>';
         } else {
           iconHtml = '<span class="sol-opt-radio" aria-hidden="true"></span>';
         }
 
         var oTxt = (activeLang === 'hi' && opt.option_text_hi) ? opt.option_text_hi : (opt.option_text_en || opt.option_text_hi || '');
         var oImg = safeUrl(opt.image_url);
+        var relFig = (window.CBTCommon && typeof window.CBTCommon.renderOptionFigure === 'function')
+          ? window.CBTCommon.renderOptionFigure(q, key, activeLang, oIdx)
+          : '';
+        var figHtml = '';
+        if (relFig) {
+          figHtml = '<div class="cbt-opt-fig-wrap">' + relFig + '</div>';
+        } else if (oImg) {
+          figHtml = '<figure class="cbt-opt-fig"><div class="cbt-fig-frame">' +
+            '<img src="' + esc(oImg) + '" alt="Option ' + esc(dispKey) + '" class="cbt-qimg sol-opt-img" loading="lazy" />' +
+            '<button type="button" class="cbt-fig-zoom-btn" data-zoom-src="' + esc(oImg) + '" data-zoom-cap="Option ' + esc(dispKey) + '" aria-label="Zoom image" title="Expand">⤢</button>' +
+            '</div></figure>';
+        }
         var badgeHtml = '';
         if (!masked && EXPL_VISIBLE) {
           if (isCorr) {
@@ -364,12 +388,16 @@
           }
         }
 
-        row.innerHTML = iconHtml +
-          '<div class="sol-opt-body">' +
-          '<div>' + renderRich(oTxt, q.math_enabled) + '</div>' +
-          (oImg ? '<img src="' + esc(oImg) + '" alt="Option ' + esc(key) + '" class="sol-opt-img" />' : '') +
-          '</div>' +
-          '<div class="sol-opt-badges">' + badgeHtml + '</div>';
+        row.innerHTML = (hasOptImgsSol
+          ? '<div class="sol-opt-head">' + iconHtml + (oTxt ? '<span class="cbt-opt-text">' + renderRich(oTxt, q.math_enabled) + '</span>' : '<span class="sol-opt-letter-lbl">' + esc(dispKey) + '.</span>') + '</div>' +
+            '<div class="sol-opt-body">' + figHtml + '</div>' +
+            (badgeHtml ? '<div class="sol-opt-badges">' + badgeHtml + '</div>' : '')
+          : iconHtml +
+            '<div class="sol-opt-body">' +
+            (oTxt ? '<div>' + renderRich(oTxt, q.math_enabled) + '</div>' : '') +
+            figHtml +
+            '</div>' +
+            '<div class="sol-opt-badges">' + badgeHtml + '</div>');
 
         if (masked) {
           row.addEventListener('click', function () {
@@ -399,7 +427,9 @@
         var solImg = safeUrl(q.solution_image_url);
         var expBlob = ((q.explanation_en || '') + ' ' + (q.explanation_hi || '')).toLowerCase();
         var isAi = expBlob.indexOf('[ai generated]') !== -1 || expBlob.indexOf('[ai जनरेटेड]') !== -1;
-        var corrLabel = (q.correct_options || []).join(', ');
+        var corrLabel = (q.correct_options || []).map(function (ck, ci) {
+          return (window.CBTCommon && window.CBTCommon.optionLetter) ? window.CBTCommon.optionLetter(ck, ci) : ck;
+        }).join(', ');
 
         expBox.style.display = 'block';
         expBox.innerHTML =

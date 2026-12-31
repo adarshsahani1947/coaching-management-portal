@@ -714,6 +714,50 @@ def result_view(attempt_uid: str) -> Any:
     )
 
 
+def _chunk_answer_key_bands(
+    answer_key: List[Dict[str, Any]],
+    per_col: int = 10,
+    cols_per_band: int = 5,
+) -> List[List[Dict[str, Any]]]:
+    """Group answer key entries column-wise (1-10, 11-20, 21-30, ...) into horizontal print bands."""
+    size = max(5, min(25, int(per_col or 10)))
+    per_band = max(1, min(6, int(cols_per_band or 5)))
+    cols: List[Dict[str, Any]] = []
+    for i in range(0, len(answer_key), size):
+        chunk = answer_key[i : i + size]
+        if not chunk:
+            continue
+        start_no = chunk[0]["q_no"]
+        end_no = chunk[-1]["q_no"]
+        cols.append({
+            "start_no": start_no,
+            "end_no": end_no,
+            "label": f"{start_no}–{end_no}",
+            "items": chunk,
+        })
+    return [cols[j : j + per_band] for j in range(0, len(cols), per_band)]
+
+
+def _parse_print_layout_args() -> Dict[str, Any]:
+    raw_cols = (request.args.get("cols") or "2").strip().lower()
+    print_cols = "1" if raw_cols == "1" else "2"
+    raw_density = (request.args.get("density") or "compact").strip().lower()
+    print_density = "standard" if raw_density == "standard" else "compact"
+    raw_split = (request.args.get("split") or "1").strip().lower()
+    print_split = raw_split not in ("0", "false", "no", "off")
+    raw_balance = (request.args.get("balance") or "0").strip().lower()
+    print_balance = raw_balance in ("1", "true", "yes", "on")
+    ak_rows_raw = request.args.get("ak_rows", type=int)
+    ak_rows = max(5, min(25, int(ak_rows_raw))) if ak_rows_raw else 10
+    return {
+        "print_cols": print_cols,
+        "print_density": print_density,
+        "print_split": print_split,
+        "print_balance": print_balance,
+        "ak_rows": ak_rows,
+    }
+
+
 def _prepare_print_question(
     q: Dict[str, Any],
     q_no: int,
@@ -721,16 +765,31 @@ def _prepare_print_question(
     selected_keys: Optional[List[str]] = None,
     mode: str = "blank_paper",
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Build print-friendly question + answer-key dicts respecting language, headerless tables & option images."""
-    sel_set = {str(x).strip().upper() for x in (selected_keys or []) if str(x).strip()}
+    """Build print-friendly question + answer-key dicts respecting language, headerless tables, A-D options & option images."""
     raw_opts = list(q.get("options") or [])
+    raw_to_letter: Dict[str, str] = {}
+    for o_idx, o in enumerate(raw_opts, start=1):
+        rk = str(o.get("option_key") or "").strip().upper()
+        lk = question_bank.normalize_option_key(rk, o_idx)
+        if rk:
+            raw_to_letter[rk] = lk
+
+    sel_set = {
+        raw_to_letter.get(str(x).strip().upper(), question_bank.normalize_option_key(x))
+        for x in (selected_keys or [])
+        if str(x).strip()
+    }
     corr_set = {
-        str(o.get("option_key") or "").strip().upper()
-        for o in raw_opts
+        question_bank.normalize_option_key(o.get("option_key"), o_idx)
+        for o_idx, o in enumerate(raw_opts, start=1)
         if int(o.get("is_correct") or 0) == 1
     }
     if not corr_set and q.get("correct_options"):
-        corr_set = {str(x).strip().upper() for x in (q.get("correct_options") or [])}
+        corr_set = {
+            raw_to_letter.get(str(x).strip().upper(), question_bank.normalize_option_key(x))
+            for x in (q.get("correct_options") or [])
+            if str(x).strip()
+        }
 
     stem_en = str(q.get("question_text_en") or "").strip()
     stem_hi = str(q.get("question_text_hi") or "").strip()
@@ -802,13 +861,17 @@ def _prepare_print_question(
     opt_figs_map: Dict[str, str] = {}
     for f in (q.get("figures") or []):
         if str(f.get("figure_role") or "").lower() == "option" and f.get("option_key") and f.get("image_url"):
-            opt_figs_map.setdefault(str(f["option_key"]).strip().upper(), str(f["image_url"]).strip())
+            fk_raw = str(f["option_key"]).strip().upper()
+            fk_let = question_bank.normalize_option_key(fk_raw)
+            opt_figs_map.setdefault(fk_raw, str(f["image_url"]).strip())
+            opt_figs_map.setdefault(fk_let, str(f["image_url"]).strip())
 
     p_opts: List[Dict[str, Any]] = []
     max_opt_len = 0
     has_opt_img = False
-    for o in raw_opts:
-        ok = str(o.get("option_key") or "").strip().upper()
+    for o_idx, o in enumerate(raw_opts, start=1):
+        ok_raw = str(o.get("option_key") or "").strip().upper()
+        ok = question_bank.normalize_option_key(ok_raw, o_idx)
         oen = str(o.get("option_text_en") or "").strip()
         ohi = str(o.get("option_text_hi") or "").strip()
         if print_lang == "bilingual":
@@ -820,7 +883,7 @@ def _prepare_print_question(
         else:
             pt = oen or ohi
             pa = ""
-        o_img = str(o.get("image_url") or opt_figs_map.get(ok) or "").strip()
+        o_img = str(o.get("image_url") or opt_figs_map.get(ok_raw) or opt_figs_map.get(ok) or "").strip()
         if o_img:
             has_opt_img = True
         max_opt_len = max(max_opt_len, len(pt) + (len(pa) if pa else 0))
@@ -883,7 +946,7 @@ def _prepare_print_question(
 
 @mocktest_bp.route("/print/<int:test_id>")
 def print_test_paper(test_id: int) -> Any:
-    """Admin/Teacher paper-saving 2-column A4 question paper PDF with separate-page Answer Key & watermark."""
+    """Admin/Teacher printable A4 question paper PDF (1/2 col, split-to-fill, column-wise Answer Key & watermark)."""
     actor, deny = _require_mock_manager()
     if deny:
         return deny
@@ -928,6 +991,7 @@ def print_test_paper(test_id: int) -> Any:
         has_hi = any(str(q.get("question_text_hi") or "").strip() for q in ordered_qs[:10])
         req_lang = "hi" if has_hi else "en"
 
+    layout = _parse_print_layout_args()
     p_questions: List[Dict[str, Any]] = []
     answer_key: List[Dict[str, Any]] = []
     for idx, qd in enumerate(ordered_qs, start=1):
@@ -953,12 +1017,14 @@ def print_test_paper(test_id: int) -> Any:
         summary={},
         questions=p_questions,
         answer_key=answer_key,
+        answer_key_bands=_chunk_answer_key_bands(answer_key, per_col=layout["ak_rows"], cols_per_band=5),
+        **layout,
     )
 
 
 @mocktest_bp.route("/result/<attempt_uid>/print")
 def print_attempt_paper(attempt_uid: str) -> Any:
-    """Student/Guest/Admin color-coded self-evaluation attempted paper PDF + separate Answer Key page."""
+    """Student/Guest/Admin color-coded self-evaluation attempted paper PDF + column-wise Answer Key page."""
     actor, deny = _require_authenticated_user()
     if deny:
         return deny
@@ -1043,6 +1109,7 @@ def print_attempt_paper(attempt_uid: str) -> Any:
         finally:
             ec.close()
 
+    layout = _parse_print_layout_args()
     p_questions: List[Dict[str, Any]] = []
     answer_key: List[Dict[str, Any]] = []
     for idx, qr in enumerate(review_qs, start=1):
@@ -1081,6 +1148,8 @@ def print_attempt_paper(attempt_uid: str) -> Any:
         summary=summary,
         questions=p_questions,
         answer_key=answer_key,
+        answer_key_bands=_chunk_answer_key_bands(answer_key, per_col=layout["ak_rows"], cols_per_band=5),
+        **layout,
     )
 
 

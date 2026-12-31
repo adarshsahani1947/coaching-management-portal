@@ -168,13 +168,21 @@
     .p-leg-actual { background: #dbeafe; border-color: #0284c7; color: #0c4a6e; }
     .p-leg-unatt { background: #fef3c7; border-color: #d97706; color: #78350f; }
 
-    /* Ultra-Compact 2-Column Body */
+    /* Configurable 2-Column / 1-Column Body */
     .p-cols {
       column-count: 2;
       column-gap: 4.5mm;
       column-rule: 0.45pt solid #94a3b8;
+      column-fill: auto;
       font-size: 7.45pt;
       line-height: 1.24;
+    }
+    body.cols-1 .p-cols {
+      column-count: 1;
+      column-rule: none;
+    }
+    body.cols-2.is-balance-cols .p-cols {
+      column-fill: balance;
     }
     body.is-standard .p-cols {
       font-size: 8.6pt;
@@ -186,6 +194,23 @@
       margin-bottom: 4.8pt;
       padding-bottom: 2.5pt;
       border-bottom: 0.25pt dotted #cbd5e1;
+    }
+    /* Split-Questions Mode: allow the last question of a column to break cleanly
+       between options/rows so the entire column height is used with no large gaps. */
+    body.is-split-qs .pq-item {
+      break-inside: auto;
+      page-break-inside: auto;
+    }
+    body.is-split-qs .pq-stem {
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+    body.is-split-qs .pq-opt,
+    body.is-split-qs .pq-fig,
+    body.is-split-qs .pq-tbl tr,
+    body.is-split-qs .pq-passage {
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
     .pq-stem {
       margin: 0 0 2pt;
@@ -233,9 +258,25 @@
     .pq-tbl.is-headerless { width: auto; min-width: 34mm; }
     .pq-tbl.is-headerless td { text-align: center; font-weight: 700; min-width: 9mm; padding: 2pt 4pt; }
 
-    /* Compact Figures */
-    .pq-fig { margin: 2pt 0; text-align: left; }
-    .pq-fig img { max-width: 100%; max-height: 26mm; object-fit: contain; border: 0.35pt solid #cbd5e1; background: #fff; padding: 1pt; }
+    /* Centered & Crisp Compact Figures */
+    .pq-fig {
+      margin: 2.5pt 0;
+      text-align: center;
+      background: #fff;
+      border: 0.35pt solid #cbd5e1;
+      border-radius: 2pt;
+      padding: 2pt;
+    }
+    .pq-fig img {
+      max-width: 100%;
+      max-height: 28mm;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      display: block;
+      margin: 0 auto;
+    }
+    body.cols-1 .pq-fig img { max-height: 38mm; }
 
     /* Adaptive Option Grid (4-col / 2-col / 1-col) */
     .pq-opts { display: grid; gap: 1.5pt 3pt; margin-top: 1.2pt; }
@@ -250,19 +291,33 @@
       border-radius: 2pt;
       border: 0.45pt solid transparent;
       word-break: break-word;
+      min-width: 0;
     }
     .pq-opt.has-img {
       flex-direction: column;
-      border-color: #e2e8f0;
-      padding: 2pt;
+      align-items: stretch;
+      border-color: #cbd5e1;
+      padding: 2.2pt;
       background: #fff;
     }
+    .pq-opt-img-box {
+      width: 100%;
+      height: 18mm;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 1.5pt;
+      overflow: hidden;
+    }
+    body.cols-1 .pq-opt-img-box { height: 22mm; }
     .pq-opt-img {
-      max-height: 18mm;
+      max-height: 100%;
       max-width: 100%;
+      width: auto;
+      height: auto;
       object-fit: contain;
       display: block;
-      margin: 1pt auto 0;
+      margin: 0 auto;
     }
     .pq-opt-key {
       display: inline-flex;
@@ -313,7 +368,7 @@
     }
     .opt-unattempted-correct .pq-opt-key { background: #d97706; color: #fff; border-color: #d97706; }
 
-    /* Separate Final Page — Compact Answer Key */
+    /* Separate Final Page — Column-Wise Answer Key (1-10, 11-20, 21-30, ...) */
     .p-answer-key-page {
       break-before: page;
       page-break-before: always;
@@ -329,27 +384,54 @@
       align-items: center;
       gap: 8pt;
     }
-    .p-ak-grid {
+    .p-ak-band {
       display: grid;
-      grid-template-columns: repeat(6, minmax(0, 1fr));
-      gap: 3pt;
-      font-size: 6.8pt;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 3.5mm;
+      margin-bottom: 4.5mm;
+      align-items: start;
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
-    .p-ak-cell {
+    .p-ak-col-tbl {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 6.9pt;
+      table-layout: fixed;
+    }
+    .p-ak-col-tbl th {
+      background: #0f172a;
+      color: #fff;
+      font-weight: 800;
+      font-size: 6.6pt;
+      padding: 2.2pt 2pt;
+      border: 0.5pt solid #0f172a;
+      text-align: center;
+    }
+    .p-ak-col-tbl td {
       border: 0.45pt solid #94a3b8;
-      border-radius: 1.5pt;
-      padding: 2pt 3.5pt;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 2pt;
+      padding: 2pt 2.5pt;
+      vertical-align: middle;
+      text-align: center;
     }
-    .p-ak-cell.is-correct { background: #dcfce7; border-color: #15803d; }
-    .p-ak-cell.is-incorrect { background: #fee2e2; border-color: #dc2626; }
-    .p-ak-cell.is-unattempted { background: #fef9c3; border-color: #ca8a04; }
-    .p-ak-q { font-weight: 800; color: #0f172a; }
-    .p-ak-a { font-weight: 800; color: #0f172a; }
-    .p-ak-you { font-size: 5.9pt; color: #475569; }
+    .p-ak-col-tbl td.p-ak-q {
+      font-weight: 800;
+      color: #0f172a;
+      width: 28%;
+      background: #f8fafc;
+    }
+    .p-ak-col-tbl td.p-ak-a {
+      font-weight: 900;
+      color: #0f172a;
+    }
+    .p-ak-col-tbl td.p-ak-you {
+      font-size: 5.9pt;
+      color: #334155;
+      width: 36%;
+    }
+    .p-ak-col-tbl tr.is-correct td { background: #dcfce7; border-color: #15803d; }
+    .p-ak-col-tbl tr.is-incorrect td { background: #fee2e2; border-color: #dc2626; }
+    .p-ak-col-tbl tr.is-unattempted td { background: #fef9c3; border-color: #ca8a04; }
 
     .p-foot-note {
       margin-top: 6pt;
@@ -375,7 +457,7 @@
     }
   </style>
 </head>
-<body>
+<body class="cols-{{ print_cols|default('2') }} {{ 'is-standard' if print_density == 'standard' else '' }} {{ 'is-split-qs' if print_split is not defined or print_split else '' }} {{ 'is-balance-cols' if print_balance else '' }}">
   <div class="p-toolbar no-print">
     <div class="p-toolbar-grp">
       <strong>{{ cfg.INSTITUTE_NAME }}</strong> — {{ test_meta.title }}
@@ -383,11 +465,15 @@
     </div>
     <div class="p-toolbar-grp">
       {% set base_url = request.path %}
-      <a class="p-tbtn {{ 'is-active' if print_lang == 'hi' else '' }}" href="{{ base_url }}?lang=hi">हिन्दी</a>
-      <a class="p-tbtn {{ 'is-active' if print_lang == 'en' else '' }}" href="{{ base_url }}?lang=en">English</a>
-      <a class="p-tbtn {{ 'is-active' if print_lang == 'bilingual' else '' }}" href="{{ base_url }}?lang=bilingual">EN+हिं</a>
-      <button type="button" class="p-tbtn is-active" id="pDensityCompact">Compact (Paper-Saving)</button>
-      <button type="button" class="p-tbtn" id="pDensityStd">Standard</button>
+      <a class="p-tbtn p-lang-link {{ 'is-active' if print_lang == 'hi' else '' }}" data-lang="hi" href="{{ base_url }}?lang=hi&amp;cols={{ print_cols|default('2') }}&amp;density={{ print_density|default('compact') }}&amp;split={{ '1' if (print_split is not defined or print_split) else '0' }}&amp;balance={{ '1' if print_balance else '0' }}&amp;ak_rows={{ ak_rows|default(10) }}">हिन्दी</a>
+      <a class="p-tbtn p-lang-link {{ 'is-active' if print_lang == 'en' else '' }}" data-lang="en" href="{{ base_url }}?lang=en&amp;cols={{ print_cols|default('2') }}&amp;density={{ print_density|default('compact') }}&amp;split={{ '1' if (print_split is not defined or print_split) else '0' }}&amp;balance={{ '1' if print_balance else '0' }}&amp;ak_rows={{ ak_rows|default(10) }}">English</a>
+      <a class="p-tbtn p-lang-link {{ 'is-active' if print_lang == 'bilingual' else '' }}" data-lang="bilingual" href="{{ base_url }}?lang=bilingual&amp;cols={{ print_cols|default('2') }}&amp;density={{ print_density|default('compact') }}&amp;split={{ '1' if (print_split is not defined or print_split) else '0' }}&amp;balance={{ '1' if print_balance else '0' }}&amp;ak_rows={{ ak_rows|default(10) }}">EN+हिं</a>
+      <button type="button" class="p-tbtn {{ 'is-active' if (print_cols|default('2')) == '2' else '' }}" id="pCols2">2 Columns</button>
+      <button type="button" class="p-tbtn {{ 'is-active' if print_cols == '1' else '' }}" id="pCols1">1 Column</button>
+      <button type="button" class="p-tbtn {{ 'is-active' if (print_split is not defined or print_split) else '' }}" id="pSplitToggle" title="Allow the last question in a column to split cleanly between options to use the whole page">Split Last Qs</button>
+      <button type="button" class="p-tbtn {{ 'is-active' if print_balance else '' }}" id="pBalanceToggle" title="Balance column heights evenly on the last page">Balance Last Page</button>
+      <button type="button" class="p-tbtn {{ 'is-active' if print_density != 'standard' else '' }}" id="pDensityCompact">Compact</button>
+      <button type="button" class="p-tbtn {{ 'is-active' if print_density == 'standard' else '' }}" id="pDensityStd">Standard</button>
       <button type="button" class="p-tbtn p-tbtn-print" id="pPrintBtn">🖨️ Print / Save PDF</button>
     </div>
   </div>
@@ -511,7 +597,7 @@
                 {% endif %}
               </span>
               {% if o.image_url %}
-                <img class="pq-opt-img" src="{{ o.image_url }}" alt="Option {{ o.option_key }}" />
+                <div class="pq-opt-img-box"><img class="pq-opt-img" src="{{ o.image_url }}" alt="Option {{ o.option_key }}" /></div>
               {% endif %}
             </div>
             {% endfor %}
@@ -520,7 +606,7 @@
         {% endfor %}
       </main>
 
-      <!-- Separate Final Page: Compact Answer Key -->
+      <!-- Separate Final Page: Column-Wise Answer Key (1-10, 11-20, 21-30, ...) -->
       <section class="p-answer-key-page">
         <div class="p-ak-head">
           <div style="display:flex;align-items:center;gap:6pt;">
@@ -529,7 +615,7 @@
             {% endif %}
             <div>
               <div style="font-size:10pt;font-weight:900;">ANSWER KEY — {{ test_meta.title }}</div>
-              <div style="font-size:6.8pt;color:#334155;">{{ cfg.INSTITUTE_FULL_NAME }} &bull; {{ questions|length }} Questions{% if mode == 'student_attempt' %} &bull; Candidate: {{ attempt_meta.candidate_name }} (Score: {{ summary.total_score }}/{{ summary.max_marks|int }}){% endif %}</div>
+              <div style="font-size:6.8pt;color:#334155;">{{ cfg.INSTITUTE_FULL_NAME }} &bull; {{ questions|length }} Questions &bull; Column-wise ({{ ak_rows|default(10) }} per column){% if mode == 'student_attempt' %} &bull; Candidate: {{ attempt_meta.candidate_name }} (Score: {{ summary.total_score }}/{{ summary.max_marks|int }}){% endif %}</div>
             </div>
           </div>
           {% if mode == 'student_attempt' %}
@@ -541,20 +627,44 @@
           {% endif %}
         </div>
 
-        <div class="p-ak-grid">
-          {% for ak in answer_key %}
-          <div class="p-ak-cell {% if mode == 'student_attempt' %}is-{{ ak.eval_state }}{% endif %}">
-            <span class="p-ak-q">{{ ak.q_no }}.</span>
-            <span class="p-ak-a">{{ ak.key }}</span>
-            {% if mode == 'student_attempt' %}
-              <span class="p-ak-you">({{ ak.you or '–' }} {{ '✓' if ak.eval_state == 'correct' else ('✗' if ak.eval_state == 'incorrect' else '') }})</span>
-            {% endif %}
+        {% if answer_key_bands %}
+          {% for band in answer_key_bands %}
+          <div class="p-ak-band">
+            {% for col in band %}
+            <table class="p-ak-col-tbl">
+              <thead>
+                <tr>
+                  <th colspan="{{ 3 if mode == 'student_attempt' else 2 }}">Q {{ col.label }}</th>
+                </tr>
+                <tr>
+                  <th style="width:28%;background:#334155;">Q</th>
+                  <th style="background:#334155;">Ans</th>
+                  {% if mode == 'student_attempt' %}
+                  <th style="width:36%;background:#334155;">You</th>
+                  {% endif %}
+                </tr>
+              </thead>
+              <tbody>
+                {% for ak in col['items'] %}
+                <tr class="{% if mode == 'student_attempt' %}is-{{ ak.eval_state }}{% endif %}">
+                  <td class="p-ak-q">{{ ak.q_no }}</td>
+                  <td class="p-ak-a">{{ ak.key }}</td>
+                  {% if mode == 'student_attempt' %}
+                  <td class="p-ak-you">{{ ak.you or '–' }} {{ '✓' if ak.eval_state == 'correct' else ('✗' if ak.eval_state == 'incorrect' else '') }}</td>
+                  {% endif %}
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            {% endfor %}
           </div>
           {% endfor %}
-        </div>
+        {% else %}
+          <p style="font-size:7.5pt;color:#475569;">No questions available.</p>
+        {% endif %}
 
-        <div class="p-foot-note">
-          Generated from database by {{ cfg.INSTITUTE_FULL_NAME }} &bull; {{ cfg.SUITE_NAME }} &bull; Paper-saving 2-column print format.
+        <div class="p-foot-note" id="pFootNote">
+          Generated from database by {{ cfg.INSTITUTE_FULL_NAME }} &bull; {{ cfg.SUITE_NAME }} &bull; <span id="pFootLayoutLabel">{{ '1-column' if print_cols == '1' else '2-column' }}</span> print format &bull; Column-wise Answer Key (1–{{ ak_rows|default(10) }}, {{ (ak_rows|default(10)) + 1 }}–{{ (ak_rows|default(10)) * 2 }}, …).
         </div>
       </section>
     </div>
@@ -567,18 +677,72 @@
       if (btnP) btnP.addEventListener('click', function () { window.print(); });
       var bC = document.getElementById('pDensityCompact');
       var bS = document.getElementById('pDensityStd');
+      var bCol2 = document.getElementById('pCols2');
+      var bCol1 = document.getElementById('pCols1');
+      var bSplit = document.getElementById('pSplitToggle');
+      var bBal = document.getElementById('pBalanceToggle');
+      var footLbl = document.getElementById('pFootLayoutLabel');
+      var akRows = {{ ak_rows|default(10)|int }};
+
+      function syncLangLinks() {
+        var cols = document.body.classList.contains('cols-1') ? '1' : '2';
+        var density = document.body.classList.contains('is-standard') ? 'standard' : 'compact';
+        var split = document.body.classList.contains('is-split-qs') ? '1' : '0';
+        var bal = document.body.classList.contains('is-balance-cols') ? '1' : '0';
+        if (footLbl) footLbl.textContent = cols === '1' ? '1-column' : '2-column';
+        document.querySelectorAll('.p-lang-link').forEach(function (a) {
+          var l = a.getAttribute('data-lang') || 'en';
+          var path = a.getAttribute('href').split('?')[0];
+          a.setAttribute('href', path + '?lang=' + encodeURIComponent(l) + '&cols=' + cols + '&density=' + density + '&split=' + split + '&balance=' + bal + '&ak_rows=' + akRows);
+        });
+      }
+
       if (bC && bS) {
         bC.addEventListener('click', function () {
           document.body.classList.remove('is-standard');
           bC.classList.add('is-active');
           bS.classList.remove('is-active');
+          syncLangLinks();
         });
         bS.addEventListener('click', function () {
           document.body.classList.add('is-standard');
           bS.classList.add('is-active');
           bC.classList.remove('is-active');
+          syncLangLinks();
         });
       }
+      if (bCol2 && bCol1) {
+        bCol2.addEventListener('click', function () {
+          document.body.classList.add('cols-2');
+          document.body.classList.remove('cols-1');
+          bCol2.classList.add('is-active');
+          bCol1.classList.remove('is-active');
+          syncLangLinks();
+        });
+        bCol1.addEventListener('click', function () {
+          document.body.classList.add('cols-1');
+          document.body.classList.remove('cols-2');
+          bCol1.classList.add('is-active');
+          bCol2.classList.remove('is-active');
+          syncLangLinks();
+        });
+      }
+      if (bSplit) {
+        bSplit.addEventListener('click', function () {
+          var on = document.body.classList.toggle('is-split-qs');
+          bSplit.classList.toggle('is-active', on);
+          syncLangLinks();
+        });
+      }
+      if (bBal) {
+        bBal.addEventListener('click', function () {
+          var on = document.body.classList.toggle('is-balance-cols');
+          bBal.classList.toggle('is-active', on);
+          syncLangLinks();
+        });
+      }
+      syncLangLinks();
+
       if (window.CMPMath && typeof window.CMPMath.renderToHtml === 'function') {
         document.querySelectorAll('.pq-math').forEach(function (el) {
           var raw = el.textContent || '';

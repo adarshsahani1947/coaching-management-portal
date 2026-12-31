@@ -225,6 +225,10 @@ def paper_pdf(exam_id: int) -> Any:
     cols = (request.args.get("cols") or "auto").strip().lower()
     if cols not in ("auto", "1", "2"):
         cols = "auto"
+    raw_split = (request.args.get("split") or "1").strip().lower()
+    split_qs = raw_split not in ("0", "false", "no", "off")
+    ak_rows_raw = request.args.get("ak_rows", type=int)
+    ak_rows = max(5, min(25, int(ak_rows_raw))) if ak_rows_raw else 10
     want_key = request.args.get("answer_key") in ("1", "true", "yes")
     exam = get_exam_with_questions(exam_id, tenant_id=get_active_tenant_id(), include_answers=is_staff and want_key)
     if not exam or (not is_staff and str(exam.get("status") or "").lower() != "published"):
@@ -235,6 +239,8 @@ def paper_pdf(exam_id: int) -> Any:
         institute_name=str(cfg.get("INSTITUTE_FULL_NAME") or cfg.get("INSTITUTE_NAME") or "AS Institute"),
         language_mode=lang_mode,
         columns=cols,
+        split_questions=split_qs,
+        answer_key_rows=ak_rows,
         include_answer_key=want_key,
         allow_answer_key=is_staff,
     )

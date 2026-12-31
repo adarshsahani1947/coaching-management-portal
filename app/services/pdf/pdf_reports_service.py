@@ -337,13 +337,15 @@ def build_question_paper_pdf(test: Dict[str, Any], questions: Sequence[Dict[str,
             story.append(Paragraph(safe_pdf_text(q_hi), st["ASMuted"]))
         opts = q.get("options") or []
         if isinstance(opts, list):
-            for o in opts:
+            for o_idx, o in enumerate(opts, start=1):
                 if isinstance(o, dict):
-                    ok = o.get("option_key") or o.get("key") or ""
+                    raw_ok = str(o.get("option_key") or o.get("key") or "").strip().upper().strip("()[]{}.:- ")
+                    ok = chr(64 + int(raw_ok)) if (raw_ok.isdigit() and 1 <= int(raw_ok) <= 26) else (raw_ok or chr(64 + o_idx))
                     ot = o.get("option_text_en") or o.get("text_en") or o.get("text") or ""
                     story.append(Paragraph(f"&nbsp;&nbsp;&nbsp;({safe_pdf_text(ok)}) {safe_pdf_text(ot)}", st["ASCell"]))
                 else:
-                    story.append(Paragraph(f"&nbsp;&nbsp;&nbsp;• {safe_pdf_text(o)}", st["ASCell"]))
+                    ok = chr(64 + o_idx) if o_idx <= 26 else f"OPT{o_idx}"
+                    story.append(Paragraph(f"&nbsp;&nbsp;&nbsp;({ok}) {safe_pdf_text(o)}", st["ASCell"]))
         story.append(Spacer(1, 2.5 * mm))
     return _render_pdf(story, doc_title="Examination Question Paper", cfg=cfg, ref_no=f"QP-{test.get('id', '')}", base_dir=base_dir)
 

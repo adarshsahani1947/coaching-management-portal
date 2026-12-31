@@ -114,17 +114,32 @@
     return html;
   }
 
-  function renderOptionFigure(q, optKey, lang) {
+  function optionLetter(rawKey, idx) {
+    var s = String(rawKey == null ? '' : rawKey).trim().toUpperCase().replace(/^[\(\[\{\.\:\-\s]+|[\)\]\}\.\:\-\s]+$/g, '');
+    if (/^\d+$/.test(s)) {
+      var num = parseInt(s, 10);
+      if (num >= 1 && num <= 26) return String.fromCharCode(64 + num);
+    }
+    if (s) return s.slice(0, 8);
+    var i = Number(idx || 0);
+    return (i >= 0 && i < 26) ? String.fromCharCode(65 + i) : ('OPT' + (i + 1));
+  }
+
+  function renderOptionFigure(q, optKey, lang, optIdx) {
     var figs = Array.isArray(q && q.figures) ? q.figures : [];
     var keyUpper = String(optKey || '').toUpperCase();
+    var dispKey = optionLetter(optKey, optIdx);
     var match = figs.filter(function (f) {
-      return figureRole(f) === 'option' && String(f.option_key || '').toUpperCase() === keyUpper;
+      return figureRole(f) === 'option' && (
+        String(f.option_key || '').toUpperCase() === keyUpper ||
+        optionLetter(f.option_key, -1) === dispKey
+      );
     });
     if (!match.length) return '';
     return match.map(function (f) {
       var src = figureSrc(f);
       if (!src) return '';
-      return renderFigureCard(src, f.alt_text || ('Option ' + keyUpper + ' figure'), figureCaption(f, lang), 'cbt-opt-fig');
+      return renderFigureCard(src, f.alt_text || ('Option ' + dispKey + ' figure'), figureCaption(f, lang), 'cbt-opt-fig');
     }).join('');
   }
 
@@ -378,6 +393,7 @@
     renderTablesHtml: renderTablesHtml,
     renderQuestionFigures: renderQuestionFigures,
     renderOptionFigure: renderOptionFigure,
+    optionLetter: optionLetter,
     openImageLightbox: openImageLightbox,
     openSyllabusModal: openSyllabusModal,
     initCatalogFilter: initCatalogFilter,

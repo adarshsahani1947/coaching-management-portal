@@ -249,7 +249,7 @@
     <div>
       <h2 style="margin:0;font-size:1.08rem;">🤖 AI PDF-to-JSON / HTML Master Prompt (ChatGPT / Gemini / Claude)</h2>
       <p style="margin:3px 0 0;color:var(--as-muted);font-size:0.86rem;">
-        Upload any offline PDF test paper to ChatGPT, Gemini, or Claude along with this prompt. It converts every question (including Match-the-Following tables, passages &amp; LaTeX math) into a ready-to-upload file — preserving PDF explanations verbatim and tagging generated explanations with <strong><code>[AI Generated]</code></strong>.
+        Upload any offline PDF test paper to ChatGPT, Gemini, or Claude along with this prompt. It converts every question (redrawing diagrams as crisp SVGs first, falling back to properly aligned cropped screenshots only when needed, using A/B/C/D options, tables, passages &amp; LaTeX math) — preserving PDF explanations verbatim and tagging generated explanations with <strong><code>[AI Generated]</code></strong>.
       </p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -926,18 +926,19 @@ function buildMasterPrompt() {
     {
       "question_type": "single_mcq",
       "subject": "Reasoning",
-      "topic": "Mirror Image / Figure Series",
+      "topic": "Embedded Figure / Mirror Image / Figure Series",
       "difficulty": "medium",
       "pos_marks": ${posStr},
       "neg_marks": ${negStr},
       "question_text_en": "Select the correct mirror image of the given figure along XY:",
       "question_text_hi": "XY रेखा पर दी गई आकृति का सही दर्पण प्रतिबिंब चुनिए:",
-      "image_url": "ONLY_THE_PROMPT_FIGURE_URL_OR_DATA_URI",
+      "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' preserveAspectRatio='xMidYMid meet'>...</svg>",
+      "image_url": "ONLY_IF_SVG_REDRAW_IS_IMPOSSIBLE_data:image/png;base64,...",
       "options": [
-        { "option_key": "A", "option_text_en": "", "option_text_hi": "", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'>...</svg>", "is_correct": false },
-        { "option_key": "B", "option_text_en": "", "option_text_hi": "", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'>...</svg>", "is_correct": true },
-        { "option_key": "C", "option_text_en": "", "option_text_hi": "", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'>...</svg>", "is_correct": false },
-        { "option_key": "D", "option_text_en": "", "option_text_hi": "", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'>...</svg>", "is_correct": false }
+        { "option_key": "A", "option_text_en": "", "option_text_hi": "", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' preserveAspectRatio='xMidYMid meet'>...</svg>", "is_correct": false },
+        { "option_key": "B", "option_text_en": "", "option_text_hi": "", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' preserveAspectRatio='xMidYMid meet'>...</svg>", "is_correct": true },
+        { "option_key": "C", "option_text_en": "", "option_text_hi": "", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' preserveAspectRatio='xMidYMid meet'>...</svg>", "is_correct": false },
+        { "option_key": "D", "option_text_en": "", "option_text_hi": "", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' preserveAspectRatio='xMidYMid meet'>...</svg>", "is_correct": false }
       ],
       "explanation_source": "ai_generated",
       "explanation_ai_generated": true,
@@ -974,14 +975,22 @@ CRITICAL EXTRACTION RULES:
    - If a reasoning grid/matrix has NO column headers (just rows/columns of numbers, letters, or symbols), set "headers": [], "hide_headers": true, and place all grid cells inside "rows".
    - Keep the matching code choices (e.g. "(i)-d, (ii)-a, (iii)-b, (iv)-c") inside "options".
 4. PASSAGES, PARAGRAPHS, ESSAYS & SEATING PUZZLES: When a question or group shares an Unseen Passage, Comprehension Paragraph, Essay, Case Study, DI set, or Seating Arrangement puzzle, copy the FULL exact text into "passage_en" / "passage_hi" (or "passage_text" using " ||| " between EN and HI) onto every linked question.
-5. IMAGES, FIGURES & PER-OPTION DIAGRAMS (CRITICAL FOR REASONING — MIRROR, PAPER FOLDING, VENN, SERIES, EMBEDDED FIGURES):
-   - NEVER bundle options (A), (B), (C), (D) inside a single question screenshot!
-   - Put ONLY the problem/stem figure (without options A–D and without cropping in the next question's text!) in "image_url" (or "images").
-   - Put EACH option's individual visual figure inside its own option object using "image_url": "data:image/png;base64,..." OR a clean crisp inline "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'>...</svg>". That lets the CBT display options A, B, C, D in a crisp 2×2 clickable grid!
+5. DIAGRAMS, FIGURES & SCREENSHOTS (ANALYZE PDF FIRST → REDRAW CRISP SVG → FALLBACK ADJUSTED SCREENSHOT):
+   - STEP A — ALWAYS analyze every diagram/figure in the PDF first and REDRAW it as a fresh, razor-sharp, self-contained inline SVG (\`"svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' preserveAspectRatio='xMidYMid meet'>...</svg>"\`) whenever it can be represented cleanly with vector geometry (embedded figures, mirror/water images, paper folding/cutting, Venn diagrams, dice/cubes, series, clocks, direction paths, angles/triangles/circles, bar/pie/line charts, graphs, flowcharts, schematics, etc.).
+   - SVG ALIGNMENT & CLARITY STANDARDS:
+     * Fit the artwork tightly and symmetrically inside the \`viewBox\` with uniform ~5–8% padding on all four sides (NO big blank whitespace, NO off-center shift!).
+     * Use crisp uniform lines (\`stroke='#0f172a'\`, \`stroke-width='2'\`, \`fill='none'\` unless shaded/filled in the PDF) and preserve exact angles, intersections, dots, shading, arrows, and text labels.
+     * Give ALL four option diagrams (A, B, C, D) the exact same square \`viewBox='0 0 120 120'\` with centered artwork and \`preserveAspectRatio='xMidYMid meet'\` so the 2×2 grid looks perfectly aligned.
+     * Never include \`<script>\`, \`<foreignObject>\`, or external URLs inside SVG.
+   - STEP B — FALLBACK TO CROPPED SCREENSHOT ONLY WHEN SVG REDRAWING IS NOT POSSIBLE (e.g., real photographs, detailed geographic maps, textured/halftone scans, complex shaded illustrations):
+     * Tightly crop to the exact bounding box of ONLY that figure — zero extra blank margin, zero offset, zero neighbor text, zero question number/option label baked inside the image, zero borders from adjacent options.
+     * Deskew/straighten, boost contrast onto a clean white background, center the figure with balanced ~4–6% white margin on all four sides, normalize A/B/C/D option crops to the exact same canvas aspect ratio, and encode as \`"image_url": "data:image/png;base64,..."\`.
+   - STRICT SEPARATION: NEVER bundle options A, B, C, D inside the question/stem screenshot! Put ONLY the problem/stem figure on the question (\`"svg"\` preferred, or fallback \`"image_url"\` / \`"images"\`), and put EACH option's individual visual figure inside its own option object (\`"svg"\` preferred, or fallback \`"image_url"\`).
 6. MATHEMATICAL EXPRESSIONS: Wrap LaTeX math inside $...$ (e.g. "$\\sqrt{x^2 + 1}$", "$\\frac{a}{b}$") and set "math_enabled": true.
-7. ANSWER OPTIONS & ANSWERS RULE:
-   - Include all options (A, B, C, D — or E if present) and mark the correct option(s) with "is_correct": true ("question_type": "multi_mcq" only if multiple options are correct).
-   - CASE A — PDF CONTAINS THE ANSWER: Keep the PDF's answer verbatim and set "answer_source": "pdf", "answer_ai_generated": false.
+7. ANSWER OPTIONS & ANSWERS RULE (STRICTLY A, B, C, D... — NEVER 1, 2, 3, 4):
+   - Always use uppercase letter keys \`"option_key": "A", "B", "C", "D"\` (and \`"E"\` if present) — NEVER numeric keys \`"1", "2", "3", "4"\`, even if the PDF prints (1), (2), (3), (4) or (a), (b), (c), (d).
+   - Mark the correct option(s) with "is_correct": true ("question_type": "multi_mcq" only if multiple options are correct).
+   - CASE A — PDF CONTAINS THE ANSWER: Keep the PDF's answer verbatim (mapped to letter A/B/C/D) and set "answer_source": "pdf", "answer_ai_generated": false.
    - CASE B — PDF DOES NOT CONTAIN THE ANSWER: Solve and provide the best correct answer yourself, set "answer_source": "ai_generated", "answer_ai_generated": true, and add "AI Generated" to "tags".
 8. EXPLANATION RULE (VERY IMPORTANT — FOLLOW STRICTLY):
    - CASE A — PDF HAS AN EXPLANATION / SOLUTION: Copy/adapt it faithfully from the PDF without altering facts, and set:

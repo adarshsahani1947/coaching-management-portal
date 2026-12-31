@@ -146,7 +146,8 @@
         (Array.isArray(q.options) && q.options.length ? (
           '<div style="margin-top:8px;"><div style="font-size:0.78rem;font-weight:700;margin-bottom:4px;">Options (EN / HI)</div>' +
           q.options.map(function (o, oi) {
-            var ok = String(o.option_key || o.key || String.fromCharCode(65 + oi)).toUpperCase();
+            var rawK = String(o.option_key || o.key || String.fromCharCode(65 + oi)).trim().toUpperCase().replace(/^[\(\[\{\.\:\-\s]+|[\)\]\}\.\:\-\s]+$/g, '');
+            var ok = (/^\d+$/.test(rawK) && Number(rawK) >= 1 && Number(rawK) <= 26) ? String.fromCharCode(64 + Number(rawK)) : rawK;
             return '<div class="mt-opt-edit-grid">' +
               '<span class="cmp-badge">' + esc(ok) + '</span>' +
               '<input class="cmp-input" placeholder="Option ' + esc(ok) + ' (EN)" data-qe-opt-en="' + idx + ':' + oi + '" value="' + esc(o.option_text_en || o.text_en || '') + '" />' +

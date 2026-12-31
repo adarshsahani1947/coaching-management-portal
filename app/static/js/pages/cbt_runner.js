@@ -26,6 +26,11 @@
     renderTablesHtml: function () { return ''; },
     renderQuestionFigures: function () { return ''; },
     renderOptionFigure: function () { return ''; },
+    optionLetter: function (k, i) {
+      var s = String(k == null ? '' : k).trim().toUpperCase().replace(/^[\(\[\{\.\:\-\s]+|[\)\]\}\.\:\-\s]+$/g, '');
+      if (/^\d+$/.test(s)) { var n = parseInt(s, 10); if (n >= 1 && n <= 26) return String.fromCharCode(64 + n); }
+      return s ? s.slice(0, 8) : String.fromCharCode(65 + (i || 0));
+    },
   };
 
   var ATTEMPT_UID = STATE.attempt_uid;
@@ -542,16 +547,19 @@
       palSecBanner.textContent = secObj ? secTitle(secObj) : (q.subject || 'Test');
     }
 
-    // Numbered Option Cards (1., 2., 3., 4.) with zoomable option figures
+    // Lettered Option Cards (A., B., C., D.) with aligned zoomable option figures
     var qOptionsEl = document.getElementById('cbtQOptions');
     if (qOptionsEl) {
       qOptionsEl.innerHTML = '';
-      var hasOptImgs = (q.options || []).some(function (opt) {
-        return !!(opt.image_url || C.renderOptionFigure(q, opt.option_key, activeLang));
+      var hasOptImgs = (q.options || []).some(function (opt, oIdx) {
+        return !!(opt.image_url || C.renderOptionFigure(q, opt.option_key, activeLang, oIdx));
       });
       qOptionsEl.classList.toggle('cbt-opts-img-grid', hasOptImgs);
       var inputType = q.question_type === 'multi_mcq' ? 'checkbox' : 'radio';
       (q.options || []).forEach(function (opt, oIdx) {
+        var optLbl = (typeof C.optionLetter === 'function')
+          ? C.optionLetter(opt.option_key, oIdx)
+          : (String(opt.option_key || '').trim().toUpperCase() || String.fromCharCode(65 + oIdx));
         var isSel = (entry.selected_options || []).indexOf(opt.option_key) !== -1;
         var label = document.createElement('label');
         label.className = 'cbt-opt cbt-opt-card' + (isSel ? ' is-selected' : '');
@@ -580,29 +588,35 @@
 
         var numBadge = document.createElement('span');
         numBadge.className = 'cbt-opt-num';
-        numBadge.textContent = (oIdx + 1) + '.';
+        numBadge.textContent = optLbl + '.';
 
         var body = document.createElement('div');
         body.className = 'cbt-opt-body';
         var txt = (activeLang === 'hi' && opt.option_text_hi) ? opt.option_text_hi : (opt.option_text_en || opt.option_text_hi || '');
         if (txt) {
           var span = document.createElement('span');
+          span.className = 'cbt-opt-text';
           span.innerHTML = C.renderRich(txt, q.math_enabled);
           span.style.fontSize = (qFontScale * 0.96) + 'rem';
           body.appendChild(span);
         }
-        var relFig = C.renderOptionFigure(q, opt.option_key, activeLang);
+        var relFig = C.renderOptionFigure(q, opt.option_key, activeLang, oIdx);
         if (relFig) {
+          label.classList.add('has-opt-fig');
           var fwrap = document.createElement('div');
+          fwrap.className = 'cbt-opt-fig-wrap';
           fwrap.innerHTML = relFig;
           body.appendChild(fwrap);
         } else if (opt.image_url) {
           var safeImg = C.safeUrl(opt.image_url);
           if (safeImg) {
-            var owrap = document.createElement('div');
-            owrap.className = 'cbt-fig-frame cbt-opt-fig';
-            owrap.innerHTML = '<img class="cbt-qimg" src="' + C.esc(safeImg) + '" alt="Option ' + (oIdx + 1) + '" />' +
-              '<button type="button" class="cbt-fig-zoom-btn" data-zoom-src="' + C.esc(safeImg) + '" data-zoom-cap="Option ' + (oIdx + 1) + '" title="Expand">⤢</button>';
+            label.classList.add('has-opt-fig');
+            var owrap = document.createElement('figure');
+            owrap.className = 'cbt-opt-fig';
+            owrap.innerHTML = '<div class="cbt-fig-frame">' +
+              '<img class="cbt-qimg" src="' + C.esc(safeImg) + '" alt="Option ' + C.esc(optLbl) + '" loading="lazy" />' +
+              '<button type="button" class="cbt-fig-zoom-btn" data-zoom-src="' + C.esc(safeImg) + '" data-zoom-cap="Option ' + C.esc(optLbl) + '" aria-label="Zoom image" title="Expand">⤢</button>' +
+              '</div>';
             body.appendChild(owrap);
           }
         }

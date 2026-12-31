@@ -33,6 +33,66 @@ def sanitize_media_url(raw: Any) -> str:
     return ""
 
 
+def _svg_to_safe_data_uri(raw_svg: Any) -> str:
+    """Convert inline SVG markup into a safe base64 data URI (strips scripts, foreignObject, event handlers, external hrefs)."""
+    import base64
+    s = str(raw_svg or "").strip()
+    if not s or "<svg" not in s.lower():
+        return ""
+    s = _re.sub(r"<script\b[^>]*>.*?</script>", "", s, flags=_re.I | _re.S)
+    s = _re.sub(r"<foreignObject\b[^>]*>.*?</foreignObject>", "", s, flags=_re.I | _re.S)
+    s = _re.sub(r"\son[a-z]+\s*=\s*(['\"]).*?\1", "", s, flags=_re.I | _re.S)
+    s = _re.sub(r"\son[a-z]+\s*=\s*[^\s>]+", "", s, flags=_re.I)
+    s = _re.sub(r"\b(?:xlink:)?href\s*=\s*(['\"])\s*(?:javascript:|https?:|//).*?\1", "", s, flags=_re.I | _re.S)
+    s = _re.sub(r"javascript\s*:", "", s, flags=_re.I)
+    m_svg = _re.search(r"<svg\b[^>]*>", s, flags=_re.I)
+    if m_svg:
+        tag = m_svg.group(0)
+        new_tag = tag
+        if not _re.search(r"\bpreserveAspectRatio\s*=", new_tag, flags=_re.I):
+            new_tag = new_tag[:-1] + ' preserveAspectRatio="xMidYMid meet">'
+        has_w = bool(_re.search(r"\swidth\s*=", new_tag, flags=_re.I))
+        has_h = bool(_re.search(r"\sheight\s*=", new_tag, flags=_re.I))
+        if not (has_w and has_h):
+            m_vb = _re.search(r'viewBox\s*=\s*["\']?\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)', new_tag, flags=_re.I)
+            if m_vb:
+                vw, vh = float(m_vb.group(1) or 120), float(m_vb.group(2) or 120)
+                if vw > 0 and vh > 0:
+                    scale = max(1.0, 180.0 / max(vw, vh))
+                    iw, ih = int(round(vw * scale)), int(round(vh * scale))
+                    attrs = ("" if has_w else f' width="{iw}"') + ("" if has_h else f' height="{ih}"')
+                    new_tag = new_tag[:-1] + attrs + ">"
+        if new_tag != tag:
+            s = s[: m_svg.start()] + new_tag + s[m_svg.end() :]
+    encoded = base64.b64encode(s.encode("utf-8")).decode("ascii")
+    return f"data:image/svg+xml;base64,{encoded}"
+
+
+def _normalize_opt_key(raw_key: Any, idx: int = 1) -> str:
+    """Normalize option keys to uppercase letters (A, B, C, D...); converts numeric 1..26 -> A..Z."""
+    s = str(raw_key if raw_key is not None else "").strip().upper().strip("()[]{}.:- ")
+    if s.isdigit():
+        num = int(s)
+        if 1 <= num <= 26:
+            return chr(64 + num)
+    if s:
+        return s[:8]
+    return chr(64 + idx) if 1 <= idx <= 26 else f"OPT{idx}"
+
+
+def _resolve_media_url(raw_url: Any, *svg_candidates: Any) -> str:
+    raw_s = str(raw_url or "").strip()
+    if raw_s.lower().startswith("<svg"):
+        return _svg_to_safe_data_uri(raw_s)
+    safe = sanitize_media_url(raw_s)
+    if safe:
+        return safe
+    for cand in svg_candidates:
+        if cand and "<svg" in str(cand).lower():
+            return _svg_to_safe_data_uri(cand)
+    return ""
+
+
 REUSABLE_AI_PROMPT = """You are converting an uploaded competitive examination PDF question paper into clean, complete JSON for Coaching Management Portal.
 
 Return ONLY valid UTF-8 JSON (no markdown commentary outside the JSON block) matching this schema:
@@ -61,14 +121,15 @@ Return ONLY valid UTF-8 JSON (no markdown commentary outside the JSON block) mat
         "headers": ["सूची I", "सूची II"],
         "rows": [["A. मद 1", "1. मिलान X"]]
       },
+      "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' preserveAspectRatio='xMidYMid meet'>...</svg>",
       "images": [
-        {"url": "data:image/png;base64,... OR https://...", "caption": "Figure caption if diagram/chart exists"}
+        {"svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' preserveAspectRatio='xMidYMid meet'>...</svg>", "url": "ONLY_IF_SVG_NOT_POSSIBLE_data:image/png;base64,...", "caption": "Figure caption if diagram/chart exists"}
       ],
       "options": [
-        {"key": "A", "text": "Option A", "text_en": "Option A", "text_hi": "विकल्प A", "is_correct": false},
-        {"key": "B", "text": "Option B", "text_en": "Option B", "text_hi": "विकल्प B", "is_correct": true},
-        {"key": "C", "text": "Option C", "text_en": "Option C", "text_hi": "विकल्प C", "is_correct": false},
-        {"key": "D", "text": "Option D", "text_en": "Option D", "text_hi": "विकल्प D", "is_correct": false}
+        {"key": "A", "text": "Option A", "text_en": "Option A", "text_hi": "विकल्प A", "svg": "", "is_correct": false},
+        {"key": "B", "text": "Option B", "text_en": "Option B", "text_hi": "विकल्प B", "svg": "", "is_correct": true},
+        {"key": "C", "text": "Option C", "text_en": "Option C", "text_hi": "विकल्प C", "svg": "", "is_correct": false},
+        {"key": "D", "text": "Option D", "text_en": "Option D", "text_hi": "विकल्प D", "svg": "", "is_correct": false}
       ],
       "correct_answer": "B",
       "answer_source": "pdf",
@@ -94,14 +155,22 @@ STRICT RULES:
 2. LANGUAGES & MATH: Preserve Hindi Unicode (Devanagari) and mathematical notation (LaTeX in `$...$`, escape backslashes properly for JSON like `\\\\frac`).
 3. TABLES: If a question contains a Match-the-Following list or data table, include it in `table_en` / `table_hi` as `{ "headers": [...], "rows": [[...], ...] }`. Omit or set `null` if no table exists.
 4. PASSAGES / PARAGRAPHS / ESSAYS: If a question or group of questions includes a reading passage, comprehension paragraph, essay, case study, or puzzle text, copy the FULL exact text into `passage_en` / `passage_hi` on every linked question.
-5. IMAGES / DIAGRAMS: If a question contains a diagram, graph, map, or figure, include it in `images` (using `data:image/png;base64,...` or `image_url` if available, plus a clear `caption` describing the figure so nothing is lost if binary extraction is unavailable).
+5. DIAGRAMS, FIGURES & SCREENSHOTS (ANALYZE FIRST → REDRAW FRESH SVG → FALLBACK PROPERLY ADJUSTED SCREENSHOT):
+   - STEP A — ALWAYS analyze every diagram/figure in the PDF first and REDRAW it as a fresh, razor-sharp, self-contained inline SVG (`"svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 W H' preserveAspectRatio='xMidYMid meet'>...</svg>"`) whenever it can be represented with vector geometry (embedded figures, mirror/water images, paper folding/cutting, Venn diagrams, dice/cubes, series, clocks, direction paths, angles/triangles/circles, bar/pie/line charts, graphs, flowcharts, schematics, and geometric reasoning).
+   - SVG ALIGNMENT QUALITY: Use a tight balanced `viewBox` with uniform ~4–8% padding around the artwork (NO empty side whitespace, NO off-center drift). Use crisp uniform strokes (`stroke='#0f172a'`, `stroke-width='2'`, `fill='none'` unless shaded/filled in PDF), match every angle, line intersection, arrow, shading, and label faithfully. For option diagrams A, B, C, D, give ALL four options the exact same square `viewBox` (e.g. `viewBox='0 0 120 120'`) with centered artwork so the 2×2 grid looks symmetrical and crystal clear. Never include `<script>`, `<foreignObject>`, or external URLs inside SVG.
+   - STEP B — FALLBACK TO CROPPED SCREENSHOT ONLY WHEN REDRAWING AS SVG IS NOT POSSIBLE (e.g. real photographs, intricate geographic maps, textured/halftone scans, or complex shaded illustrations):
+     * Tightly crop to the exact bounding box of THAT figure only — zero neighbor text, zero question number/option label baked inside, zero stray borders from adjacent options.
+     * Deskew/straighten, boost contrast cleanly onto a pure white background, center the artwork with uniform 4–6% white margin on all four sides, and normalize A, B, C, D option crops to the exact same canvas size & aspect ratio before encoding as `data:image/png;base64,...`.
+   - SEPARATION: NEVER bundle options A, B, C, D inside the stem/question figure! Put ONLY the stem figure on the question (`"svg"` or `"image_url"` / `"images"`), and put EACH option's diagram inside its own option object (`"svg"` preferred, or fallback `"image_url"`). Include a clear `caption` describing the figure too.
 6. ANSWERS RULE:
    - If the PDF contains an answer key or marked answer, use it verbatim and set `"answer_source": "pdf"`, `"answer_ai_generated": false`.
    - If the PDF does NOT contain the answer, determine the best correct answer yourself, mark `"answer_source": "ai_generated"`, `"answer_ai_generated": true`, and include `"AI Generated"` in `"tags"`.
 7. EXPLANATIONS RULE:
    - If the PDF contains an explanation/solution, keep it faithfully and set `"explanation_source": "pdf"`, `"explanation_ai_generated": false`.
    - If the PDF does NOT contain an explanation, generate a clear concise explanation, prefix it with `"[AI Generated] "`, set `"explanation_source": "ai_generated"`, `"explanation_ai_generated": true`, and include `"AI Generated"` in `"tags"`.
-8. OPTIONS: Include all options (A, B, C, D — or E if present) with distinct keys and set `"is_correct": true` on every correct option (`"question_type": "multi_mcq"` when multiple options are correct).
+8. OPTIONS (STRICTLY A, B, C, D... — NEVER 1, 2, 3, 4):
+   - Always label option keys as uppercase letters `"A"`, `"B"`, `"C"`, `"D"` (and `"E"`, etc. if present) — even if the source PDF prints `(1), (2), (3), (4)` or `(a), (b), (c), (d)`.
+   - Set `"correct_answer"` using the letter key (e.g. `"B"`) and set `"is_correct": true` on every correct option (`"question_type": "multi_mcq"` when multiple options are correct).
 9. Output valid UTF-8 JSON only.
 """
 
@@ -128,7 +197,13 @@ def _normalize_table(raw: Any) -> Dict[str, Any] | None:
 
 def _normalize_images(q: Dict[str, Any]) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
-    raw_single = sanitize_media_url(q.get("image_url") or "")
+    raw_single = _resolve_media_url(
+        q.get("image_url") or q.get("img") or "",
+        q.get("svg"),
+        q.get("figure_svg"),
+        q.get("diagram_svg"),
+        q.get("image_svg"),
+    )
     if raw_single:
         out.append({"url": raw_single, "caption": str(q.get("image_caption") or "").strip()})
     for key in ("images", "figures"):
@@ -137,11 +212,20 @@ def _normalize_images(q: Dict[str, Any]) -> List[Dict[str, str]]:
             continue
         for item in arr[:8]:
             if isinstance(item, str):
-                u = sanitize_media_url(item)
+                u = _resolve_media_url(item)
                 if u:
                     out.append({"url": u, "caption": ""})
             elif isinstance(item, dict):
-                u = sanitize_media_url(item.get("url") or item.get("src") or item.get("image_url") or item.get("figure_src") or "")
+                role = str(item.get("figure_role") or item.get("role") or "question").strip().lower()
+                if role == "option":
+                    continue
+                u = _resolve_media_url(
+                    item.get("url") or item.get("src") or item.get("image_url") or item.get("figure_src") or "",
+                    item.get("svg"),
+                    item.get("figure_svg"),
+                    item.get("diagram_svg"),
+                    item.get("image_svg"),
+                )
                 cap = str(item.get("caption") or item.get("alt") or item.get("description") or "").strip()[:300]
                 if u or cap:
                     out.append({"url": u, "caption": cap})
@@ -260,12 +344,14 @@ def validate_exam_import_json(raw_json: str | Dict[str, Any]) -> Dict[str, Any]:
         q_text_en = str(q.get("question_text_en") or "").strip()
         q_text_hi = str(q.get("question_text_hi") or "").strip()
         q_text = str(q.get("question_text") or q_text_en or q_text_hi or "").strip()
-        if not q_text:
+        images = _normalize_images(q)
+        if not q_text and not images:
             errors.append(f"Q{q_num_i}: Missing question text.")
         norm_text = " ".join(q_text.lower().split())
         if norm_text and norm_text in seen_texts:
             warnings.append(f"Q{q_num_i}: Duplicate question text detected.")
-        seen_texts.add(norm_text)
+        if norm_text:
+            seen_texts.add(norm_text)
 
         opts = q.get("options")
         clean_opts: List[Dict[str, Any]] = []
@@ -274,16 +360,23 @@ def validate_exam_import_json(raw_json: str | Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(opts, list) or len(opts) < 2:
             errors.append(f"Q{q_num_i}: At least 2 options are required (typically A–D).")
         else:
-            for o in opts:
+            for o_idx, o in enumerate(opts, start=1):
                 if not isinstance(o, dict):
                     errors.append(f"Q{q_num_i}: Each option must be an object with 'key' and 'text'.")
                     continue
-                ok = str(o.get("key") or o.get("option_key") or "").strip().upper()
+                ok = _normalize_opt_key(o.get("key") or o.get("option_key"), o_idx)
                 o_en = str(o.get("text_en") or o.get("option_text_en") or "").strip()
                 o_hi = str(o.get("text_hi") or o.get("option_text_hi") or "").strip()
                 ot = str(o.get("text") or o_en or o_hi or "").strip()
-                if not ok or not ot:
-                    errors.append(f"Q{q_num_i}: Option '{ok or '?'}' is missing key or text.")
+                o_img = _resolve_media_url(
+                    o.get("image_url") or o.get("img") or "",
+                    o.get("svg"),
+                    o.get("figure_svg"),
+                    o.get("diagram_svg"),
+                    o.get("image_svg"),
+                )
+                if not ok or (not ot and not o_img):
+                    errors.append(f"Q{q_num_i}: Option '{ok or '?'}' is missing key or text/diagram.")
                     continue
                 if ok in opt_keys:
                     errors.append(f"Q{q_num_i}: Duplicate option key '{ok}'.")
@@ -297,7 +390,7 @@ def validate_exam_import_json(raw_json: str | Dict[str, Any]) -> Dict[str, Any]:
                     "text": ot,
                     "text_en": o_en or ot,
                     "text_hi": o_hi,
-                    "image_url": sanitize_media_url(o.get("image_url") or ""),
+                    "image_url": o_img,
                     "is_correct": is_c,
                 })
             if len(clean_opts) < 4:
@@ -306,9 +399,9 @@ def validate_exam_import_json(raw_json: str | Dict[str, Any]) -> Dict[str, Any]:
         corr_raw = q.get("correct_answer")
         correct_keys: List[str] = []
         if isinstance(corr_raw, list):
-            correct_keys = [str(c).strip().upper() for c in corr_raw if str(c).strip()]
+            correct_keys = [_normalize_opt_key(c) for c in corr_raw if str(c).strip()]
         elif corr_raw not in (None, ""):
-            correct_keys = [c.strip().upper() for c in str(corr_raw).split(",") if c.strip()]
+            correct_keys = [_normalize_opt_key(c) for c in str(corr_raw).split(",") if c.strip()]
         elif correct_keys_from_opts:
             correct_keys = list(correct_keys_from_opts)
 
@@ -351,8 +444,7 @@ def validate_exam_import_json(raw_json: str | Dict[str, Any]) -> Dict[str, Any]:
 
         table_en = _normalize_table(q.get("table_en") or q.get("table") or q.get("table_en_json"))
         table_hi = _normalize_table(q.get("table_hi") or q.get("table_hi_json"))
-        images = _normalize_images(q)
-        sol_img = sanitize_media_url(q.get("solution_image_url") or "")
+        sol_img = _resolve_media_url(q.get("solution_image_url") or q.get("sol_img") or "", q.get("solution_svg"))
 
         expl_en = str(q.get("explanation_en") or "").strip()
         expl_hi = str(q.get("explanation_hi") or "").strip()

@@ -3,11 +3,13 @@
 {% block page_title %}{{ exam.title }}{% endblock %}
 {% block page_subtitle %}{{ exam.category_name or exam.category_code or 'General' }} · {{ exam.duration_minutes }} min · {{ exam.total_marks }} marks · {{ exam.questions|length }} questions{% endblock %}
 {% block page_actions %}
-<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=exam.id, lang='hi', cols='auto') }}">Hindi PDF</a>
-<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=exam.id, lang='en', cols='auto') }}">English PDF</a>
-<a class="as-btn as-btn-primary as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=exam.id, lang='both', cols='auto') }}">Bilingual PDF</a>
+<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=exam.id, lang='hi', cols='2', split='1') }}">Hindi 2-Col</a>
+<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=exam.id, lang='en', cols='2', split='1') }}">English 2-Col</a>
+<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=exam.id, lang='both', cols='1', split='1') }}">1-Col PDF</a>
+<a class="as-btn as-btn-primary as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=exam.id, lang='both', cols='2', split='1') }}">2-Col Split PDF</a>
 {% if is_staff %}
-<a class="as-btn as-btn-secondary as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=exam.id, lang='both', cols='2', answer_key='1') }}">PDF + Answer Key</a>
+<a class="as-btn as-btn-secondary as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=exam.id, lang='both', cols='2', split='1', answer_key='1', ak_rows='10') }}">2-Col + Answer Key</a>
+<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=exam.id, lang='both', cols='1', split='1', answer_key='1', ak_rows='10') }}">1-Col + Key</a>
 {% endif %}
 {% endblock %}
 

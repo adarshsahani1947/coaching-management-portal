@@ -22,11 +22,12 @@
   .jpl-tbl th, .jpl-tbl td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: left; }
   .jpl-tbl th { background: #e0f2fe; color: #0f172a; font-weight: 700; }
   .jpl-imgs { display: flex; flex-wrap: wrap; gap: 12px; margin: 10px 0; }
-  .jpl-fig { margin: 0; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px; background: #fff; max-width: 100%; }
-  .jpl-fig img { max-width: 100%; max-height: 360px; display: block; border-radius: 4px; }
-  .jpl-fig figcaption { font-size: 0.78rem; color: #475569; margin-top: 6px; }
-  .jpl-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; margin-top: 10px; }
+  .jpl-fig { margin: 0; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px; background: #fff; max-width: 100%; display: flex; flex-direction: column; align-items: center; }
+  .jpl-fig img { max-width: 100%; max-height: 280px; object-fit: contain; display: block; margin: 0 auto; border-radius: 4px; }
+  .jpl-fig figcaption { font-size: 0.78rem; color: #475569; margin-top: 6px; text-align: center; }
+  .jpl-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin-top: 10px; }
   .jpl-opt { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: 8px; border: 1.5px solid #cbd5e1; background: var(--bg-surface-alt, #f8fafc); }
+  .jpl-opt img { display: block; max-width: 100%; max-height: 110px; object-fit: contain; margin: 6px auto 0; background: #fff; padding: 4px; border-radius: 6px; border: 1px solid #e2e8f0; }
   .jpl-opt.correct { border-color: #16a34a; background: #f0fdf4; color: #14532d; font-weight: 600; }
   .jpl-opt input[type="radio"], .jpl-opt input[type="checkbox"] { margin-top: 3px; accent-color: #16a34a; width: 16px; height: 16px; flex-shrink: 0; }
   .jpl-expl { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: #f8fafc; border: 1px solid #cbd5e1; font-size: 0.88rem; white-space: pre-wrap; }
@@ -214,29 +215,91 @@
     return h;
   }
 
+  function optLetter(rawKey, idx) {
+    let s = String(rawKey == null ? '' : rawKey).trim().toUpperCase().replace(/^[\(\[\{\.\:\-\s]+|[\)\]\}\.\:\-\s]+$/g, '');
+    if (/^\d+$/.test(s)) {
+      const n = parseInt(s, 10);
+      if (n >= 1 && n <= 26) return String.fromCharCode(64 + n);
+    }
+    if (s) return s.slice(0, 8);
+    return (idx >= 0 && idx < 26) ? String.fromCharCode(65 + idx) : ('OPT' + (idx + 1));
+  }
+
+  function svgToDataUri(rawSvg) {
+    let s = String(rawSvg || '').trim();
+    if (!s || s.toLowerCase().indexOf('<svg') === -1) return '';
+    s = s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+         .replace(/<foreignObject\b[^>]*>[\s\S]*?<\/foreignObject>/gi, '')
+         .replace(/\son[a-z]+\s*=\s*(['"])[\s\S]*?\1/gi, '')
+         .replace(/\son[a-z]+\s*=\s*[^\s>]+/gi, '')
+         .replace(/\b(?:xlink:)?href\s*=\s*(['"])\s*(?:javascript:|https?:|\/\/)[\s\S]*?\1/gi, '')
+         .replace(/javascript\s*:/gi, '');
+    s = s.replace(/<svg\b[^>]*>/i, function (tag) {
+      let t = tag;
+      if (!/\bpreserveAspectRatio\s*=/i.test(t)) t = t.slice(0, -1) + ' preserveAspectRatio="xMidYMid meet">';
+      const hasW = /\swidth\s*=/i.test(t);
+      const hasH = /\sheight\s*=/i.test(t);
+      if (!(hasW && hasH)) {
+        const mv = t.match(/viewBox\s*=\s*["']?\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)/i);
+        if (mv) {
+          const vw = parseFloat(mv[1]) || 120, vh = parseFloat(mv[2]) || 120;
+          if (vw > 0 && vh > 0) {
+            const sc = Math.max(1, 180 / Math.max(vw, vh));
+            const attrs = (hasW ? '' : ' width="' + Math.round(vw * sc) + '"') + (hasH ? '' : ' height="' + Math.round(vh * sc) + '"');
+            t = t.slice(0, -1) + attrs + '>';
+          }
+        }
+      }
+      return t;
+    });
+    try {
+      const b64 = btoa(unescape(encodeURIComponent(s)));
+      return 'data:image/svg+xml;base64,' + b64;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function resolveMedia(url, ...svgs) {
+    const raw = String(url || '').trim();
+    if (/^<svg/i.test(raw)) return svgToDataUri(raw);
+    const u = safeUrl(raw);
+    if (u) return u;
+    for (const sv of svgs) {
+      if (sv && String(sv).toLowerCase().indexOf('<svg') !== -1) return svgToDataUri(sv);
+    }
+    return '';
+  }
+
   function normalizeClientJson(rawObj) {
     const exam = rawObj.exam || rawObj.paper_meta || { title: 'Imported Question Paper', duration_minutes: 60, language: 'both' };
     const rawQs = Array.isArray(rawObj.questions) ? rawObj.questions : [];
     const qs = rawQs.map((q, i) => {
       const qNum = q.question_number || (i + 1);
-      const opts = Array.isArray(q.options) ? q.options.map(o => ({
-        key: String(o.key || o.option_key || '').toUpperCase(),
+      const opts = Array.isArray(q.options) ? q.options.map((o, oi) => ({
+        key: optLetter(o.key || o.option_key, oi),
         text_en: o.text_en || o.option_text_en || o.text || '',
         text_hi: o.text_hi || o.option_text_hi || '',
-        image_url: safeUrl(o.image_url || ''),
+        image_url: resolveMedia(o.image_url || o.img || '', o.svg, o.figure_svg, o.diagram_svg, o.image_svg),
         is_correct: !!o.is_correct
       })) : [];
       let corrKeys = [];
-      if (Array.isArray(q.correct_answer)) corrKeys = q.correct_answer.map(x => String(x).toUpperCase().trim()).filter(Boolean);
-      else if (q.correct_answer) corrKeys = String(q.correct_answer).split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
+      if (Array.isArray(q.correct_answer)) corrKeys = q.correct_answer.map((x, xi) => optLetter(x, xi)).filter(Boolean);
+      else if (q.correct_answer) corrKeys = String(q.correct_answer).split(',').map((x, xi) => optLetter(x, xi)).filter(Boolean);
       else corrKeys = opts.filter(o => o.is_correct).map(o => o.key);
       opts.forEach(o => { if (corrKeys.includes(o.key)) o.is_correct = true; });
       const imgs = [];
-      if (q.image_url) { const u = safeUrl(q.image_url); if (u) imgs.push({ url: u, caption: q.image_caption || '' }); }
+      const stemMedia = resolveMedia(q.image_url || q.img || '', q.svg, q.figure_svg, q.diagram_svg, q.image_svg);
+      if (stemMedia) imgs.push({ url: stemMedia, caption: q.image_caption || '' });
       ['images', 'figures'].forEach(k => {
         if (Array.isArray(q[k])) q[k].forEach(it => {
-          if (typeof it === 'string') { const u = safeUrl(it); if (u) imgs.push({ url: u, caption: '' }); }
-          else if (it && typeof it === 'object') { const u = safeUrl(it.url || it.src || it.image_url || it.figure_src || ''); const cap = it.caption || it.alt || it.description || ''; if (u || cap) imgs.push({ url: u, caption: cap }); }
+          if (typeof it === 'string') { const u = resolveMedia(it); if (u) imgs.push({ url: u, caption: '' }); }
+          else if (it && typeof it === 'object') {
+            if (String(it.figure_role || it.role || '').toLowerCase() === 'option') return;
+            const u = resolveMedia(it.url || it.src || it.image_url || it.figure_src || '', it.svg, it.figure_svg, it.diagram_svg, it.image_svg);
+            const cap = it.caption || it.alt || it.description || '';
+            if (u || cap) imgs.push({ url: u, caption: cap });
+          }
         });
       });
       const expl = q.explanation || q.explanation_en || q.explanation_hi || '';
@@ -258,7 +321,7 @@
         table_en: q.table_en || q.table || null,
         table_hi: q.table_hi || null,
         images: imgs,
-        solution_image_url: safeUrl(q.solution_image_url || ''),
+        solution_image_url: resolveMedia(q.solution_image_url || q.sol_img || '', q.solution_svg),
         options: opts,
         correct_keys: corrKeys,
         explanation_en: q.explanation_en || expl,
