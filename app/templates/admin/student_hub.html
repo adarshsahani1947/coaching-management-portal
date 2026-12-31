@@ -109,10 +109,10 @@
     </form>
   </div>
 
-  <!-- Module B: Dense A4 Batch ID Cards Print (Max per A4 Page — 8/Page) -->
+  <!-- Module B: Customizable Batch ID Cards Print with Live Capacity Preview -->
   <div class="as-card">
-    <h2>🪪 Batch Student ID Cards (Dense A4 — Up to 8/Page)</h2>
-    <p style="font-size:0.84rem;color:var(--as-muted);margin-top:0;">Print ID cards for the <strong>Whole Institute</strong>, a <strong>Particular Class</strong>, or a <strong>Single Student</strong>. Packed cleanly at 8 cards per A4 page to save paper. Zero usernames printed.</p>
+    <h2>🪪 Batch Student ID Cards (Custom Size &amp; Live Preview)</h2>
+    <p style="font-size:0.84rem;color:var(--as-muted);margin-top:0;">Choose any ID card size (e.g., CR80 <strong>85.6×54 mm</strong> fits <strong>10/page</strong> on A4). You can also fine-tune sizes and see a live sheet preview after clicking Generate. Zero usernames printed.</p>
     <form method="GET" action="{{ url_for('admin.admin_id_cards_batch_print') }}" target="_blank" onsubmit="if(document.getElementById('asIdScope').value==='single' && !document.getElementById('asIdSingleHidden').value.trim()){alert('Please search and select a student first.');return false;}">
       <div class="as-form-grid">
         <div class="as-field">
@@ -137,6 +137,25 @@
             {% for b in batch_options %}<option value="{{ b }}">{{ b }}</option>{% endfor %}
           </select>
         </div>
+        <div class="as-field">
+          <label>Card Width (mm)</label>
+          <input type="number" name="card_w" id="asHubIdW" min="45" max="150" step="0.2" value="85.6" />
+        </div>
+        <div class="as-field">
+          <label>Card Height (mm)</label>
+          <input type="number" name="card_h" id="asHubIdH" min="35" max="150" step="0.2" value="54" />
+        </div>
+        <div class="as-field">
+          <label>Paper</label>
+          <select name="paper" id="asHubIdPaper">
+            <option value="A4" selected>A4</option>
+            <option value="Letter">Letter</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="asHubIdFitBadge" style="margin:8px 0 10px;padding:6px 10px;border-radius:8px;background:#f0f9ff;border:1px solid #bae6fd;color:#0c4a6e;font-size:0.8rem;font-weight:700;">
+        Live Fit Estimate: 2 × 5 = 10 ID cards / A4 page (CR80 85.6×54 mm)
       </div>
 
       <div id="asIdSingleWrap" style="display:none;margin:10px 0;">
@@ -152,10 +171,34 @@
         </div>
       </div>
 
-      <button type="submit" class="as-btn as-btn-secondary">🪪 Generate A4 ID Cards Sheet</button>
+      <button type="submit" class="as-btn as-btn-secondary">🪪 Open ID Card Studio &amp; Preview</button>
     </form>
   </div>
 </div>
+<script nonce="{{ csp_nonce }}">
+  (function () {
+    var wEl = document.getElementById('asHubIdW');
+    var hEl = document.getElementById('asHubIdH');
+    var pEl = document.getElementById('asHubIdPaper');
+    var bEl = document.getElementById('asHubIdFitBadge');
+    if (!wEl || !hEl || !pEl || !bEl) return;
+    function calc() {
+      var cw = Math.max(45, Math.min(150, parseFloat(wEl.value) || 85.6));
+      var ch = Math.max(35, Math.min(150, parseFloat(hEl.value) || 54));
+      var paper = pEl.value === 'Letter' ? 'Letter' : 'A4';
+      var pw = paper === 'Letter' ? 215.9 : 210.0;
+      var ph = paper === 'Letter' ? 279.4 : 297.0;
+      var gap = 3, margin = 5;
+      var cols = Math.max(1, Math.floor((pw - margin * 2 + gap + 0.05) / (cw + gap)));
+      var rows = Math.max(1, Math.floor((ph - margin * 2 + gap + 0.05) / (ch + gap)));
+      bEl.textContent = 'Live Fit Estimate: ' + cols + ' × ' + rows + ' = ' + (cols * rows) + ' ID card' + ((cols * rows) === 1 ? '' : 's') + ' / ' + paper + ' page (' + cw + '×' + ch + ' mm)';
+    }
+    wEl.addEventListener('input', calc);
+    hEl.addEventListener('input', calc);
+    pEl.addEventListener('change', calc);
+    calc();
+  })();
+</script>
 
 <!-- Class-Wise Active Strength Quick Actions -->
 <div class="as-card">

@@ -225,6 +225,31 @@ def _contact_line(cfg: Dict[str, Any]) -> str:
     return " | ".join(p for p in parts if p) or cfg.get("SUITE_NAME", "Coaching Management Portal")
 
 
+def _estimate_receipt_card_height(fee_row: Dict[str, Any], *, is_3up: bool = False) -> float:
+    """Compute a snug, content-hugging card height with zero wasted whitespace inside Fee Particulars."""
+    total_amt = float(fee_row.get("amount") or 0.0)
+    bus_amt = float(fee_row.get("bus_fee") or 0.0)
+    tuition_amt = float(fee_row.get("tuition_fee") or 0.0)
+    other_amt = float(fee_row.get("other_fee") or 0.0)
+    if tuition_amt <= 0:
+        tuition_amt = max(0.0, total_amt - bus_amt - other_amt)
+    elif other_amt <= 0 and (total_amt - tuition_amt - bus_amt) >= 0.01:
+        other_amt = round(total_amt - tuition_amt - bus_amt, 2)
+    notes = str(fee_row.get("notes") or "").strip()
+
+    n_rows = 1 + (1 if bus_amt > 0 else 0) + (1 if other_amt > 0 else 0) + (1 if notes else 0)
+    if is_3up:
+        return 250.0
+    # Banner(44) + strip(2.5) + meta(19) + info_pad(8) + info(53) + body_pad(8) + body_zone + bot_pad(8) + footer(30)
+    hdr_h, row_step, bot_pad = 17.0, 14.5, 7.0
+    tot_h, gap_tot = 22.0, 6.0
+    min_box_h = hdr_h + n_rows * row_step + bot_pad
+    qr_box_h = 66.0 + 22.0  # 88pt
+    body_zone = max(qr_box_h, min_box_h + gap_tot + tot_h)
+    card_h = 44.0 + 2.5 + 19.0 + 8.0 + 53.0 + 8.0 + body_zone + 8.0 + 30.0
+    return round(min(340.0, card_h), 1)
+
+
 def _draw_receipt_card(
     fee_row: Dict[str, Any],
     cfg: Dict[str, Any],
@@ -239,17 +264,16 @@ def _draw_receipt_card(
 ) -> List[str]:
     """
     Draw a cleanly aligned Sky-Blue branded receipt card inside [y_top - card_height, y_top].
-    Proportional vertical layout adapts cleanly to 3-up (246pt), 2-up (376pt), and 1-up (540pt)
-    with zero blank voids and zero text/QR overlap.
+    Snug vertical layout adapts to 3-up (250pt) and compact half-page saver 1-up/2-up (~269-310pt)
+    with zero blank voids inside Fee Particulars, full legible Receipt No, and zero text/QR overlap.
     """
-    is_3up = card_height < 275.0
-    is_1up = card_height > 440.0
+    is_3up = card_height < 260.0
     y_bot = y_top - card_height
     x_left = 28.0
     card_w = 539.0
     x_right = x_left + card_w  # 567.0
 
-    banner_h = 38.0 if is_3up else (58.0 if is_1up else 48.0)
+    banner_h = 38.0 if is_3up else 44.0
     text_x = 74.0 if has_logo else 38.0
     inst_title = (cfg.get("INSTITUTE_FULL_NAME") or cfg.get("INSTITUTE_NAME") or "INSTITUTE PORTAL").upper()
     contact_str = _contact_line(cfg)
@@ -266,7 +290,7 @@ def _draw_receipt_card(
     roll_no = str(fee_row.get("roll_number") or "-")
     mode_str = str(fee_row.get("payment_mode") or "Cash")
     rec_by = str(fee_row.get("updated_by") or "Administration")
-    notes = str(fee_row.get("notes") or "")
+    notes = str(fee_row.get("notes") or "").strip()
 
     total_amt = float(fee_row.get("amount") or 0.0)
     bus_amt = float(fee_row.get("bus_fee") or 0.0)
@@ -291,46 +315,46 @@ def _draw_receipt_card(
         f"{_SKY_PRIMARY} rg {x_left:.1f} {y_top - banner_h - 2.5:.1f} {card_w:.1f} 2.5 re f",
     ]
     if has_logo:
-        l_sz = 26.0 if is_3up else (40.0 if is_1up else 34.0)
+        l_sz = 26.0 if is_3up else 32.0
         ly = y_top - banner_h + (banner_h - l_sz) / 2.0
         ops.append(f"1 1 1 rg 36 {ly:.1f} {l_sz:.1f} {l_sz:.1f} re f")
         ops.append(f"q {l_sz - 2:.1f} 0 0 {l_sz - 2:.1f} 37 {ly + 1:.1f} cm /Im1 Do Q")
         text_x = 36.0 + l_sz + 10.0
 
-    title_sz = 10.0 if is_3up else (13.5 if is_1up else 11.8)
+    title_sz = 10.0 if is_3up else 11.4
     ops.extend([
-        f"1 1 1 rg BT /F2 {title_sz} Tf {text_x:.1f} {y_top - (14.5 if is_3up else (20.0 if is_1up else 17.0)):.1f} Td ({_pdf_escape(_trunc(inst_title, 54))}) Tj ET",
-        f"0.86 0.95 1 rg BT /F1 {6.8 if is_3up else (8.0 if is_1up else 7.4)} Tf {text_x:.1f} {y_top - (24.5 if is_3up else (35.0 if is_1up else 29.0)):.1f} Td ({_pdf_escape(_trunc(contact_str, 112))}) Tj ET",
-        f"{accent_rgb} rg BT /F2 {7.0 if is_3up else (8.6 if is_1up else 7.6)} Tf {text_x:.1f} {y_top - banner_h + (3.8 if is_3up else 6.0):.1f} Td ({_pdf_escape(copy_banner)}) Tj ET",
+        f"1 1 1 rg BT /F2 {title_sz} Tf {text_x:.1f} {y_top - (14.5 if is_3up else 16.0):.1f} Td ({_pdf_escape(_trunc(inst_title, 56))}) Tj ET",
+        f"0.86 0.95 1 rg BT /F1 {6.8 if is_3up else 7.2} Tf {text_x:.1f} {y_top - (24.5 if is_3up else 27.0):.1f} Td ({_pdf_escape(_trunc(contact_str, 114))}) Tj ET",
+        f"{accent_rgb} rg BT /F2 {6.9 if is_3up else 7.4} Tf {text_x:.1f} {y_top - banner_h + (3.8 if is_3up else 5.2):.1f} Td ({_pdf_escape(copy_banner)}) Tj ET",
     ])
 
-    # Meta strip directly under banner
-    meta_h = 17.0 if is_3up else (24.0 if is_1up else 20.0)
+    # Meta strip directly under banner (widened Receipt No slot to avoid early truncation)
+    meta_h = 17.0 if is_3up else 19.0
     meta_y = y_top - banner_h - 2.5 - meta_h
-    meta_f = 7.6 if is_3up else (9.2 if is_1up else 8.3)
+    meta_f = 7.3 if is_3up else 7.8
     meta_ty = meta_y + (meta_h - meta_f) / 2.0 + 1.0
     ops.extend([
         f"{_SKY_LIGHT_BG} rg {x_left + 0.6:.1f} {meta_y:.1f} {card_w - 1.2:.1f} {meta_h:.1f} re f",
-        f"{_SKY_DARK} rg BT /F2 {meta_f} Tf 38 {meta_ty:.1f} Td (Receipt No: {_pdf_escape(_trunc(rec_no, 24))}) Tj ET",
-        f"{_SKY_DARK} rg BT /F2 {meta_f} Tf 218 {meta_ty:.1f} Td (Period: {_pdf_escape(_trunc(period_str, 34))}) Tj ET",
-        f"{_SKY_DARK} rg BT /F2 {meta_f} Tf 448 {meta_ty:.1f} Td (Date: {_pdf_escape(pay_dt)}) Tj ET",
+        f"{_SKY_DARK} rg BT /F2 {meta_f} Tf 36 {meta_ty:.1f} Td (Receipt No: {_pdf_escape(_trunc(rec_no, 30))}) Tj ET",
+        f"{_SKY_DARK} rg BT /F2 {meta_f} Tf 256 {meta_ty:.1f} Td (Period: {_pdf_escape(_trunc(period_str, 34))}) Tj ET",
+        f"{_SKY_DARK} rg BT /F2 {meta_f} Tf 466 {meta_ty:.1f} Td (Date: {_pdf_escape(pay_dt)}) Tj ET",
         f"0.6 w {_SKY_BORDER} RG {x_left:.1f} {meta_y:.1f} m {x_right:.1f} {meta_y:.1f} l S",
     ])
 
-    # Right column QR block geometry — cleanly separated from text & table!
-    qr_size = 54.0 if is_3up else (88.0 if is_1up else 74.0)
-    qr_pad = 6.0
+    # Right column QR block geometry — cleanly separated from text & table
+    qr_size = 52.0 if is_3up else 66.0
+    qr_pad = 5.0 if is_3up else 6.0
     qr_box_w = qr_size + qr_pad * 2.0
-    qr_box_x = x_right - qr_box_w - 10.0  # e.g. 567 - 86 - 10 = 471 (2up), 567 - 66 - 10 = 491 (3up)
-    left_area_right = qr_box_x - 12.0     # guaranteed gap between content & QR frame
+    qr_box_x = x_right - qr_box_w - 10.0
+    left_area_right = qr_box_x - 10.0
 
     # Student details grid (structured 2-column info box spanning full card width)
-    info_pad_top = 6.0 if is_3up else (14.0 if is_1up else 10.0)
-    row_step = 13.0 if is_3up else (20.0 if is_1up else 16.5)
-    info_h = (row_step * 3.0) + (8.0 if is_3up else 12.0)
+    info_pad_top = 6.0 if is_3up else 8.0
+    row_step = 13.0 if is_3up else 15.0
+    info_h = (row_step * 3.0) + 8.0
     info_top = meta_y - info_pad_top
     info_bot = info_top - info_h
-    f_sz = 7.6 if is_3up else (9.4 if is_1up else 8.5)
+    f_sz = 7.6 if is_3up else 8.3
 
     ops.extend([
         f"0.98 0.99 1.00 rg 36 {info_bot:.1f} {card_w - 16:.1f} {info_h:.1f} re f",
@@ -339,7 +363,7 @@ def _draw_receipt_card(
 
     col1_lbl, col1_val = 44.0, 102.0
     col2_lbl, col2_val = 312.0, 384.0
-    ry = info_top - (11.5 if is_3up else (16.5 if is_1up else 14.0))
+    ry = info_top - (11.5 if is_3up else 13.0)
     # Privacy rule: NEVER print username on Fee Receipts
     stu_disp = _trunc(stu_name, 34)
     ops.extend([
@@ -364,31 +388,31 @@ def _draw_receipt_card(
     ])
 
     # Lower Body Zone: Left = Particulars Table + Total Paid Bar; Right = Framed QR Verification Card
-    footer_h = 26.0 if is_3up else (44.0 if is_1up else 36.0)
-    body_top = info_bot - (7.0 if is_3up else (14.0 if is_1up else 10.0))
-    body_bot = y_bot + footer_h + (6.0 if is_3up else 10.0)
+    footer_h = 26.0 if is_3up else 30.0
+    body_top = info_bot - (7.0 if is_3up else 8.0)
+    body_bot = y_bot + footer_h + (6.0 if is_3up else 8.0)
     body_h = max(62.0, body_top - body_bot)
 
     tbl_x = 36.0
     tbl_w = left_area_right - tbl_x
-    tot_h = 20.0 if is_3up else (30.0 if is_1up else 24.0)
-    gap_tot = 5.0 if is_3up else (10.0 if is_1up else 8.0)
-    box_h = max(40.0, body_h - tot_h - gap_tot)
+    tot_h = 19.0 if is_3up else 22.0
+    gap_tot = 5.0 if is_3up else 6.0
+    box_h = max(38.0, body_h - tot_h - gap_tot)
     box_y = body_top - box_h
-    hdr_h = 15.0 if is_3up else (22.0 if is_1up else 18.0)
-    amt_col_x = tbl_x + tbl_w - (88.0 if is_3up else 102.0)
+    hdr_h = 15.0 if is_3up else 17.0
+    amt_col_x = tbl_x + tbl_w - (88.0 if is_3up else 96.0)
 
     ops.extend([
         f"{_SKY_LIGHT_BG} rg {tbl_x:.1f} {box_y + box_h - hdr_h:.1f} {tbl_w:.1f} {hdr_h:.1f} re f",
         f"0.7 w {_SKY_BORDER} RG {tbl_x:.1f} {box_y:.1f} {tbl_w:.1f} {box_h:.1f} re S",
         f"0.5 w {_SKY_BORDER} RG {tbl_x:.1f} {box_y + box_h - hdr_h:.1f} m {tbl_x + tbl_w:.1f} {box_y + box_h - hdr_h:.1f} l S",
-        f"{_SKY_DARK} rg BT /F2 {7.5 if is_3up else (9.2 if is_1up else 8.4)} Tf {tbl_x + 8:.1f} {box_y + box_h - hdr_h + (4.5 if is_3up else 6.0):.1f} Td (Fee Particulars) Tj ET",
-        f"{_SKY_DARK} rg BT /F2 {7.5 if is_3up else (9.2 if is_1up else 8.4)} Tf {amt_col_x:.1f} {box_y + box_h - hdr_h + (4.5 if is_3up else 6.0):.1f} Td (Amount ({_pdf_escape(cur)})) Tj ET",
+        f"{_SKY_DARK} rg BT /F2 {7.5 if is_3up else 8.2} Tf {tbl_x + 8:.1f} {box_y + box_h - hdr_h + (4.5 if is_3up else 5.2):.1f} Td (Fee Particulars) Tj ET",
+        f"{_SKY_DARK} rg BT /F2 {7.5 if is_3up else 8.2} Tf {amt_col_x:.1f} {box_y + box_h - hdr_h + (4.5 if is_3up else 5.2):.1f} Td (Amount ({_pdf_escape(cur)})) Tj ET",
     ])
 
-    line_step = 12.5 if is_3up else (19.0 if is_1up else 16.5)
-    ly_cur = box_y + box_h - hdr_h - (10.5 if is_3up else (16.5 if is_1up else 14.0))
-    item_f = 7.7 if is_3up else (9.2 if is_1up else 8.5)
+    line_step = 12.5 if is_3up else 14.5
+    ly_cur = box_y + box_h - hdr_h - (10.5 if is_3up else 12.0)
+    item_f = 7.6 if is_3up else 8.3
     item_num = 1
     ops.extend([
         f"{_TEXT_DARK} rg BT /F1 {item_f} Tf {tbl_x + 8:.1f} {ly_cur:.1f} Td ({item_num}. Tuition / Academic Fee ({_pdf_escape(_trunc(period_str, 38))})) Tj ET",
@@ -403,63 +427,59 @@ def _draw_receipt_card(
         ])
         ly_cur -= line_step
         item_num += 1
-    if other_amt > 0 and (ly_cur > box_y + 10.0):
+    if other_amt > 0 and (ly_cur > box_y + 8.0):
         ops.extend([
             f"{_TEXT_DARK} rg BT /F1 {item_f} Tf {tbl_x + 8:.1f} {ly_cur:.1f} Td ({item_num}. Other / Misc Charges) Tj ET",
             f"{_GREEN_TEXT} rg BT /F2 {item_f} Tf {amt_col_x:.1f} {ly_cur:.1f} Td ({_pdf_escape(cur)} {other_amt:,.2f}) Tj ET",
         ])
         ly_cur -= line_step
-    if notes and (ly_cur > box_y + 5.0):
+    if notes and (ly_cur > box_y + 4.0):
         ops.append(
-            f"{_TEXT_MUTED} rg BT /F1 {6.8 if is_3up else 8.0} Tf {tbl_x + 8:.1f} {ly_cur:.1f} Td (Remarks: {_pdf_escape(_trunc(notes, 54))}) Tj ET"
+            f"{_TEXT_MUTED} rg BT /F1 {6.8 if is_3up else 7.4} Tf {tbl_x + 8:.1f} {ly_cur:.1f} Td (Remarks: {_pdf_escape(_trunc(notes, 56))}) Tj ET"
         )
-    elif is_1up and (ly_cur > box_y + 12.0):
+    elif not is_3up and (ly_cur > box_y + 6.0):
         ops.append(
-            f"{_TEXT_MUTED} rg BT /F1 8.0 Tf {tbl_x + 8:.1f} {box_y + 12.0:.1f} Td (Status: Payment confirmed and archived digitally by institute office.) Tj ET"
+            f"{_TEXT_MUTED} rg BT /F1 7.2 Tf {tbl_x + 8:.1f} {box_y + 6.5:.1f} Td (Confirmed & digitally archived. Scan QR to verify online.) Tj ET"
         )
 
     # Total Paid strip
     tot_y = box_y - gap_tot - tot_h
-    tot_f = 8.4 if is_3up else (10.5 if is_1up else 9.4)
+    tot_f = 8.4 if is_3up else 9.2
     ops.extend([
         f"{_GREEN_BG} rg {tbl_x:.1f} {tot_y:.1f} {tbl_w:.1f} {tot_h:.1f} re f",
         f"0.8 w {_GREEN_BORDER} RG {tbl_x:.1f} {tot_y:.1f} {tbl_w:.1f} {tot_h:.1f} re S",
         f"{_GREEN_TEXT} rg BT /F2 {tot_f} Tf {tbl_x + 8:.1f} {tot_y + (tot_h - tot_f) / 2.0 + 1.0:.1f} Td (TOTAL PAID: {_pdf_escape(cur)} {total_amt:,.2f}) Tj ET",
-        f"{_GREEN_TEXT} rg BT /F2 {tot_f - 0.8:.1f} Tf {amt_col_x - 28:.1f} {tot_y + (tot_h - tot_f) / 2.0 + 1.0:.1f} Td ([PAID | {_pdf_escape(_trunc(mode_str, 12))}]) Tj ET",
+        f"{_GREEN_TEXT} rg BT /F2 {tot_f - 0.8:.1f} Tf {amt_col_x - 24:.1f} {tot_y + (tot_h - tot_f) / 2.0 + 1.0:.1f} Td ([PAID | {_pdf_escape(_trunc(mode_str, 12))}]) Tj ET",
     ])
 
     # Right-side Framed QR Verification Box — vertically centered inside [tot_y, body_top]
-    qr_box_h = qr_size + (22.0 if is_3up else 26.0)
+    qr_box_h = qr_size + 22.0
     qr_box_y = tot_y + max(0.0, (body_top - tot_y - qr_box_h) / 2.0)
     qr_x = qr_box_x + qr_pad
-    qr_y = qr_box_y + (15.0 if is_3up else 18.0)
+    qr_y = qr_box_y + 15.0
     ops.extend([
         f"1 1 1 rg {qr_box_x:.1f} {qr_box_y:.1f} {qr_box_w:.1f} {qr_box_h:.1f} re f",
         f"0.6 w {_SKY_BORDER} RG {qr_box_x:.1f} {qr_box_y:.1f} {qr_box_w:.1f} {qr_box_h:.1f} re S",
     ])
     ops.extend(pdf_qr_draw_ops(verify_url, qr_x, qr_y, qr_size))
     ops.append(
-        f"{_SKY_DARK} rg BT /F2 {6.3 if is_3up else 7.2} Tf {qr_box_x + (qr_box_w - (46 if is_3up else 54)) / 2.0:.1f} {qr_box_y + 5.0:.1f} Td (Scan to Verify) Tj ET"
+        f"{_SKY_DARK} rg BT /F2 {6.3 if is_3up else 6.8} Tf {qr_box_x + (qr_box_w - (46 if is_3up else 50)) / 2.0:.1f} {qr_box_y + 4.5:.1f} Td (Scan to Verify) Tj ET"
     )
 
-    # Footer separator + Timestamp + Fee Collector Signature (or clean blank space if collector has no uploaded sign)
+    # Footer separator + Timestamp + Fee Collector Signature (never Principal signature)
     foot_line_y = y_bot + footer_h
     gen_str = generated_at.strftime("%d %b %Y %I:%M %p")
-    sig_line_y = y_bot + (14.5 if is_3up else 20.0)
+    sig_line_y = y_bot + (14.0 if is_3up else 15.5)
     ops.extend([
         f"0.5 w {_SKY_BORDER} RG 36 {foot_line_y:.1f} m {x_right - 8:.1f} {foot_line_y:.1f} l S",
-        f"{_TEXT_MUTED} rg BT /F1 {6.6 if is_3up else 7.4} Tf 36 {y_bot + (7.0 if is_3up else 11.0):.1f} Td (Generated: {_pdf_escape(gen_str)} | {_pdf_escape(cfg.get('SUITE_NAME', 'Coaching Management Portal'))}) Tj ET",
+        f"{_TEXT_MUTED} rg BT /F1 {6.5 if is_3up else 7.0} Tf 36 {y_bot + (6.8 if is_3up else 8.0):.1f} Td (Generated: {_pdf_escape(gen_str)} | {_pdf_escape(cfg.get('SUITE_NAME', 'Coaching Management Portal'))}) Tj ET",
         f"0.6 w {_TEXT_MUTED} RG 410 {sig_line_y:.1f} m 550 {sig_line_y:.1f} l S",
-        f"{_TEXT_DARK} rg BT /F2 {7.0 if is_3up else 7.8} Tf 420 {y_bot + (5.5 if is_3up else 9.0):.1f} Td (Received By / Collector Sign) Tj ET",
+        f"{_TEXT_DARK} rg BT /F2 {6.9 if is_3up else 7.4} Tf 422 {y_bot + (5.2 if is_3up else 6.0):.1f} Td (Received By / Collector Sign) Tj ET",
     ])
     if has_sig:
-        sh = 11.0 if is_3up else 18.0
-        sw = 56.0 if is_3up else 86.0
-        ops.append(f"q {sw:.1f} 0 0 {sh:.1f} 436 {sig_line_y + 1.2:.1f} cm /Im2 Do Q")
-    if is_1up:
-        ops.append(
-            f"{_TEXT_MUTED} rg BT /F1 7.4 Tf 36 {y_bot + 24.0:.1f} Td (Note: Computer-generated official fee receipt. Scan QR code above to verify authenticity online.) Tj ET"
-        )
+        sh = 11.0 if is_3up else 13.5
+        sw = 56.0 if is_3up else 72.0
+        ops.append(f"q {sw:.1f} 0 0 {sh:.1f} 444 {sig_line_y + 1.0:.1f} cm /Im2 Do Q")
     return ops
 
 
@@ -472,13 +492,14 @@ def build_candidate_receipts_pdf(
 ) -> bytes:
     """
     Build a neatly aligned Sky-Blue Student/Candidate-Copy A4 PDF.
+      - 1-up prints compactly in the top ~32-37% of the page (strictly under half of both A4 & Letter)
+        with a tear/cut line so the unused lower half can be reused in the printer.
       - Uses ONLY the fee collector's own uploaded signature (NEVER Principal signature);
         leaves a clean blank signature space if collector has not uploaded one.
     """
     info = cfg or get_institute_config()
     now_dt = generated_at or now_in_timezone()
     logo_jpeg = _load_logo_jpeg(info)
-    # Single-receipt or homogeneous collector signature lookup (never Principal signature!)
     first_sig_path = str(fee_rows[0].get("collector_signature_path") or "").strip() if fee_rows else ""
     sig_jpeg = _load_collector_signature_jpeg(fee_rows[0]) if (fee_rows and first_sig_path) else None
     has_logo = logo_jpeg is not None
@@ -486,21 +507,12 @@ def build_candidate_receipts_pdf(
 
     if lay in ("1", "1up"):
         per_page = 1
-        slot_tops = [814.0]
-        card_h = 448.0
-        cut_ys: List[float] = []
-        banner_tag = "STUDENT COPY  |  A4 1-UP FULL PAGE OFFICIAL RECEIPT"
+        banner_tag = "STUDENT COPY  |  COMPACT HALF-PAGE SAVER RECEIPT"
     elif lay in ("3", "3up"):
         per_page = 3
-        slot_tops = [822.0, 551.0, 280.0]
-        card_h = 248.0
-        cut_ys = [562.5, 291.5]
         banner_tag = "STUDENT COPY  |  A4 3-UP PAPER-SAVING RECEIPT"
     else:
         per_page = 2
-        slot_tops = [820.0, 404.0]
-        card_h = 376.0
-        cut_ys = [424.0]
         banner_tag = "STUDENT COPY  |  A4 2-UP PAPER-SAVING RECEIPT"
 
     page_streams: List[bytes] = []
@@ -508,15 +520,19 @@ def build_candidate_receipts_pdf(
         chunk = fee_rows[start : start + per_page]
         urls = verify_urls[start : start + per_page]
         ops: List[str] = []
-        for idx, (row, v_url) in enumerate(zip(chunk, urls)):
+
+        if per_page == 1:
+            row, v_url = chunk[0], urls[0]
+            c_h = _estimate_receipt_card_height(row, is_3up=False)
+            y_top = 820.0
             row_sig = str(row.get("collector_signature_path") or "").strip()
             draw_sig = bool(sig_jpeg is not None and row_sig and row_sig == first_sig_path)
             ops.extend(
                 _draw_receipt_card(
                     fee_row=row,
                     cfg=info,
-                    y_top=slot_tops[idx],
-                    card_height=card_h,
+                    y_top=y_top,
+                    card_height=c_h,
                     copy_banner=banner_tag,
                     verify_url=v_url,
                     has_logo=has_logo,
@@ -525,12 +541,71 @@ def build_candidate_receipts_pdf(
                     has_sig=draw_sig,
                 )
             )
-            if idx < len(cut_ys) and idx < len(chunk) - 1:
-                cy = cut_ys[idx]
-                ops.extend([
-                    f"0.7 w [5 4] 0 d 0.50 0.60 0.70 RG 28 {cy:.1f} m 567 {cy:.1f} l S [] 0 d",
-                    f"0.42 0.52 0.62 rg BT /F1 7.0 Tf 218 {cy - 8.5:.1f} Td (--- Cut Here | Student Copy ({per_page}-up A4) ---) Tj ET",
-                ])
+            cut_y = y_top - c_h - 14.0
+            ops.extend([
+                f"0.7 w [5 4] 0 d 0.50 0.60 0.70 RG 28 {cut_y:.1f} m 567 {cut_y:.1f} l S [] 0 d",
+                f"0.42 0.52 0.62 rg BT /F1 7.0 Tf 168 {cut_y - 9.0:.1f} Td (--- Tear / Cut Here  |  Remaining blank sheet reusable for next print ---) Tj ET",
+            ])
+        elif per_page == 3:
+            slot_tops = [824.0, 550.0, 276.0]
+            card_h = 250.0
+            cut_ys = [562.0, 288.0]
+            for idx, (row, v_url) in enumerate(zip(chunk, urls)):
+                row_sig = str(row.get("collector_signature_path") or "").strip()
+                draw_sig = bool(sig_jpeg is not None and row_sig and row_sig == first_sig_path)
+                ops.extend(
+                    _draw_receipt_card(
+                        fee_row=row,
+                        cfg=info,
+                        y_top=slot_tops[idx],
+                        card_height=card_h,
+                        copy_banner=banner_tag,
+                        verify_url=v_url,
+                        has_logo=has_logo,
+                        generated_at=now_dt,
+                        is_office=False,
+                        has_sig=draw_sig,
+                    )
+                )
+                if idx < len(cut_ys) and idx < len(chunk) - 1:
+                    cy = cut_ys[idx]
+                    ops.extend([
+                        f"0.7 w [5 4] 0 d 0.50 0.60 0.70 RG 28 {cy:.1f} m 567 {cy:.1f} l S [] 0 d",
+                        f"0.42 0.52 0.62 rg BT /F1 6.8 Tf 218 {cy - 8.5:.1f} Td (--- Cut Here | Student Copy (3-up A4) ---) Tj ET",
+                    ])
+        else:
+            slot_tops = [820.0, 404.0]
+            for idx, (row, v_url) in enumerate(zip(chunk, urls)):
+                c_h = _estimate_receipt_card_height(row, is_3up=False)
+                row_sig = str(row.get("collector_signature_path") or "").strip()
+                draw_sig = bool(sig_jpeg is not None and row_sig and row_sig == first_sig_path)
+                ops.extend(
+                    _draw_receipt_card(
+                        fee_row=row,
+                        cfg=info,
+                        y_top=slot_tops[idx],
+                        card_height=c_h,
+                        copy_banner=banner_tag,
+                        verify_url=v_url,
+                        has_logo=has_logo,
+                        generated_at=now_dt,
+                        is_office=False,
+                        has_sig=draw_sig,
+                    )
+                )
+                if idx == 0 and len(chunk) > 1:
+                    cy = 421.0
+                    ops.extend([
+                        f"0.7 w [5 4] 0 d 0.50 0.60 0.70 RG 28 {cy:.1f} m 567 {cy:.1f} l S [] 0 d",
+                        f"0.42 0.52 0.62 rg BT /F1 7.0 Tf 216 {cy - 8.5:.1f} Td (--- Cut Here | Student Copy (2-up A4) ---) Tj ET",
+                    ])
+                elif idx == 0 and len(chunk) == 1:
+                    cy = slot_tops[0] - c_h - 14.0
+                    ops.extend([
+                        f"0.7 w [5 4] 0 d 0.50 0.60 0.70 RG 28 {cy:.1f} m 567 {cy:.1f} l S [] 0 d",
+                        f"0.42 0.52 0.62 rg BT /F1 7.0 Tf 168 {cy - 9.0:.1f} Td (--- Tear / Cut Here  |  Remaining blank sheet reusable for next print ---) Tj ET",
+                    ])
+
         page_streams.append("\n".join(ops).encode("latin-1", errors="replace"))
 
     return _assemble_pdf(page_streams, logo_jpeg=logo_jpeg, sig_jpeg=sig_jpeg)
@@ -544,8 +619,8 @@ def build_combined_student_and_office_pdf(
 ) -> bytes:
     """
     Build a single A4 page containing BOTH:
-      - Top half: STUDENT COPY (official fee receipt)
-      - Bottom half: OFFICE COPY (accounting copy)
+      - Top half: STUDENT COPY (official fee receipt, compact height)
+      - Bottom half: OFFICE COPY (accounting copy, compact height)
     Generated dynamically from SQLite on demand; embeds collector signature if uploaded.
     """
     info = cfg or get_institute_config()
@@ -554,14 +629,15 @@ def build_combined_student_and_office_pdf(
     sig_jpeg = _load_collector_signature_jpeg(fee_row)
     has_logo = logo_jpeg is not None
     has_sig = sig_jpeg is not None
+    c_h = _estimate_receipt_card_height(fee_row, is_3up=False)
 
     ops: List[str] = []
     ops.extend(
         _draw_receipt_card(
             fee_row=fee_row,
             cfg=info,
-            y_top=820.0,
-            card_height=376.0,
+            y_top=816.0,
+            card_height=c_h,
             copy_banner="STUDENT COPY  |  OFFICIAL FEE RECEIPT",
             verify_url=verify_url,
             has_logo=has_logo,
@@ -571,15 +647,15 @@ def build_combined_student_and_office_pdf(
         )
     )
     ops.extend([
-        "0.7 w [5 4] 0 d 0.50 0.60 0.70 RG 28 424.0 m 567 424.0 l S [] 0 d",
-        "0.42 0.52 0.62 rg BT /F1 7.2 Tf 206 415.5 Td (--- Cut Here | Top: Student Copy  |  Bottom: Office Copy ---) Tj ET",
+        "0.7 w [5 4] 0 d 0.50 0.60 0.70 RG 28 421.0 m 567 421.0 l S [] 0 d",
+        "0.42 0.52 0.62 rg BT /F1 7.0 Tf 202 412.5 Td (--- Cut Here | Top: Student Copy  |  Bottom: Office Copy ---) Tj ET",
     ])
     ops.extend(
         _draw_receipt_card(
             fee_row=fee_row,
             cfg=info,
-            y_top=404.0,
-            card_height=376.0,
+            y_top=400.0,
+            card_height=c_h,
             copy_banner="OFFICE COPY  |  FOR INSTITUTE ACCOUNTS RECORD",
             verify_url=verify_url,
             has_logo=has_logo,
@@ -597,29 +673,37 @@ def build_office_copy_pdf(
     cfg: Optional[Dict[str, Any]] = None,
     generated_at: Optional[datetime] = None,
 ) -> bytes:
-    """Build a dedicated single-page `OFFICE COPY` PDF on demand directly from SQLite."""
+    """Build a dedicated compact half-page `OFFICE COPY` PDF on demand directly from SQLite."""
     info = cfg or get_institute_config()
     now_dt = generated_at or now_in_timezone()
     logo_jpeg = _load_logo_jpeg(info)
     sig_jpeg = _load_collector_signature_jpeg(fee_row)
+    c_h = _estimate_receipt_card_height(fee_row, is_3up=False)
+    y_top = 820.0
+    y_bot = y_top - c_h
     ops = _draw_receipt_card(
         fee_row=fee_row,
         cfg=info,
-        y_top=816.0,
-        card_height=388.0,
-        copy_banner="OFFICE COPY - INSTITUTE RECORD (GENERATED ON DEMAND)",
+        y_top=y_top,
+        card_height=c_h,
+        copy_banner="OFFICE COPY - INSTITUTE RECORD (COMPACT HALF-PAGE)",
         verify_url=verify_url,
         has_logo=(logo_jpeg is not None),
         generated_at=now_dt,
         is_office=True,
         has_sig=(sig_jpeg is not None),
     )
+    meta_box_h = 50.0
+    meta_box_y = y_bot - 8.0 - meta_box_h
+    cut_y = meta_box_y - 12.0
     ops.extend([
-        f"{_SKY_LIGHT_BG} rg 28 336 539 74 re f",
-        f"0.7 w {_SKY_BORDER} RG 28 336 539 74 re S",
-        f"{_OFFICE_DARK} rg BT /F2 9.0 Tf 40 392 Td (OFFICE RECORD METADATA) Tj ET",
-        f"{_TEXT_DARK} rg BT /F1 8.2 Tf 40 374 Td (Verify URL: {_pdf_escape(_trunc(verify_url, 84))}) Tj ET",
-        f"{_TEXT_MUTED} rg BT /F1 8.2 Tf 40 356 Td (Generated At: {_pdf_escape(now_dt.strftime('%Y-%m-%d %H:%M:%S'))} | Fee ID: #{fee_row.get('id', '')} | Receipt: {_pdf_escape(fee_row.get('receipt_no') or '')}) Tj ET",
+        f"{_SKY_LIGHT_BG} rg 28 {meta_box_y:.1f} 539 {meta_box_h:.1f} re f",
+        f"0.7 w {_SKY_BORDER} RG 28 {meta_box_y:.1f} 539 {meta_box_h:.1f} re S",
+        f"{_OFFICE_DARK} rg BT /F2 8.2 Tf 38 {meta_box_y + 34.0:.1f} Td (OFFICE RECORD METADATA) Tj ET",
+        f"{_TEXT_DARK} rg BT /F1 7.6 Tf 38 {meta_box_y + 20.5:.1f} Td (Verify URL: {_pdf_escape(_trunc(verify_url, 88))}) Tj ET",
+        f"{_TEXT_MUTED} rg BT /F1 7.4 Tf 38 {meta_box_y + 8.0:.1f} Td (Generated At: {_pdf_escape(now_dt.strftime('%Y-%m-%d %H:%M:%S'))} | Fee ID: #{fee_row.get('id', '')} | Receipt: {_pdf_escape(fee_row.get('receipt_no') or '')}) Tj ET",
+        f"0.7 w [5 4] 0 d 0.50 0.60 0.70 RG 28 {cut_y:.1f} m 567 {cut_y:.1f} l S [] 0 d",
+        f"0.42 0.52 0.62 rg BT /F1 7.0 Tf 168 {cut_y - 9.0:.1f} Td (--- Tear / Cut Here  |  Remaining blank sheet reusable for next print ---) Tj ET",
     ])
     return _assemble_pdf(["\n".join(ops).encode("latin-1", errors="replace")], logo_jpeg=logo_jpeg, sig_jpeg=sig_jpeg)
 
@@ -743,9 +827,9 @@ def build_student_marksheet_pdf(
         f"1 1 1 rg BT /F2 8.8 Tf 496 {ty + 8:.1f} Td (Status) Tj ET",
     ])
 
-    row_h = 22.0
+    row_h = 22.0 if len(subjects) <= 16 else max(15.5, 352.0 / min(len(subjects), 22))
     cur_y = ty - row_h
-    for idx, sub in enumerate(subjects[:16], start=1):
+    for idx, sub in enumerate(subjects[:22], start=1):
         bg = "0.97 0.99 1.00" if idx % 2 == 0 else "1 1 1"
         st_lbl = str(sub.get("status") or "-")
         st_color = _GREEN_TEXT if st_lbl == "Pass" else (_RED_TEXT if st_lbl in ("Fail", "Absent") else _AMBER_TEXT)

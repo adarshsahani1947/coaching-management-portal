@@ -298,7 +298,10 @@
             resultsEl.style.display = 'block';
             return;
           }
-          var html = items.map(function (st) {
+          var matchHdr = '<div style="padding:6px 12px;font-size:0.74rem;font-weight:700;color:var(--text-secondary);background:var(--bg-subtle,#f8fafc);border-bottom:1px solid var(--border-subtle);display:flex;justify-content:space-between;align-items:center;">' +
+            '<span>Top matches for &ldquo;' + escapeHtml(q) + '&rdquo; (best first)</span>' +
+            '<span>' + escapeHtml(String(data.total || items.length)) + ' found</span></div>';
+          var html = matchHdr + items.map(function (st) {
             var meta = [
               st.admission_number ? ('Adm #' + st.admission_number) : '',
               st.school_class || '',

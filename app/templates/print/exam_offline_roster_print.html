@@ -38,13 +38,14 @@
     .or-tbl tbody tr:nth-child(odd) { background: #ffffff; }
     @media print {
       * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-      @page { size: A4 portrait; margin: 6mm; }
-      body { background: #fff; padding: 0; }
-      .or-page { border: 1.5px solid #0284c7; border-radius: 0; margin: 0; padding: 8px 10px; max-width: none; }
-      .or-hdr { padding: 7px 10px; margin-bottom: 6px; }
-      .or-tbl { font-size: 7.4pt; }
-      .or-tbl th { padding: 3px 4px; font-size: 7pt; }
-      .or-tbl td { padding: 4px 4px; }
+      @page { size: A4 portrait; margin: 4.5mm; }
+      body { background: #fff !important; padding: 0 !important; }
+      .or-page { border: none !important; border-radius: 0 !important; margin: 0 !important; padding: 0 !important; max-width: none !important; width: 100% !important; }
+      .or-hdr { padding: 6px 10px; margin-bottom: 5px; border-radius: 5px; }
+      .or-tbl { font-size: 7.2pt; }
+      .or-tbl th { background: #0c4a6e !important; color: #fff !important; border: 0.5pt solid #0369a1 !important; padding: 2.5px 4px; font-size: 6.6pt; }
+      .or-tbl td { padding: 2.8px 4px; border: 0.5pt solid #94a3b8 !important; vertical-align: middle !important; }
+      .or-tbl tbody tr:nth-child(even) td { background: #e8f4fd !important; }
     }
   </style>
 </head>

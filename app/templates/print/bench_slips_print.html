@@ -84,16 +84,24 @@
     }
     .bs-name { font-size: 0.74rem; font-weight: 700; color: #0f172a; }
     .bs-cls { font-size: 0.66rem; color: #475569; }
+    .bs-grid.cols-3 {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
     @media print {
       * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-      @page { size: A4 portrait; margin: 6mm; }
-      body { background: #fff; padding: 0; }
+      @page { size: A4 portrait; margin: 4.5mm; }
+      body { background: #fff !important; padding: 0 !important; }
       .as-no-print { display: none !important; }
-      .bs-page { border: 0; border-radius: 0; margin: 0; padding: 0; max-width: none; }
-      .bs-hdr { padding-bottom: 5px; margin-bottom: 8px; }
-      .bs-grid { gap: 6px; }
-      .bs-slip { padding: 6px 8px; }
-      .bs-seat { padding: 3px 5px; }
+      .bs-page { border: none !important; border-radius: 0 !important; margin: 0 !important; padding: 0 !important; max-width: none !important; width: 100% !important; }
+      .bs-hdr { padding-bottom: 4px; margin-bottom: 6px; }
+      .bs-hdr h1 { font-size: 10.5pt; }
+      .bs-grid { gap: 4px; }
+      .bs-slip { padding: 4px 6px; border-width: 1.2px; }
+      .bs-slip-head { padding-bottom: 3px; margin-bottom: 4px; font-size: 6.8pt; }
+      .bs-seat { padding: 2.5px 4px; }
+      .bs-roll { font-size: 9pt; }
+      .bs-name { font-size: 6.8pt; }
+      .bs-cls { font-size: 6pt; }
     }
   </style>
 </head>
@@ -102,7 +110,8 @@
     <div>
       <strong>🏷️ Printable Bench Roll Number Slips</strong> &mdash; {{ plan.rooms|length }} room(s), {{ plan.total_assigned }} candidate(s)
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <button type="button" class="as-btn as-btn-outline" id="bsColsToggle">Layout: 2 / Row (Switch to 3)</button>
       <button type="button" class="as-btn as-btn-primary" onclick="window.print()">🖨️ Print Bench Slips</button>
       <button type="button" class="as-btn as-btn-outline" onclick="window.close()">Close</button>
     </div>
@@ -148,5 +157,17 @@
     </div>
   </section>
   {% endfor %}
+  <script nonce="{{ csp_nonce }}">
+    (function () {
+      var btn = document.getElementById('bsColsToggle');
+      var is3 = false;
+      if (!btn) return;
+      btn.addEventListener('click', function () {
+        is3 = !is3;
+        document.querySelectorAll('.bs-grid').forEach(function (g) { g.classList.toggle('cols-3', is3); });
+        btn.textContent = is3 ? 'Layout: 3 / Row (Switch to 2)' : 'Layout: 2 / Row (Switch to 3)';
+      });
+    })();
+  </script>
 </body>
 </html>

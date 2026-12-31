@@ -4,11 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{ test_meta.title }} — {% if mode == 'student_attempt' %}Attempt #{{ attempt_meta.attempt_number }} Evaluation PDF{% else %}Question Paper &amp; Answer Key{% endif %}</title>
-  <style nonce="{{ csp_nonce }}">
+  <style id="cbtPageSizeStyle" nonce="{{ csp_nonce }}">
     @page {
       size: A4 portrait;
-      margin: 6.5mm 6.5mm 8.5mm 6.5mm;
+      margin: 6mm 6mm 7.5mm 6mm;
     }
+  </style>
+  <style nonce="{{ csp_nonce }}">
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
@@ -191,9 +193,9 @@
     .pq-item {
       break-inside: avoid;
       page-break-inside: avoid;
-      margin-bottom: 4.8pt;
-      padding-bottom: 2.5pt;
-      border-bottom: 0.25pt dotted #cbd5e1;
+      margin-bottom: 6pt;
+      padding-bottom: 0;
+      border-bottom: none;
     }
     /* Split-Questions Mode: allow the last question of a column to break cleanly
        between options/rows so the entire column height is used with no large gaps. */
@@ -202,6 +204,8 @@
       page-break-inside: auto;
     }
     body.is-split-qs .pq-stem {
+      break-inside: avoid;
+      page-break-inside: avoid;
       break-after: avoid;
       page-break-after: avoid;
     }
@@ -258,14 +262,13 @@
     .pq-tbl.is-headerless { width: auto; min-width: 34mm; }
     .pq-tbl.is-headerless td { text-align: center; font-weight: 700; min-width: 9mm; padding: 2pt 4pt; }
 
-    /* Centered & Crisp Compact Figures */
+    /* Centered & Crisp Compact Figures — NO outer box/border */
     .pq-fig {
       margin: 2.5pt 0;
       text-align: center;
-      background: #fff;
-      border: 0.35pt solid #cbd5e1;
-      border-radius: 2pt;
-      padding: 2pt;
+      background: transparent;
+      border: none;
+      padding: 0;
     }
     .pq-fig img {
       max-width: 100%;
@@ -287,7 +290,7 @@
       display: flex;
       align-items: flex-start;
       gap: 2.2pt;
-      padding: 1pt 2.5pt;
+      padding: 1pt 2pt;
       border-radius: 2pt;
       border: 0.45pt solid transparent;
       word-break: break-word;
@@ -296,9 +299,9 @@
     .pq-opt.has-img {
       flex-direction: column;
       align-items: stretch;
-      border-color: #cbd5e1;
-      padding: 2.2pt;
-      background: #fff;
+      border-color: transparent;
+      padding: 1pt 2pt;
+      background: transparent;
     }
     .pq-opt-img-box {
       width: 100%;
@@ -474,6 +477,8 @@
       <button type="button" class="p-tbtn {{ 'is-active' if print_balance else '' }}" id="pBalanceToggle" title="Balance column heights evenly on the last page">Balance Last Page</button>
       <button type="button" class="p-tbtn {{ 'is-active' if print_density != 'standard' else '' }}" id="pDensityCompact">Compact</button>
       <button type="button" class="p-tbtn {{ 'is-active' if print_density == 'standard' else '' }}" id="pDensityStd">Standard</button>
+      <button type="button" class="p-tbtn is-active" id="pPaperA4">A4</button>
+      <button type="button" class="p-tbtn" id="pPaperLetter">Letter</button>
       <button type="button" class="p-tbtn p-tbtn-print" id="pPrintBtn">🖨️ Print / Save PDF</button>
     </div>
   </div>
@@ -681,8 +686,26 @@
       var bCol1 = document.getElementById('pCols1');
       var bSplit = document.getElementById('pSplitToggle');
       var bBal = document.getElementById('pBalanceToggle');
+      var bA4 = document.getElementById('pPaperA4');
+      var bLetter = document.getElementById('pPaperLetter');
+      var pageStyleEl = document.getElementById('cbtPageSizeStyle');
+      var sheetEl = document.querySelector('.p-sheet');
       var footLbl = document.getElementById('pFootLayoutLabel');
       var akRows = {{ ak_rows|default(10)|int }};
+
+      function setPaper(paper) {
+        if (pageStyleEl) {
+          pageStyleEl.textContent = '@page { size: ' + paper + ' portrait; margin: 6mm 6mm 7.5mm 6mm; }';
+        }
+        if (sheetEl) {
+          sheetEl.style.width = paper === 'Letter' ? '215.9mm' : '210mm';
+          sheetEl.style.minHeight = paper === 'Letter' ? '279.4mm' : '297mm';
+        }
+        if (bA4) bA4.classList.toggle('is-active', paper === 'A4');
+        if (bLetter) bLetter.classList.toggle('is-active', paper === 'Letter');
+      }
+      if (bA4) bA4.addEventListener('click', function () { setPaper('A4'); });
+      if (bLetter) bLetter.addEventListener('click', function () { setPaper('Letter'); });
 
       function syncLangLinks() {
         var cols = document.body.classList.contains('cols-1') ? '1' : '2';

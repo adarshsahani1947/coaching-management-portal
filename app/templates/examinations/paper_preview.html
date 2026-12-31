@@ -17,9 +17,10 @@
 <style nonce="{{ csp_nonce }}">
   @media print {
     @page { size: A4 portrait; margin: 6mm; }
-    .paper-q-item { padding: 4px 0 !important; break-inside: avoid; page-break-inside: avoid; font-size: 8.2pt !important; }
+    .paper-q-item { padding: 4px 0 !important; margin-bottom: 6px !important; border-bottom: none !important; break-inside: avoid; page-break-inside: avoid; font-size: 8.2pt !important; }
+    .paper-q-item img { border: none !important; background: transparent !important; }
     .paper-opt-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 3px !important; margin-top: 3px !important; }
-    .paper-opt-item { padding: 2px 5px !important; font-size: 7.8pt !important; }
+    .paper-opt-item { padding: 2px 4px !important; font-size: 7.8pt !important; border-color: transparent !important; background: transparent !important; }
   }
 </style>
 <div class="as-card">

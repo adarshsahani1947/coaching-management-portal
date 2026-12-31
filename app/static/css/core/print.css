@@ -27,9 +27,23 @@
   .as-container,
   .as-table-wrap,
   .cmp-table-wrap,
-  .as-card,
-  .cmp-card,
   .cbt-qtable-scroll {
+    display: block !important;
+    overflow: visible !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: none !important;
+  }
+
+  .as-card:not(.as-print-keep-border),
+  .cmp-card:not(.as-print-keep-border) {
     overflow: visible !important;
     max-height: none !important;
     height: auto !important;
@@ -78,38 +92,39 @@
 
   /* Compact, high-density readable typography */
   body {
-    font-size: 8.5pt !important;
-    line-height: 1.28 !important;
+    font-size: 8.5pt;
+    line-height: 1.28;
   }
 
   h1 {
-    font-size: 12.5pt !important;
-    margin: 0 0 3pt !important;
-    line-height: 1.2 !important;
+    font-size: 12.5pt;
+    margin: 0 0 3pt;
+    line-height: 1.2;
   }
 
   h2 {
-    font-size: 10pt !important;
-    margin: 5pt 0 2.5pt !important;
-    line-height: 1.2 !important;
+    font-size: 10pt;
+    margin: 5pt 0 2.5pt;
+    line-height: 1.2;
   }
 
   h3 {
-    font-size: 9pt !important;
-    margin: 4pt 0 2pt !important;
+    font-size: 9pt;
+    margin: 4pt 0 2pt;
   }
 
   p {
-    margin: 0 0 3pt !important;
+    margin: 0 0 3pt;
   }
 
+  /* Sensible defaults without !important so custom print templates keep exact sizing, padding & branded headers */
   table,
   .as-table,
   .cmp-table {
-    width: 100% !important;
-    border-collapse: collapse !important;
-    font-size: 7.8pt !important;
-    margin: 0 0 6pt !important;
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 7.6pt;
+    margin: 0 0 4pt;
   }
 
   th,
@@ -118,20 +133,20 @@
   .as-table td,
   .cmp-table th,
   .cmp-table td {
-    padding: 2.5px 4.5px !important;
-    border: 1px solid #cbd5e1 !important;
+    padding: 2px 4px;
+    border: 1px solid #cbd5e1;
     text-align: left;
-    vertical-align: top !important;
+    vertical-align: top;
     word-break: break-word;
   }
 
   th,
   .as-table th,
   .cmp-table th {
-    background: #f1f5f9 !important;
-    color: #0f172a !important;
-    font-weight: 700 !important;
-    font-size: 7.4pt !important;
+    background: #f1f5f9;
+    color: #0f172a;
+    font-weight: 700;
+    font-size: 7.2pt;
   }
 
   thead {
@@ -143,30 +158,39 @@
   }
 
   tr,
-  .print-avoid-break,
-  .sel-print-section {
+  .print-avoid-break {
     break-inside: avoid;
     page-break-inside: avoid;
   }
 
+  /* Allow large profile sections to flow across pages without leaving half-empty sheets */
+  .sel-print-section {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+  .sel-print-sec-title {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
   /* Strip link URL clutter & keep text crisp */
   a {
-    color: #0f172a !important;
-    text-decoration: none !important;
+    color: #0f172a;
+    text-decoration: none;
   }
 
   code {
-    background: transparent !important;
-    color: #0f172a !important;
-    padding: 0 !important;
-    font-size: 7.6pt !important;
+    background: transparent;
+    color: #0f172a;
+    padding: 0;
+    font-size: 7.5pt;
   }
 
   .as-badge,
   .cmp-badge {
-    padding: 1px 4px !important;
-    font-size: 7pt !important;
-    border: 1px solid #94a3b8 !important;
+    padding: 1px 4px;
+    font-size: 7pt;
+    border: 1px solid #94a3b8;
   }
 
   /* Hide scrollbars globally during print */

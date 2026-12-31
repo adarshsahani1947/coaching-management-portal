@@ -595,6 +595,35 @@ def admin_id_cards_batch_print() -> Any:
     finally:
         conn.close()
 
+    def _clamp_f(raw: Any, default: float, lo: float, hi: float) -> float:
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            return default
+        return max(lo, min(hi, round(val, 1)))
+
+    card_w = _clamp_f(request.args.get("card_w"), 85.6, 45.0, 150.0)
+    card_h = _clamp_f(request.args.get("card_h"), 54.0, 35.0, 150.0)
+    gap_mm = _clamp_f(request.args.get("gap"), 3.0, 0.0, 15.0)
+    margin_mm = _clamp_f(request.args.get("margin"), 5.0, 2.0, 20.0)
+    paper = (request.args.get("paper") or "A4").strip()
+    if paper not in ("A4", "Letter"):
+        paper = "A4"
+    orient = (request.args.get("orient") or "portrait").strip().lower()
+    if orient not in ("portrait", "landscape"):
+        orient = "portrait"
+    show_cut = (request.args.get("cut") or "1").strip() != "0"
+
+    id_layout = {
+        "card_w": card_w,
+        "card_h": card_h,
+        "gap": gap_mm,
+        "margin": margin_mm,
+        "paper": paper,
+        "orient": orient,
+        "cut": show_cut,
+    }
+
     cards = [
         {
             "student": s,
@@ -607,7 +636,7 @@ def admin_id_cards_batch_print() -> Any:
         else (f"{cls_filter} ({batch_filter or 'All Batches'})" if scope == "class" and cls_filter
               else (f"Selected ({len(rows)})" if scope == "selected" and parsed_ids else "Whole Institute"))
     )
-    return render_template("print/id_cards_batch_print.html", cards=cards, scope_label=scope_label)
+    return render_template("print/id_cards_batch_print.html", cards=cards, scope_label=scope_label, id_layout=id_layout)
 
 
 @admin_bp.route("/students/export.csv")
@@ -2580,10 +2609,10 @@ def admin_fees() -> Any:
                         rr["amount"] = float(rr["combined_total"])
                 rows.append(rr)
             fees_pager = search_rows_cached(
-                f"admin_fee_receipts:{period_filter}",
+                f"admin_fee_receipts_v2:{period_filter}",
                 rows,
                 query=q,
-                fields=("name", "username", "receipt_no", "month_year", "admission_number"),
+                fields=("name", "father_name", "username", "receipt_no", "month_year", "admission_number", "roll_number", "school_class", "batch", "phone"),
                 page=rec_page,
                 per_page=resolve_per_page(request.args),
             )

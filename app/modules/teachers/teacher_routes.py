@@ -1109,10 +1109,10 @@ def teacher_fees() -> Any:
                         rr["amount"] = float(rr["combined_total"])
                 all_fees.append(rr)
             fees_pager = search_rows_cached(
-                "teacher_fee_receipts",
+                "teacher_fee_receipts_v2",
                 all_fees,
                 query=q,
-                fields=("name", "username", "receipt_no", "month_year", "admission_number"),
+                fields=("name", "username", "receipt_no", "month_year", "admission_number", "roll_number", "school_class", "batch", "phone"),
                 page=rec_page,
                 per_page=resolve_per_page(request.args),
             )

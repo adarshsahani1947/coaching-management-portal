@@ -69,14 +69,15 @@
     .nb-roll { font-family: ui-monospace, Menlo, monospace; font-weight: 800; font-size: 0.8rem; color: #0369a1; }
     @media print {
       * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-      @page { size: A4; margin: 6mm; }
-      body { background: #fff; padding: 0; }
-      .nb-page { border: 1.5px solid #0284c7; border-radius: 0; margin: 0; padding: 6px 8px; max-width: none; }
-      .nb-header { padding: 8px 12px; margin-bottom: 8px; }
-      .nb-roll-banner { padding: 5px 10px; margin-bottom: 8px; font-size: 8pt; }
-      .nb-grid { gap: 4px; margin-bottom: 8px; }
-      .nb-bench { padding: 3px 4px; font-size: 6.8pt; }
-      .nb-seat-slot { padding: 2px 3px; margin-top: 2px; }
+      @page { size: A4; margin: 4.5mm; }
+      body { background: #fff !important; padding: 0 !important; }
+      .nb-page { border: none !important; border-radius: 0 !important; margin: 0 !important; padding: 0 !important; max-width: none !important; width: 100% !important; }
+      .nb-header { padding: 6px 10px; margin-bottom: 5px; border-radius: 5px; }
+      .nb-header h1, .nb-header h2 { font-size: 11pt; }
+      .nb-roll-banner { padding: 4px 8px; margin-bottom: 5px; font-size: 7.6pt; }
+      .nb-grid { gap: 3px; margin-bottom: 6px; }
+      .nb-bench { padding: 2.5px 3.5px; font-size: 6.4pt; break-inside: avoid; page-break-inside: avoid; }
+      .nb-seat-slot { padding: 1.5px 3px; margin-top: 2px; }
     }
   </style>
 </head>

@@ -2,9 +2,33 @@
 {% block title %}Student ID Card — {{ student.name }}{% endblock %}
 {% block extra_head %}
 <style nonce="{{ csp_nonce }}">
+  .as-sid-card {
+    width: 85.6mm;
+    min-height: 54mm;
+    box-sizing: border-box;
+    padding: 0;
+    overflow: hidden;
+    border: 1.5px solid #0284c7 !important;
+    border-radius: 6px;
+    background: #ffffff;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .as-sid-card.is-preview-large {
+    width: 100%;
+    max-width: 420px;
+    border-radius: 10px;
+  }
   @media print {
     @page { size: A4 portrait; margin: 6mm; }
+    .as-sid-wrap { align-items: flex-start !important; justify-content: flex-start !important; padding: 0 !important; }
+    .as-sid-card { box-shadow: none !important; margin: 0 !important; border: 1.2pt solid #0284c7 !important; }
+    .as-sid-cut { display: block !important; margin-top: 3mm; border-top: 0.7pt dashed #94a3b8; padding-top: 1.5mm; font-size: 6.5pt; color: #64748b; }
   }
+  .as-sid-cut { display: none; }
 </style>
 {% endblock %}
 {% block content %}
@@ -13,63 +37,90 @@
     <h1>🪪 Student Digital ID Card</h1>
     <p class="as-page-sub">{{ student.name }} &bull; Admission #{{ student.admission_number or '-' }}</p>
   </div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+    <label style="font-size:0.8rem;font-weight:700;display:inline-flex;align-items:center;gap:5px;">
+      Print Size:
+      <select id="sidSizeSel" class="cmp-select" style="width:auto;padding:4px 8px;font-size:0.8rem;">
+        <option value="85.6x54" selected>CR80 Wallet (85.6 × 54 mm)</option>
+        <option value="95x62">Medium (95 × 62 mm)</option>
+        <option value="105x68">Large (105 × 68 mm)</option>
+        <option value="preview">Large Screen Width (111 mm)</option>
+      </select>
+    </label>
     <button type="button" class="as-btn as-btn-primary" onclick="window.print()">🖨️ Print ID Card</button>
     <button type="button" class="as-btn as-btn-outline" onclick="window.history.back()">&larr; Back</button>
   </div>
 </div>
 
-<div style="display:flex;justify-content:center;padding:8px 0;">
-  <div class="as-card" style="width:100%;max-width:440px;padding:0;overflow:hidden;border:2px solid #0284c7;page-break-inside:avoid;">
-    <div style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;padding:14px 18px;border-bottom:2px solid #0369a1;display:flex;align-items:center;justify-content:space-between;gap:10px;">
-      <div style="display:flex;align-items:center;gap:10px;">
-        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:36px;height:36px;border-radius:7px;background:#fff;padding:2px;object-fit:cover;" onerror="this.style.display='none'" />
-        <div>
-          <div style="font-size:1.02rem;font-weight:900;">{{ cfg.INSTITUTE_NAME }}</div>
-          <div style="font-size:0.72rem;font-weight:600;color:#e0f2fe;">{{ cfg.INSTITUTE_FULL_NAME }}</div>
+<div class="as-sid-wrap" style="display:flex;flex-direction:column;align-items:center;padding:8px 0;">
+  <div class="as-card as-print-keep-border as-sid-card" id="sidCardEl" style="font-size:9pt;">
+    <div style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;padding:6px 10px;border-bottom:1.5px solid #0369a1;display:flex;align-items:center;justify-content:space-between;gap:6px;">
+      <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:24px;height:24px;border-radius:4px;background:#fff;padding:1px;object-fit:cover;flex-shrink:0;" onerror="this.style.display='none'" />
+        <div style="min-width:0;">
+          <div style="font-size:0.82em;font-weight:900;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ cfg.INSTITUTE_NAME }}</div>
+          <div style="font-size:0.56em;font-weight:600;color:#e0f2fe;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ cfg.INSTITUTE_FULL_NAME }}</div>
         </div>
       </div>
-      <span class="as-badge" style="background:#0c4a6e;color:#e0f2fe;">STUDENT ID</span>
+      <span style="background:#0c4a6e;color:#e0f2fe;padding:2px 5px;border-radius:4px;font-size:0.54em;font-weight:800;flex-shrink:0;">STUDENT ID</span>
     </div>
 
-    <div style="padding:18px;background:#fff;">
-      <div style="display:flex;gap:16px;align-items:center;margin-bottom:14px;">
-        <div style="width:88px;height:102px;border-radius:10px;border:2px solid #bae6fd;background:#f0f9ff;display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;">
-          {% if student.photo %}
-            <img src="{{ url_for('public.serve_private_media', filename=student.photo) }}" alt="{{ student.name }}" style="width:100%;height:100%;object-fit:cover;" />
-          {% else %}
-            <div style="font-size:2rem;font-weight:900;color:#0284c7;">{{ (student.name or 'S')[:1] }}</div>
-          {% endif %}
-        </div>
-        <div style="flex:1;">
-          <div style="font-size:1.12rem;font-weight:900;color:#0f172a;margin-bottom:4px;">{{ student.name }}</div>
-          <div style="font-size:0.84rem;"><strong>{{ cfg.CLASS_LABEL }}:</strong> {{ student.school_class or '-' }} &bull; <strong>{{ cfg.GROUP_LABEL }}:</strong> {{ student.batch or '-' }}</div>
-          <div style="font-size:0.84rem;"><strong>Admission No:</strong> {{ student.admission_number or '-' }}</div>
-          <div style="font-size:0.84rem;"><strong>Roll No:</strong> {{ student.roll_number or '-' }} &bull; <strong>Session:</strong> {{ student.academic_session or default_academic_session }}</div>
-          {% if student.dob %}<div style="font-size:0.82rem;"><strong>DOB:</strong> {{ student.dob }}</div>{% endif %}
-        </div>
+    <div style="padding:7px 9px;background:#fff;display:flex;gap:8px;align-items:center;flex:1;">
+      <div style="width:20mm;height:24mm;border-radius:5px;border:1.2px solid #bae6fd;background:#f0f9ff;display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;">
+        {% if student.photo %}
+          <img src="{{ url_for('public.serve_private_media', filename=student.photo) }}" alt="{{ student.name }}" style="width:100%;height:100%;object-fit:cover;" />
+        {% else %}
+          <div style="font-size:1.4rem;font-weight:900;color:#0284c7;">{{ (student.name or 'S')[:1] }}</div>
+        {% endif %}
       </div>
-
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid #e2e8f0;padding-top:12px;font-size:0.8rem;">
-        <div>
-          <div><strong>Father:</strong> {{ student.father_name or '-' }}</div>
-          <div><strong>Mobile:</strong> {{ student.phone|priv_phone(student, is_self|default(false)) if student.phone else '-' }}</div>
-          <div><strong>Address:</strong> {{ student.post_office or student.address_line or '-' }}{% if student.district %}, {{ student.district }}{% endif %}</div>
-          {% if student.postal_code %}<div><strong>{{ cfg.POSTAL_CODE_LABEL }}:</strong> {{ student.postal_code }}</div>{% endif %}
-        </div>
-        <div style="flex-shrink:0;">{{ qr_svg|safe }}</div>
+      <div style="flex:1;min-width:0;font-size:0.64em;line-height:1.28;">
+        <div style="font-size:1.22em;font-weight:900;color:#0f172a;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ student.name }}</div>
+        <div><strong>{{ cfg.CLASS_LABEL }}:</strong> {{ student.school_class or '-' }} ({{ student.batch or '-' }})</div>
+        <div><strong>Adm:</strong> {{ student.admission_number or '-' }} &bull; <strong>Roll:</strong> {{ student.roll_number or '-' }}</div>
+        <div><strong>Father:</strong> {{ student.father_name or '-' }}</div>
+        <div><strong>Mob:</strong> {{ student.phone|priv_phone(student, is_self|default(false)) if student.phone else '-' }}</div>
+        <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><strong>Addr:</strong> {{ student.post_office or student.address_line or '-' }}{% if student.district %}, {{ student.district }}{% endif %}</div>
       </div>
+      <div style="flex-shrink:0;width:15mm;height:15mm;display:flex;align-items:center;justify-content:center;">{{ qr_svg|safe }}</div>
     </div>
 
-    <div style="background:#f0f9ff;padding:8px 16px;border-top:1px solid #bae6fd;display:flex;justify-content:space-between;align-items:flex-end;gap:10px;font-size:0.72rem;color:#0c4a6e;font-weight:700;">
-      <span>{{ cfg.INSTITUTE_PHONE or cfg.SUITE_NAME }}<br><small style="font-weight:600;color:#475569;">Authorized Identity Card</small></span>
+    <div style="background:#f0f9ff;padding:3px 9px;border-top:1px solid #bae6fd;display:flex;justify-content:space-between;align-items:flex-end;gap:6px;font-size:0.55em;color:#0c4a6e;font-weight:700;">
+      <span>Session: {{ student.academic_session or default_academic_session }} &bull; {{ cfg.INSTITUTE_PHONE or cfg.SUITE_NAME }}</span>
       <div style="text-align:center;">
         {% if principal_signature_path %}
-        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" onerror="this.style.display='none';" style="max-height:30px;max-width:110px;object-fit:contain;display:block;margin:0 auto 2px;" />
+        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" onerror="this.style.display='none';" style="max-height:16px;max-width:64px;object-fit:contain;display:block;margin:0 auto 1px;" />
         {% endif %}
-        <div style="border-top:1px solid #0284c7;padding-top:2px;font-size:0.68rem;">Principal / Authorized Signatory</div>
+        <div style="border-top:1px solid #0284c7;padding-top:1px;">Principal</div>
       </div>
     </div>
   </div>
+  <div class="as-sid-cut">✂ Cut around border — remaining blank sheet is reusable for printing other ID cards</div>
 </div>
+<script nonce="{{ csp_nonce }}">
+  (function () {
+    var sel = document.getElementById('sidSizeSel');
+    var card = document.getElementById('sidCardEl');
+    if (!sel || !card) return;
+    function apply() {
+      var v = sel.value;
+      card.classList.toggle('is-preview-large', v === 'preview');
+      if (v === 'preview') {
+        card.style.width = '';
+        card.style.minHeight = '';
+        card.style.fontSize = '12pt';
+      } else {
+        var parts = v.split('x');
+        var w = parseFloat(parts[0]) || 85.6;
+        var h = parseFloat(parts[1]) || 54;
+        card.style.width = w + 'mm';
+        card.style.minHeight = h + 'mm';
+        card.style.fontSize = Math.max(7.8, Math.min(11.5, (w / 85.6) * 9.0)).toFixed(2) + 'pt';
+      }
+      var svg = card.querySelector('svg');
+      if (svg) { svg.style.width = '100%'; svg.style.height = '100%'; }
+    }
+    sel.addEventListener('change', apply);
+    apply();
+  })();
+</script>
 {% endblock %}

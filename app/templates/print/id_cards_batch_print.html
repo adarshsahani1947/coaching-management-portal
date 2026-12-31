@@ -1,53 +1,196 @@
 {% extends "layout/base.html" %}
 {% block title %}Batch Student ID Cards — {{ scope_label }}{% endblock %}
 {% block extra_head %}
+{% set lay = id_layout|default({'card_w': 85.6, 'card_h': 54.0, 'gap': 3.0, 'margin': 5.0, 'paper': 'A4', 'orient': 'portrait', 'cut': true}) %}
+<style id="idDynamicPageStyle" nonce="{{ csp_nonce }}">
+  @page { size: {{ lay.paper }} {{ lay.orient }}; margin: {{ lay.margin }}mm; }
+</style>
 <style nonce="{{ csp_nonce }}">
-  @media print {
-    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-    @page { size: A4 portrait; margin: 6mm; }
-    .as-container { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
-    .as-id-sheet { page-break-after: always; }
-    .as-id-sheet:last-child { page-break-after: auto; }
+  .id-studio {
+    background: var(--bg-surface, #f8fafc);
+    border: 1px solid var(--border-subtle, #cbd5e1);
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.8fr) minmax(210px, 0.9fr);
+    gap: 14px;
+    align-items: center;
+  }
+  @media (max-width: 820px) {
+    .id-studio { grid-template-columns: 1fr; }
+  }
+  .id-ctrl-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    gap: 8px 10px;
+  }
+  .id-ctrl-grid label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--text-secondary, #334155);
+  }
+  .id-ctrl-grid input,
+  .id-ctrl-grid select {
+    padding: 5px 7px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong, #cbd5e1);
+    background: var(--bg-input, #fff);
+    color: var(--text-primary, #0f172a);
+    font-size: 0.8rem;
+  }
+  .id-cap-box {
+    background: linear-gradient(135deg, #f0f9ff, #e0f2fe);
+    border: 1px solid #7dd3fc;
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    color: #0c4a6e;
+  }
+  .id-mini-sheet-wrap {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+  }
+  .id-mini-sheet {
+    background: #ffffff;
+    border: 1.5px solid #0284c7;
+    border-radius: 3px;
+    box-shadow: 0 2px 8px rgba(2, 132, 199, 0.16);
+    position: relative;
+    box-sizing: border-box;
+    display: grid;
+    overflow: hidden;
+  }
+  .id-mini-slot {
+    background: #bae6fd;
+    border: 0.6px solid #0284c7;
+    border-radius: 1px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 7px;
+    font-weight: 800;
+    color: #0c4a6e;
+    line-height: 1;
+  }
+  .id-mini-slot.is-empty {
+    background: #f1f5f9;
+    border: 0.6px dashed #94a3b8;
+    color: #94a3b8;
+  }
+  .id-cap-stats {
+    font-size: 0.78rem;
+    line-height: 1.4;
+    min-width: 0;
+  }
+  .id-cap-big {
+    font-size: 1.25rem;
+    font-weight: 900;
+    color: #0369a1;
+    line-height: 1.1;
+  }
+
+  /* Actual Sheet Preview & Print Layout */
+  .id-sheet-label {
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: var(--text-muted, #64748b);
+    margin: 10px 0 4px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .as-id-sheet {
+    box-sizing: border-box;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+    margin: 0 auto 14px;
+    padding: var(--id-margin, 5mm);
+    width: var(--sheet-w, 210mm);
+    min-height: var(--sheet-h, 297mm);
+    page-break-after: always;
+    break-after: page;
+  }
+  .as-id-sheet:last-child {
+    page-break-after: auto;
+    break-after: auto;
   }
   .as-id-grid {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 5mm 5mm;
-    margin-bottom: 10px;
+    grid-template-columns: repeat(var(--id-cols, 2), var(--id-w, 85.6mm));
+    grid-auto-rows: var(--id-h, 54mm);
+    gap: var(--id-gap, 3mm);
+    justify-content: center;
+    align-content: start;
+  }
+  .as-id-slot {
+    box-sizing: border-box;
+    width: var(--id-w, 85.6mm);
+    height: var(--id-h, 54mm);
+    position: relative;
+  }
+  .as-id-sheet.show-cut .as-id-slot {
+    outline: 0.45pt dashed #94a3b8;
+    outline-offset: calc(var(--id-gap, 3mm) * 0.25);
   }
   .as-id-mini {
-    border: 1.6px solid #0284c7;
-    border-radius: 10px;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    border: 1.2pt solid #0284c7;
+    border-radius: calc(2.4mm * var(--id-scale, 1));
     overflow: hidden;
     background: #fff;
+    color: #0f172a;
     page-break-inside: avoid;
     break-inside: avoid;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
+    font-size: calc(6.5pt * var(--id-scale, 1));
+    line-height: 1.22;
   }
   .as-id-mini-head {
     background: linear-gradient(135deg, #0284c7, #0369a1);
     color: #fff;
-    padding: 7px 10px;
+    padding: calc(1.7mm * var(--id-scale, 1)) calc(2.4mm * var(--id-scale, 1));
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 1.5mm;
+    flex-shrink: 0;
+  }
+  .as-id-logo {
+    width: calc(6.5mm * var(--id-scale, 1));
+    height: calc(6.5mm * var(--id-scale, 1));
+    border-radius: 1.2mm;
+    background: #fff;
+    padding: 0.3mm;
+    object-fit: cover;
+    flex-shrink: 0;
   }
   .as-id-mini-body {
-    padding: 8px 10px;
+    padding: calc(1.8mm * var(--id-scale, 1)) calc(2.2mm * var(--id-scale, 1));
     display: flex;
-    gap: 9px;
+    gap: calc(2.1mm * var(--id-scale, 1));
     align-items: center;
-    font-size: 0.72rem;
-    line-height: 1.35;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
   }
   .as-id-mini-photo {
-    width: 58px;
-    height: 68px;
-    border-radius: 7px;
-    border: 1.5px solid #bae6fd;
+    width: calc(16mm * var(--id-scale, 1));
+    height: calc(19.5mm * var(--id-scale, 1));
+    border-radius: 1.4mm;
+    border: 0.9pt solid #bae6fd;
     background: #f0f9ff;
     display: flex;
     align-items: center;
@@ -55,46 +198,197 @@
     overflow: hidden;
     flex-shrink: 0;
   }
+  .as-id-mini-details {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.92em;
+    line-height: 1.24;
+  }
+  .as-id-mini-name {
+    font-size: 1.15em;
+    font-weight: 900;
+    color: #0f172a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-bottom: 0.5mm;
+  }
+  .as-id-mini-line {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .as-id-mini-qr {
+    width: calc(13.5mm * var(--id-scale, 1));
+    height: calc(13.5mm * var(--id-scale, 1));
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .as-id-mini-qr svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
   .as-id-mini-foot {
     background: #f0f9ff;
-    border-top: 1px solid #bae6fd;
-    padding: 4px 10px;
+    border-top: 0.7pt solid #bae6fd;
+    padding: calc(0.9mm * var(--id-scale, 1)) calc(2.2mm * var(--id-scale, 1));
     display: flex;
     justify-content: space-between;
-    font-size: 0.66rem;
+    align-items: flex-end;
+    font-size: 0.8em;
     font-weight: 700;
     color: #0c4a6e;
+    flex-shrink: 0;
+  }
+  .as-id-sig-img {
+    max-height: calc(5.2mm * var(--id-scale, 1));
+    max-width: calc(18mm * var(--id-scale, 1));
+    object-fit: contain;
+    display: block;
+    margin: 0 auto 0.2mm;
+  }
+
+  /* Auto portrait card reflow when Height > Width * 1.12 (e.g. 54 × 85.6mm Lanyard) */
+  .as-id-mini.is-portrait .as-id-mini-body {
+    flex-direction: column;
+    justify-content: space-evenly;
+    text-align: center;
+    gap: calc(1.5mm * var(--id-scale, 1));
+    padding: calc(2mm * var(--id-scale, 1));
+  }
+  .as-id-mini.is-portrait .as-id-mini-photo {
+    width: calc(24mm * var(--id-scale, 1));
+    height: calc(27mm * var(--id-scale, 1));
+  }
+  .as-id-mini.is-portrait .as-id-mini-details {
+    width: 100%;
+    font-size: 0.96em;
+    line-height: 1.3;
+  }
+  .as-id-mini.is-portrait .as-id-mini-qr {
+    width: calc(18mm * var(--id-scale, 1));
+    height: calc(18mm * var(--id-scale, 1));
+  }
+
+  .id-sheet-scroll { overflow-x: auto; padding-bottom: 12px; }
+  .id-card-pool { display: none; }
+
+  @media print {
+    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    .id-studio, .id-sheet-label, .as-no-print { display: none !important; }
+    .id-sheet-scroll { overflow: visible !important; padding: 0 !important; }
+    .as-id-sheet {
+      border: none !important;
+      box-shadow: none !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      width: auto !important;
+      min-height: 0 !important;
+    }
+    .as-id-mini { border: 1pt solid #0284c7 !important; }
+    .as-id-mini-head { background: linear-gradient(135deg, #0284c7, #0369a1) !important; color: #fff !important; }
+    .as-id-mini-foot { background: #f0f9ff !important; }
   }
 </style>
 {% endblock %}
 {% block content %}
+{% set lay = id_layout|default({'card_w': 85.6, 'card_h': 54.0, 'gap': 3.0, 'margin': 5.0, 'paper': 'A4', 'orient': 'portrait', 'cut': true}) %}
 <div class="as-no-print as-page-head">
   <div>
-    <h1>🪪 Batch Student ID Cards ({{ cards|length }} Cards &bull; 8 per A4 Page)</h1>
-    <p class="as-page-sub">Scope: <strong>{{ scope_label }}</strong> &bull; Dense 2&times;4 A4 print layout &bull; Zero usernames &bull; Female contacts masked.</p>
+    <h1>🪪 Batch Student ID Cards ({{ cards|length }} Cards)</h1>
+    <p class="as-page-sub">Scope: <strong>{{ scope_label }}</strong> &bull; Choose exact card size (mm) with live sheet-capacity preview &bull; Zero usernames &bull; Female contacts masked.</p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
-    <button type="button" class="as-btn as-btn-primary" onclick="window.print()">🖨️ Print All A4 Sheets</button>
+    <button type="button" class="as-btn as-btn-primary" id="idPrintBtn">🖨️ Print All Sheets</button>
     <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_student_hub') }}">&larr; Student Hub</a>
   </div>
 </div>
 
+<div class="as-no-print id-studio">
+  <div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
+      <strong style="font-size:0.86rem;">📐 ID Card Size &amp; Sheet Setup</strong>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <label style="font-size:0.76rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+          <input type="checkbox" id="idCutChk" {{ 'checked' if lay.cut else '' }} /> Cut Marks
+        </label>
+        <button type="button" class="as-btn as-btn-outline as-btn-sm" id="idResetBtn">Reset CR80</button>
+      </div>
+    </div>
+    <div class="id-ctrl-grid">
+      <label style="grid-column:span 2;">Card Preset
+        <select id="idPresetSel">
+          <option value="85.6x54">CR80 Standard Wallet (85.6 × 54 mm)</option>
+          <option value="80x50">Compact Saver (80 × 50 mm)</option>
+          <option value="90x58">Classic Horizontal (90 × 58 mm)</option>
+          <option value="95x62">Medium (95 × 62 mm)</option>
+          <option value="100x65">Large (100 × 65 mm)</option>
+          <option value="54x85.6">Portrait / Lanyard (54 × 85.6 mm)</option>
+          <option value="65x95">Large Lanyard (65 × 95 mm)</option>
+          <option value="custom">Custom Size…</option>
+        </select>
+      </label>
+      <label>Width (mm)
+        <input type="number" id="idWidthInp" min="45" max="150" step="0.2" value="{{ lay.card_w }}" />
+      </label>
+      <label>Height (mm)
+        <input type="number" id="idHeightInp" min="35" max="150" step="0.2" value="{{ lay.card_h }}" />
+      </label>
+      <label>Gap (mm)
+        <input type="number" id="idGapInp" min="0" max="15" step="0.5" value="{{ lay.gap }}" />
+      </label>
+      <label>Margin (mm)
+        <input type="number" id="idMarginInp" min="2" max="20" step="0.5" value="{{ lay.margin }}" />
+      </label>
+      <label>Paper Size
+        <select id="idPaperSel">
+          <option value="A4" {{ 'selected' if lay.paper == 'A4' else '' }}>A4 (210 × 297 mm)</option>
+          <option value="Letter" {{ 'selected' if lay.paper == 'Letter' else '' }}>Letter (216 × 279 mm)</option>
+        </select>
+      </label>
+      <label>Orientation
+        <select id="idOrientSel">
+          <option value="portrait" {{ 'selected' if lay.orient == 'portrait' else '' }}>Portrait</option>
+          <option value="landscape" {{ 'selected' if lay.orient == 'landscape' else '' }}>Landscape</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
+  <!-- Live Sheet Capacity Preview -->
+  <div class="id-cap-box" id="idCapBox" aria-live="polite">
+    <div class="id-mini-sheet-wrap">
+      <div class="id-mini-sheet" id="idMiniSheet"></div>
+      <span style="font-size:0.65rem;font-weight:700;opacity:0.85;" id="idMiniLabel">Sheet 1 Preview</span>
+    </div>
+    <div class="id-cap-stats">
+      <div class="id-cap-big" id="idPerPageNum">10 / page</div>
+      <div id="idGridDims">2 cols × 5 rows</div>
+      <div id="idSheetsTotal">Total: {{ cards|length }} cards</div>
+      <div id="idUsableInfo" style="font-size:0.69rem;opacity:0.85;margin-top:2px;">A4 Portrait • 85.6 × 54 mm</div>
+    </div>
+  </div>
+</div>
+
 {% if cards %}
-  {% for chunk in cards|batch(8) %}
-  <div class="as-id-sheet">
-    <div class="as-id-grid">
-      {% for item in chunk %}
-      {% set s = item.student %}
+  <!-- Hidden Jinja-rendered pool (keeps QR SVGs, photos, signatures & privacy filters 100% server-rendered) -->
+  <div class="id-card-pool" id="idCardPool">
+    {% for item in cards %}
+    {% set s = item.student %}
+    <div class="as-id-slot" data-id-card="1">
       <div class="as-id-mini">
         <div class="as-id-mini-head">
-          <div style="display:flex;align-items:center;gap:6px;min-width:0;">
-            <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:24px;height:24px;border-radius:5px;background:#fff;padding:1px;object-fit:cover;flex-shrink:0;" onerror="this.style.display='none'" />
-            <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-              <div style="font-size:0.8rem;font-weight:900;line-height:1.1;">{{ cfg.INSTITUTE_NAME }}</div>
-              <div style="font-size:0.62rem;color:#e0f2fe;line-height:1.1;">{{ (cfg.INSTITUTE_TAGLINE or '')[:38] }}</div>
+          <div style="display:flex;align-items:center;gap:1.5mm;min-width:0;">
+            <img class="as-id-logo" src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.style.display='none'" />
+            <div style="overflow:hidden;min-width:0;">
+              <div style="font-size:1.12em;font-weight:900;line-height:1.08;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ cfg.INSTITUTE_NAME }}</div>
+              <div style="font-size:0.78em;color:#e0f2fe;line-height:1.08;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ (cfg.INSTITUTE_TAGLINE or '')[:38] }}</div>
             </div>
           </div>
-          <span style="background:#0c4a6e;color:#e0f2fe;padding:2px 6px;border-radius:6px;font-size:0.62rem;font-weight:800;flex-shrink:0;">ID CARD</span>
+          <span style="background:#0c4a6e;color:#e0f2fe;padding:0.5mm 1.4mm;border-radius:1mm;font-size:0.74em;font-weight:800;flex-shrink:0;">ID CARD</span>
         </div>
 
         <div class="as-id-mini-body">
@@ -102,35 +396,242 @@
             {% if s.photo %}
               <img src="{{ url_for('public.serve_private_media', filename=s.photo) }}" alt="{{ s.name }}" style="width:100%;height:100%;object-fit:cover;" />
             {% else %}
-              <span style="font-size:1.45rem;font-weight:900;color:#0284c7;">{{ (s.name or 'S')[:1] }}</span>
+              <span style="font-size:2.2em;font-weight:900;color:#0284c7;">{{ (s.name or 'S')[:1] }}</span>
             {% endif %}
           </div>
-          <div style="flex:1;min-width:0;">
-            <div style="font-size:0.84rem;font-weight:900;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ s.name }}</div>
-            <div><strong>{{ cfg.CLASS_LABEL }}:</strong> {{ s.school_class or '-' }} ({{ s.batch or '-' }})</div>
-            <div><strong>Adm:</strong> {{ s.admission_number or '-' }} &bull; <strong>Roll:</strong> {{ s.roll_number or '-' }}</div>
-            <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><strong>Father:</strong> {{ s.father_name or '-' }}</div>
-            <div><strong>Mob:</strong> {{ s.phone|priv_phone(s) or '-' }}</div>
-            <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><strong>Addr:</strong> {{ s.post_office or s.address_line or '-' }}{% if s.district %}, {{ s.district }}{% endif %}</div>
+          <div class="as-id-mini-details">
+            <div class="as-id-mini-name">{{ s.name }}</div>
+            <div class="as-id-mini-line"><strong>{{ cfg.CLASS_LABEL }}:</strong> {{ s.school_class or '-' }} ({{ s.batch or '-' }})</div>
+            <div class="as-id-mini-line"><strong>Adm:</strong> {{ s.admission_number or '-' }} &bull; <strong>Roll:</strong> {{ s.roll_number or '-' }}</div>
+            <div class="as-id-mini-line"><strong>Father:</strong> {{ s.father_name or '-' }}</div>
+            <div class="as-id-mini-line"><strong>Mob:</strong> {{ s.phone|priv_phone(s) or '-' }}</div>
+            <div class="as-id-mini-line"><strong>Addr:</strong> {{ s.post_office or s.address_line or '-' }}{% if s.district %}, {{ s.district }}{% endif %}</div>
           </div>
-          <div style="flex-shrink:0;">{{ item.qr_svg|safe }}</div>
+          <div class="as-id-mini-qr">{{ item.qr_svg|safe }}</div>
         </div>
 
-        <div class="as-id-mini-foot" style="align-items:flex-end;">
+        <div class="as-id-mini-foot">
           <span>Session: {{ s.academic_session or default_academic_session }} &bull; {{ cfg.INSTITUTE_PHONE or 'Authorized ID' }}</span>
-          <span style="text-align:center;line-height:1.1;">
+          <span style="text-align:center;line-height:1.08;">
             {% if principal_signature_path %}
-            <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Sig" style="max-height:20px;max-width:74px;object-fit:contain;display:block;margin:0 auto 1px;" />
+            <img class="as-id-sig-img" src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Sig" />
             {% endif %}
-            <span style="border-top:1px solid #0284c7;display:inline-block;padding-top:1px;font-size:0.58rem;">Principal</span>
+            <span style="border-top:0.6pt solid #0284c7;display:inline-block;padding-top:0.2mm;font-size:0.86em;">Principal</span>
           </span>
         </div>
       </div>
-      {% endfor %}
     </div>
+    {% endfor %}
   </div>
-  {% endfor %}
+
+  <!-- Live paginated print sheets rendered here -->
+  <div class="id-sheet-scroll" id="idSheetsContainer"></div>
+
+  <script nonce="{{ csp_nonce }}">
+    (function () {
+      var pool = document.getElementById('idCardPool');
+      var container = document.getElementById('idSheetsContainer');
+      var pageStyle = document.getElementById('idDynamicPageStyle');
+      var presetSel = document.getElementById('idPresetSel');
+      var wInp = document.getElementById('idWidthInp');
+      var hInp = document.getElementById('idHeightInp');
+      var gapInp = document.getElementById('idGapInp');
+      var marginInp = document.getElementById('idMarginInp');
+      var paperSel = document.getElementById('idPaperSel');
+      var orientSel = document.getElementById('idOrientSel');
+      var cutChk = document.getElementById('idCutChk');
+      var resetBtn = document.getElementById('idResetBtn');
+      var printBtn = document.getElementById('idPrintBtn');
+
+      var perPageNum = document.getElementById('idPerPageNum');
+      var gridDims = document.getElementById('idGridDims');
+      var sheetsTotal = document.getElementById('idSheetsTotal');
+      var usableInfo = document.getElementById('idUsableInfo');
+      var miniSheet = document.getElementById('idMiniSheet');
+      var miniLabel = document.getElementById('idMiniLabel');
+
+      var cardNodes = Array.prototype.slice.call(pool.querySelectorAll('[data-id-card="1"]'));
+      var totalCards = cardNodes.length;
+
+      function clamp(val, lo, hi, fallback) {
+        var n = parseFloat(val);
+        if (isNaN(n)) return fallback;
+        return Math.max(lo, Math.min(hi, n));
+      }
+
+      function syncPresetSelect(w, h) {
+        var key = String(w) + 'x' + String(h);
+        var found = false;
+        Array.prototype.forEach.call(presetSel.options, function (opt) {
+          if (opt.value === key) found = true;
+        });
+        presetSel.value = found ? key : 'custom';
+      }
+
+      function getPaperDims(paper, orient) {
+        var w = paper === 'Letter' ? 215.9 : 210.0;
+        var h = paper === 'Letter' ? 279.4 : 297.0;
+        return orient === 'landscape' ? { w: h, h: w } : { w: w, h: h };
+      }
+
+      function renderMiniPreview(paperW, paperH, margin, gap, cols, rows, filledFirst) {
+        var maxPreviewPx = 76;
+        var scale = maxPreviewPx / Math.max(paperW, paperH);
+        var pw = Math.round(paperW * scale);
+        var ph = Math.round(paperH * scale);
+        miniSheet.style.width = pw + 'px';
+        miniSheet.style.height = ph + 'px';
+        miniSheet.style.padding = Math.max(2, Math.round(margin * scale)) + 'px';
+        miniSheet.style.gap = Math.max(1, Math.round(gap * scale)) + 'px';
+        miniSheet.style.gridTemplateColumns = 'repeat(' + cols + ', 1fr)';
+        miniSheet.style.gridTemplateRows = 'repeat(' + rows + ', 1fr)';
+        var html = '';
+        var perPage = cols * rows;
+        for (var i = 0; i < perPage; i++) {
+          if (i < filledFirst) {
+            html += '<div class="id-mini-slot">' + (perPage <= 20 ? (i + 1) : '') + '</div>';
+          } else {
+            html += '<div class="id-mini-slot is-empty"></div>';
+          }
+        }
+        miniSheet.innerHTML = html;
+        if (miniLabel) {
+          miniLabel.textContent = filledFirst + '/' + perPage + ' on Sheet 1';
+        }
+      }
+
+      function updateUrlParams(w, h, gap, margin, paper, orient, cut) {
+        try {
+          var url = new URL(window.location.href);
+          url.searchParams.set('card_w', String(w));
+          url.searchParams.set('card_h', String(h));
+          url.searchParams.set('gap', String(gap));
+          url.searchParams.set('margin', String(margin));
+          url.searchParams.set('paper', paper);
+          url.searchParams.set('orient', orient);
+          url.searchParams.set('cut', cut ? '1' : '0');
+          window.history.replaceState({}, '', url.toString());
+        } catch (e) {}
+      }
+
+      function reflow() {
+        var cardW = clamp(wInp.value, 45, 150, 85.6);
+        var cardH = clamp(hInp.value, 35, 150, 54.0);
+        var gap = clamp(gapInp.value, 0, 15, 3.0);
+        var margin = clamp(marginInp.value, 2, 20, 5.0);
+        var paper = paperSel.value === 'Letter' ? 'Letter' : 'A4';
+        var orient = orientSel.value === 'landscape' ? 'landscape' : 'portrait';
+        var showCut = !!(cutChk && cutChk.checked);
+
+        syncPresetSelect(cardW, cardH);
+
+        var pDims = getPaperDims(paper, orient);
+        var usableW = Math.max(cardW, pDims.w - margin * 2);
+        var usableH = Math.max(cardH, pDims.h - margin * 2);
+        var cols = Math.max(1, Math.floor((usableW + gap + 0.05) / (cardW + gap)));
+        var rows = Math.max(1, Math.floor((usableH + gap + 0.05) / (cardH + gap)));
+        var perPage = Math.max(1, cols * rows);
+        var numSheets = Math.max(1, Math.ceil(totalCards / perPage));
+        var lastCount = totalCards > 0 ? (totalCards - (numSheets - 1) * perPage) : 0;
+        var isPortraitCard = cardH > cardW * 1.12;
+        var cardScale = isPortraitCard
+          ? Math.max(0.68, Math.min(1.42, Math.min(cardW / 54.0, cardH / 85.6) * 0.94))
+          : Math.max(0.66, Math.min(1.42, Math.min(cardW / 85.6, cardH / 54.0)));
+
+        // Dynamic @page rule for exact physical printing
+        if (pageStyle) {
+          pageStyle.textContent = '@page { size: ' + paper + ' ' + orient + '; margin: ' + margin + 'mm; }';
+        }
+
+        // Update live capacity stats + mini preview
+        if (perPageNum) perPageNum.textContent = perPage + ' ID' + (perPage === 1 ? '' : 's') + ' / page';
+        if (gridDims) gridDims.textContent = cols + ' col' + (cols === 1 ? '' : 's') + ' × ' + rows + ' row' + (rows === 1 ? '' : 's');
+        if (sheetsTotal) {
+          sheetsTotal.innerHTML = '<strong>' + numSheets + '</strong> sheet' + (numSheets === 1 ? '' : 's') +
+            ' for ' + totalCards + ' card' + (totalCards === 1 ? '' : 's') +
+            (numSheets > 1 ? ' (last: ' + lastCount + '/' + perPage + ')' : (lastCount < perPage ? ' (' + (perPage - lastCount) + ' empty)' : ' (full!)'));
+        }
+        if (usableInfo) {
+          usableInfo.textContent = paper + ' ' + orient + ' • ' + cardW + ' × ' + cardH + ' mm' + (isPortraitCard ? ' (Portrait card)' : '');
+        }
+        renderMiniPreview(pDims.w, pDims.h, margin, gap, cols, rows, Math.min(totalCards, perPage));
+
+        // Rebuild paginated print sheets cleanly from hidden pool clones
+        var frag = document.createDocumentFragment();
+        for (var sIdx = 0; sIdx < numSheets; sIdx++) {
+          var start = sIdx * perPage;
+          var end = Math.min(totalCards, start + perPage);
+
+          var lbl = document.createElement('div');
+          lbl.className = 'id-sheet-label as-no-print';
+          lbl.innerHTML = '<span>Sheet ' + (sIdx + 1) + ' of ' + numSheets + ' (' + paper + ' ' + orient + ')</span>' +
+            '<span>Cards ' + (start + 1) + '–' + end + ' (' + (end - start) + '/' + perPage + ' filled)</span>';
+          frag.appendChild(lbl);
+
+          var sheetEl = document.createElement('div');
+          sheetEl.className = 'as-id-sheet' + (showCut ? ' show-cut' : '');
+          sheetEl.style.setProperty('--sheet-w', pDims.w + 'mm');
+          sheetEl.style.setProperty('--sheet-h', pDims.h + 'mm');
+          sheetEl.style.setProperty('--id-margin', margin + 'mm');
+          sheetEl.style.setProperty('--id-w', cardW + 'mm');
+          sheetEl.style.setProperty('--id-h', cardH + 'mm');
+          sheetEl.style.setProperty('--id-gap', gap + 'mm');
+          sheetEl.style.setProperty('--id-cols', String(cols));
+          sheetEl.style.setProperty('--id-scale', cardScale.toFixed(3));
+
+          var gridEl = document.createElement('div');
+          gridEl.className = 'as-id-grid';
+          for (var i = start; i < end; i++) {
+            var clone = cardNodes[i].cloneNode(true);
+            var inner = clone.querySelector('.as-id-mini');
+            if (inner) inner.classList.toggle('is-portrait', isPortraitCard);
+            gridEl.appendChild(clone);
+          }
+          sheetEl.appendChild(gridEl);
+          frag.appendChild(sheetEl);
+        }
+        container.innerHTML = '';
+        container.appendChild(frag);
+        updateUrlParams(cardW, cardH, gap, margin, paper, orient, showCut);
+      }
+
+      if (presetSel) {
+        presetSel.addEventListener('change', function () {
+          if (presetSel.value !== 'custom') {
+            var parts = presetSel.value.split('x');
+            wInp.value = parts[0];
+            hInp.value = parts[1];
+          }
+          reflow();
+        });
+      }
+      [wInp, hInp, gapInp, marginInp, paperSel, orientSel, cutChk].forEach(function (el) {
+        if (el) el.addEventListener('input', reflow);
+        if (el) el.addEventListener('change', reflow);
+      });
+      if (resetBtn) {
+        resetBtn.addEventListener('click', function () {
+          wInp.value = '85.6';
+          hInp.value = '54';
+          gapInp.value = '3';
+          marginInp.value = '5';
+          paperSel.value = 'A4';
+          orientSel.value = 'portrait';
+          if (cutChk) cutChk.checked = true;
+          reflow();
+        });
+      }
+      if (printBtn) {
+        printBtn.addEventListener('click', function () {
+          reflow();
+          window.print();
+        });
+      }
+      window.addEventListener('beforeprint', reflow);
+      reflow();
+    })();
+  </script>
 {% else %}
-<div class="as-card" style="text-align:center;color:var(--as-muted);">No students found for the selected ID Card print scope.</div>
+<div class="as-card" style="text-align:center;color:var(--as-muted);padding:20px;">No students found for the selected ID Card print scope.</div>
 {% endif %}
 {% endblock %}

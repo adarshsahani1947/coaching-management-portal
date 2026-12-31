@@ -1,27 +1,32 @@
 {% extends "layout/base.html" %}
 {% block title %}Student Roster Print — {{ scope_label }}{% endblock %}
 {% block extra_head %}
+<style id="rosterPageStyle" nonce="{{ csp_nonce }}">
+  @page { size: A4 portrait; margin: 5mm; }
+</style>
 <style nonce="{{ csp_nonce }}">
-  @media print {
-    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-    @page { size: A4 portrait; margin: 6mm; }
-    .as-container { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
-    .as-card { box-shadow: none !important; border: none !important; padding: 0 !important; }
-    .as-roster-hdr { padding: 8px 12px !important; margin-bottom: 6px !important; border-radius: 6px !important; }
-    .as-roster-tbl { font-size: 7.4pt !important; }
-    .as-roster-tbl th { padding: 3px 4px !important; font-size: 7pt !important; }
-    .as-roster-tbl td { padding: 2.5px 4px !important; }
-  }
   .as-roster-hdr {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
     background: linear-gradient(135deg, #0284c7, #0369a1); color: #fff;
-    padding: 10px 14px; border-radius: 10px; margin-bottom: 10px;
+    padding: 8px 12px; border-radius: 7px; margin-bottom: 6px;
   }
-  .as-roster-tbl { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
-  .as-roster-tbl th { background: #0c4a6e; color: #fff; padding: 5px 6px; text-align: left; font-size: 0.72rem; text-transform: uppercase; }
-  .as-roster-tbl td { padding: 4px 6px; border-bottom: 1px solid #cbd5e1; }
+  .as-roster-tbl { width: 100%; border-collapse: collapse; font-size: 0.76rem; }
+  .as-roster-tbl th { background: #0c4a6e; color: #fff; padding: 4px 5px; text-align: left; font-size: 0.7rem; text-transform: uppercase; border: 0.6px solid #0369a1; }
+  .as-roster-tbl td { padding: 3px 5px; border: 0.5px solid #cbd5e1; vertical-align: middle; }
+  .as-roster-tbl tbody tr { break-inside: avoid; page-break-inside: avoid; }
   .as-roster-tbl tbody tr:nth-child(even) { background: #f0f9ff; }
   .as-roster-tbl tbody tr:nth-child(odd) { background: #ffffff; }
+  .as-roster-sheet.is-dense .as-roster-tbl { font-size: 6.7pt; }
+  .as-roster-sheet.is-dense .as-roster-tbl th { padding: 2px 3.5px; font-size: 6.4pt; }
+  .as-roster-sheet.is-dense .as-roster-tbl td { padding: 1.8px 3.5px; }
+  @media print {
+    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    .as-roster-sheet { border: none !important; padding: 0 !important; margin: 0 !important; width: 100% !important; }
+    .as-roster-hdr { padding: 6px 10px !important; margin-bottom: 5px !important; border-radius: 4px !important; }
+    .as-roster-tbl th { background: #0c4a6e !important; color: #fff !important; border: 0.5pt solid #0369a1 !important; }
+    .as-roster-tbl tbody tr:nth-child(even) td { background: #f0f9ff !important; }
+    .as-roster-tbl tbody tr:nth-child(odd) td { background: #ffffff !important; }
+  }
 </style>
 {% endblock %}
 {% block content %}
@@ -30,13 +35,22 @@
     <h1>🖨️ Printable Student Roster (All {{ students|length }} Records — Unpaginated)</h1>
     <p class="as-page-sub">Scope: <strong>{{ scope_label }}</strong> &bull; Female contacts masked &bull; Usernames omitted.</p>
   </div>
-  <div style="display:flex;gap:8px;">
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+    <select id="rosterPaperSel" class="cmp-select" style="width:auto;padding:5px 8px;font-size:0.8rem;">
+      <option value="A4" selected>A4</option>
+      <option value="Letter">Letter</option>
+    </select>
+    <select id="rosterOrientSel" class="cmp-select" style="width:auto;padding:5px 8px;font-size:0.8rem;">
+      <option value="portrait" selected>Portrait</option>
+      <option value="landscape">Landscape</option>
+    </select>
+    <label style="font-size:0.8rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="rosterDenseChk" checked /> Compact</label>
     <button type="button" class="as-btn as-btn-primary" onclick="window.print()">🖨️ Print Full Roster</button>
     <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_student_hub') }}">&larr; Student Hub</a>
   </div>
 </div>
 
-<div class="as-card">
+<div class="as-roster-sheet is-dense" id="rosterSheet">
   <div class="as-roster-hdr">
     <div style="display:flex;align-items:center;gap:12px;">
       <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:48px;height:48px;border-radius:8px;background:#fff;padding:2px;object-fit:cover;" onerror="this.style.display='none'" />
@@ -85,4 +99,23 @@
     </tbody>
   </table>
 </div>
+<script nonce="{{ csp_nonce }}">
+  (function () {
+    var ps = document.getElementById('rosterPageStyle');
+    var pSel = document.getElementById('rosterPaperSel');
+    var oSel = document.getElementById('rosterOrientSel');
+    var dChk = document.getElementById('rosterDenseChk');
+    var sheet = document.getElementById('rosterSheet');
+    function sync() {
+      var paper = (pSel && pSel.value) || 'A4';
+      var orient = (oSel && oSel.value) || 'portrait';
+      if (ps) ps.textContent = '@page { size: ' + paper + ' ' + orient + '; margin: 5mm; }';
+      if (sheet && dChk) sheet.classList.toggle('is-dense', !!dChk.checked);
+    }
+    if (pSel) pSel.addEventListener('change', sync);
+    if (oSel) oSel.addEventListener('change', sync);
+    if (dChk) dChk.addEventListener('change', sync);
+    sync();
+  })();
+</script>
 {% endblock %}

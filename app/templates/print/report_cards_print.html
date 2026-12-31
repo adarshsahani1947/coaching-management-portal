@@ -4,23 +4,31 @@
 <style nonce="{{ csp_nonce }}">
   {% set pp = per_page|default(1)|int %}
   @media print {
-    @page { size: A4 portrait; margin: {{ '6mm' if pp == 1 else '5mm' }}; }
-    .as-container { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
-    .as-rc-sheet { page-break-after: always; }
-    .as-rc-sheet:last-child { page-break-after: auto; }
+    @page { size: A4 portrait; margin: {{ '5mm' if pp == 1 else '4mm' }}; }
+    .as-rc-sheet { page-break-after: always; break-after: page; }
+    .as-rc-sheet:last-child { page-break-after: auto; break-after: auto; }
   }
   .as-rc-card {
     page-break-inside: avoid; break-inside: avoid;
-    border: 1.5px solid #0284c7; border-radius: 8px;
-    background: #fff; padding: {{ '12px' if pp == 1 else ('8px 10px' if pp == 2 else '6px 8px') }};
-    margin-bottom: {{ '12px' if pp == 1 else ('7px' if pp == 2 else '5px') }};
+    border: 1.4px solid #0284c7; border-radius: 7px;
+    background: #fff; padding: {{ '10px 12px' if pp == 1 else ('6px 9px' if pp == 2 else '4px 7px') }};
+    margin-bottom: {{ '8px' if pp == 1 else ('4px' if pp == 2 else '3px') }};
+  }
+  .as-rc-cut {
+    border-top: 1px dashed #94a3b8;
+    text-align: center;
+    font-size: 6.5pt;
+    color: #64748b;
+    margin: {{ '8px 0' if pp == 1 else ('4px 0' if pp == 2 else '3px 0') }};
+    padding-top: 1px;
+    letter-spacing: 0.04em;
   }
   {% if pp == 2 %}
-  .as-rc-card { font-size: 0.78rem; }
-  .as-rc-card .as-table th, .as-rc-card .as-table td { padding: 3px 6px !important; font-size: 0.74rem !important; }
+  .as-rc-card { font-size: 0.75rem; }
+  .as-rc-card .as-table th, .as-rc-card .as-table td { padding: 2px 5px !important; font-size: 0.7rem !important; }
   {% elif pp == 3 %}
-  .as-rc-card { font-size: 0.68rem; }
-  .as-rc-card .as-table th, .as-rc-card .as-table td { padding: 2px 5px !important; font-size: 0.65rem !important; }
+  .as-rc-card { font-size: 0.65rem; }
+  .as-rc-card .as-table th, .as-rc-card .as-table td { padding: 1.5px 4px !important; font-size: 0.61rem !important; }
   {% endif %}
 </style>
 {% endblock %}
@@ -146,6 +154,7 @@
       </div>
     </div>
   </div>
+  {% if not loop.last %}<div class="as-rc-cut">✂ Cut Here</div>{% endif %}
   {% endfor %}
 </div>
 {% endfor %}

@@ -497,69 +497,312 @@ def build_page_numbers(page: int, total_pages: int, window: int = 2) -> List[Any
     return pages
 
 
+def _fuzzy_fold(s: str) -> str:
+    """Fold repeated letters and common phonetic spelling variants (Indian English/Hindi)."""
+    if not s:
+        return ""
+    out = s.lower()
+    # Collapse vowel/consonant digraphs & phonetic equivalents
+    for src, dst in (
+        ("ph", "f"),
+        ("bh", "b"),
+        ("dh", "d"),
+        ("gh", "g"),
+        ("kh", "k"),
+        ("th", "t"),
+        ("sh", "s"),
+        ("ch", "c"),
+        ("ck", "k"),
+        ("qu", "k"),
+        ("ee", "i"),
+        ("oo", "u"),
+        ("aa", "a"),
+        ("ai", "e"),
+        ("v", "w"),
+        ("z", "j"),
+        ("q", "k"),
+        ("x", "ks"),
+        ("y", "i"),
+    ):
+        out = out.replace(src, dst)
+    # Collapse consecutive repeated characters (e.g. "hhh" -> "h", "rahhul" -> "rahul")
+    out = re.sub(r"(.)\1+", r"\1", out)
+    return out
+
+
+def _damerau_distance(a: str, b: str, max_dist: int = 3) -> int:
+    """Bounded optimal string alignment distance (handles insertions, deletions, subs, transpositions)."""
+    la, lb = len(a), len(b)
+    if abs(la - lb) > max_dist:
+        return max_dist + 1
+    if a == b:
+        return 0
+    if la == 0:
+        return lb
+    if lb == 0:
+        return la
+    prev_prev = list(range(lb + 1))
+    prev = list(range(lb + 1))
+    for i in range(1, la + 1):
+        curr = [i] + [0] * lb
+        row_min = curr[0]
+        ai = a[i - 1]
+        for j in range(1, lb + 1):
+            cost = 0 if ai == b[j - 1] else 1
+            val = min(
+                prev[j] + 1,       # deletion
+                curr[j - 1] + 1,   # insertion
+                prev[j - 1] + cost # substitution
+            )
+            if i > 1 and j > 1 and ai == b[j - 2] and a[i - 2] == b[j - 1]:
+                val = min(val, prev_prev[j - 2] + 1)  # transposition
+            curr[j] = val
+            if val < row_min:
+                row_min = val
+        if row_min > max_dist:
+            return max_dist + 1
+        prev_prev, prev = prev, curr
+    return prev[lb]
+
+
+def _is_subsequence(needle: str, haystack: str) -> bool:
+    it = iter(haystack)
+    return all(ch in it for ch in needle)
+
+
+def _bigram_dice(a: str, b: str) -> float:
+    if len(a) < 2 or len(b) < 2:
+        return 0.0
+    ba = {a[i : i + 2] for i in range(len(a) - 1)}
+    bb = {b[i : i + 2] for i in range(len(b) - 1)}
+    if not ba or not bb:
+        return 0.0
+    return (2.0 * len(ba & bb)) / (len(ba) + len(bb))
+
+
 def _typo_match_score(query_lower: str, query_tokens: List[str], field_values: Sequence[str]) -> float:
-    """Fast typo-tolerant matcher optimized for up to 50,000+ student records."""
+    """
+    Fast multi-tier typo-tolerant fuzzy matcher optimized for up to 50,000+ records.
+    Scoring tiers (strictly descending so best matches always appear at the top):
+      100.0        : Exact field match
+      93.0 - 97.5  : Full-field prefix match (closer length ranks higher)
+      88.0 - 92.5  : Token prefix match (earlier/closer token ranks higher)
+      80.0 - 86.5  : Exact substring match (earlier/closer match ranks higher)
+      66.0 - 85.0  : Damerau-Levenshtein transposition/typo & SequenceMatcher match
+      56.0 - 78.0  : Phonetic / repeat-collapsed fuzzy match (e.g. "rahhul" -> "Rahul", "sahni" -> "Sahani")
+      42.0 - 58.0  : Multi-token partial, ordered subsequence, or bigram overlap fallback
+      32.0 - 46.0  : Repeated single-char fallback (e.g. "hhh" -> names starting with/containing "h")
+    """
+    q = (query_lower or "").strip().lower()
+    if not q:
+        return 0.0
     best = 0.0
     combined_parts: List[str] = []
-    q_len = len(query_lower)
+    q_len = len(q)
+    q_collapsed = re.sub(r"(.)\1+", r"\1", q)
+    q_fold = _fuzzy_fold(q)
+    is_repeated_single = (len(q_collapsed) == 1 and q_len >= 2)
+    single_ch = q_collapsed if is_repeated_single else ""
+    q_alnum = re.sub(r"[^a-z0-9\u0900-\u097f]+", "", q)
 
-    for raw_v in field_values:
+    for f_idx, raw_v in enumerate(field_values):
         val = (raw_v or "").strip().lower()
         if not val:
             continue
         combined_parts.append(val)
-        if query_lower == val:
-            return 100.0
-        if val.startswith(query_lower):
-            if 94.0 > best:
-                best = 94.0
-        elif query_lower in val:
-            if 84.0 > best:
-                best = 84.0
-        else:
-            # Check prefix window & subtokens separated by whitespace / _ / - / . (e.g. "audt_stu" -> "audit_stu_1230")
-            if q_len >= 3 and len(val) > q_len:
-                win = val[: q_len + 2]
-                w_ratio = difflib.SequenceMatcher(None, query_lower, win).ratio() * 100.0
-                if w_ratio >= 76.0 and w_ratio > best:
-                    best = max(best, w_ratio)
-                # Also compare against exact-length prefix window for missing/extra char typos
-                win_eq = val[: q_len + 1]
-                we_ratio = difflib.SequenceMatcher(None, query_lower, win_eq).ratio() * 100.0
-                if we_ratio >= 78.0 and we_ratio > best:
-                    best = max(best, we_ratio)
-            for tok in re.split(r"[\s_\-\.]+", val):
-                if not tok:
-                    continue
-                if tok.startswith(query_lower):
-                    best = max(best, 90.0)
-                    break
-                if q_len >= 3 and abs(len(tok) - q_len) <= 3:
-                    ratio = difflib.SequenceMatcher(None, query_lower, tok).ratio() * 100.0
-                    if ratio >= 66.0 and ratio > best:
-                        best = ratio
-            if best < 70.0 and q_len >= 3 and abs(len(val) - q_len) <= max(4, q_len // 2):
-                ratio = difflib.SequenceMatcher(None, query_lower, val).ratio() * 100.0
-                if ratio >= 64.0 and ratio > best:
-                    best = ratio
+        # Mild priority nudge for primary identity fields (name / admission / roll)
+        field_bonus = 0.6 if f_idx == 0 else (0.3 if f_idx in (1, 3, 4) else 0.0)
 
+        if q == val:
+            return round(100.0 + field_bonus * 0.1, 3)
+
+        if val.startswith(q):
+            len_pen = min(4.0, (len(val) - q_len) * 0.18)
+            cand = 97.5 - len_pen + field_bonus
+            if cand > best:
+                best = cand
+            continue
+
+        pos = val.find(q)
+        if pos != -1:
+            tokens_tmp = re.split(r"[\s_\-\.\/]+", val)
+            tok_pref = next((ti for ti, tk in enumerate(tokens_tmp) if tk.startswith(q)), -1)
+            if tok_pref >= 0:
+                len_pen = min(3.5, (len(tokens_tmp[tok_pref]) - q_len) * 0.2)
+                cand = 92.2 - min(1.5, tok_pref * 0.4) - len_pen + field_bonus
+            else:
+                pos_pen = min(4.0, pos * 0.22)
+                cand = 86.2 - pos_pen + field_bonus
+            if cand > best:
+                best = cand
+            continue
+
+        # Normalized alphanumeric match (handles spaces/dashes in phone, admission no, etc.)
+        if q_alnum and len(q_alnum) >= 2:
+            v_alnum = re.sub(r"[^a-z0-9\u0900-\u097f]+", "", val)
+            if v_alnum == q_alnum:
+                cand = 98.5 + field_bonus
+                if cand > best:
+                    best = cand
+                continue
+            if v_alnum.startswith(q_alnum):
+                cand = 94.0 - min(3.5, (len(v_alnum) - len(q_alnum)) * 0.15) + field_bonus
+                if cand > best:
+                    best = cand
+                continue
+            if len(q_alnum) >= 3 and q_alnum in v_alnum:
+                cand = 83.5 - min(3.0, v_alnum.find(q_alnum) * 0.2) + field_bonus
+                if cand > best:
+                    best = cand
+
+        # Repeated single-letter query (e.g. "hhh"): match primary char with sensible ranking
+        if is_repeated_single:
+            ch_count = val.count(single_ch)
+            if ch_count > 0:
+                tokens_tmp = [tk for tk in re.split(r"[\s_\-\.\/]+", val) if tk]
+                starts_tok = any(tk.startswith(single_ch) for tk in tokens_tmp)
+                if val.startswith(single_ch):
+                    cand = 45.0 + min(3.5, ch_count * 0.9) + field_bonus
+                elif starts_tok:
+                    cand = 40.0 + min(3.5, ch_count * 0.9) + field_bonus
+                else:
+                    cand = 32.0 + min(4.0, ch_count * 1.1) + field_bonus
+                if cand > best:
+                    best = cand
+            continue
+
+        # Token-level fuzzy matching (transpositions, missing/extra chars, phonetic)
+        tokens = [tk for tk in re.split(r"[\s_\-\.\/]+", val) if tk]
+        for ti, tok in enumerate(tokens):
+            tok_pen = min(1.5, ti * 0.35)
+            # Repeat-collapsed & phonetic match
+            tok_col = re.sub(r"(.)\1+", r"\1", tok)
+            if len(q_collapsed) >= 2:
+                if tok_col == q_collapsed:
+                    cand = 83.0 - tok_pen + field_bonus
+                    if cand > best:
+                        best = cand
+                    continue
+                if tok_col.startswith(q_collapsed):
+                    cand = 76.5 - tok_pen - min(3.0, (len(tok_col) - len(q_collapsed)) * 0.3) + field_bonus
+                    if cand > best:
+                        best = cand
+                elif len(q_collapsed) >= 3 and q_collapsed in tok_col:
+                    cand = 68.0 - tok_pen + field_bonus
+                    if cand > best:
+                        best = cand
+
+            if len(q_fold) >= 2:
+                tok_fold = _fuzzy_fold(tok)
+                if tok_fold == q_fold:
+                    cand = 80.5 - tok_pen + field_bonus
+                    if cand > best:
+                        best = cand
+                    continue
+                if tok_fold.startswith(q_fold):
+                    cand = 73.0 - tok_pen - min(3.0, (len(tok_fold) - len(q_fold)) * 0.35) + field_bonus
+                    if cand > best:
+                        best = cand
+                elif len(q_fold) >= 3 and abs(len(tok_fold) - len(q_fold)) <= 2:
+                    fd = _damerau_distance(q_fold, tok_fold, max_dist=2 if len(q_fold) >= 4 else 1)
+                    if fd <= (2 if len(q_fold) >= 4 else 1):
+                        cand = (76.0 - fd * 8.0) - tok_pen + field_bonus
+                        if cand > best:
+                            best = cand
+
+            # Damerau-Levenshtein & SequenceMatcher on raw token
+            if q_len >= 3:
+                max_ed = 1 if q_len <= 4 else (2 if q_len <= 8 else 3)
+                if abs(len(tok) - q_len) <= max_ed:
+                    ed = _damerau_distance(q, tok, max_dist=max_ed)
+                    if ed <= max_ed:
+                        sim = 1.0 - (ed / max(len(tok), q_len))
+                        cand = 64.0 + sim * 22.0 - tok_pen + field_bonus
+                        if cand > best:
+                            best = cand
+                if len(tok) > q_len:
+                    for w_len in (q_len, q_len + 1):
+                        win = tok[:w_len]
+                        ed_w = _damerau_distance(q, win, max_dist=1 if q_len <= 5 else 2)
+                        if ed_w <= (1 if q_len <= 5 else 2):
+                            cand = 70.0 + (1.0 - ed_w / max(w_len, q_len)) * 15.0 - tok_pen + field_bonus
+                            if cand > best:
+                                best = cand
+                if best < 66.0 and abs(len(tok) - q_len) <= 3:
+                    ratio = difflib.SequenceMatcher(None, q, tok).ratio() * 100.0
+                    if ratio >= 62.0:
+                        cand = ratio * 0.85 - tok_pen + field_bonus
+                        if cand > best:
+                            best = cand
+
+            # Ordered subsequence / bigram overlap fallback for heavier typos
+            if best < 58.0 and q_len >= 3:
+                if _is_subsequence(q_collapsed, tok_col):
+                    density = len(q_collapsed) / max(len(tok_col), 1)
+                    if density >= 0.55:
+                        cand = 44.0 + density * 14.0 - tok_pen + field_bonus
+                        if cand > best:
+                            best = cand
+                else:
+                    dice = _bigram_dice(q_fold or q, _fuzzy_fold(tok) or tok)
+                    if dice >= 0.38:
+                        cand = 40.0 + dice * 24.0 - tok_pen + field_bonus
+                        if cand > best:
+                            best = cand
+
+        # Whole-field SequenceMatcher fallback (handles missing space, e.g. "aaravsahani")
+        if best < 66.0 and q_len >= 4 and len(val) > q_len:
+            win = val[: q_len + 2]
+            w_ratio = difflib.SequenceMatcher(None, q, win).ratio() * 100.0
+            if w_ratio >= 66.0:
+                cand = w_ratio * 0.86 + field_bonus
+                if cand > best:
+                    best = cand
+        if best < 62.0 and q_len >= 3 and abs(len(val) - q_len) <= max(4, q_len // 2):
+            ratio = difflib.SequenceMatcher(None, q, val).ratio() * 100.0
+            if ratio >= 62.0:
+                cand = ratio * 0.82 + field_bonus
+                if cand > best:
+                    best = cand
+
+    # Multi-token query scoring (e.g. "arav shni" matching name + father_name/class)
     if len(query_tokens) > 1 and combined_parts:
         joined = " ".join(combined_parts)
+        j_words = [w for w in re.split(r"[\s_\-\.\/]+", joined) if w]
+        j_folded = [_fuzzy_fold(w) for w in j_words]
+        tok_scores: List[float] = []
         matched = 0
         for qt in query_tokens:
             if qt in joined:
                 matched += 1
-            elif len(qt) >= 3:
-                for w in joined.split():
-                    if abs(len(w) - len(qt)) <= 2 and difflib.SequenceMatcher(None, qt, w).ratio() >= 0.72:
-                        matched += 1
-                        break
+                tok_scores.append(1.0)
+                continue
+            qtf = _fuzzy_fold(qt)
+            found_sim = 0.0
+            for wi, w in enumerate(j_words):
+                if len(qt) >= 2 and (w.startswith(qt) or j_folded[wi].startswith(qtf)):
+                    found_sim = max(found_sim, 0.9)
+                elif len(qt) >= 3 and abs(len(w) - len(qt)) <= 2:
+                    ed = _damerau_distance(qt, w, max_dist=1 if len(qt) <= 5 else 2)
+                    if ed <= (1 if len(qt) <= 5 else 2):
+                        found_sim = max(found_sim, 1.0 - ed / max(len(w), len(qt)))
+                    elif _fuzzy_fold(w) == qtf:
+                        found_sim = max(found_sim, 0.88)
+                    else:
+                        r = difflib.SequenceMatcher(None, qt, w).ratio()
+                        if r >= 0.65:
+                            found_sim = max(found_sim, r * 0.9)
+            if found_sim > 0.0:
+                matched += 1
+                tok_scores.append(found_sim)
         if matched == len(query_tokens):
-            best = max(best, 88.0)
+            avg_sim = sum(tok_scores) / len(tok_scores)
+            best = max(best, 82.0 + avg_sim * 11.0)
         elif matched > 0:
-            best = max(best, 60.0 + (matched * 10.0))
+            avg_sim = sum(tok_scores) / len(query_tokens)
+            best = max(best, 48.0 + avg_sim * 30.0)
 
-    return best
+    return round(best, 3)
 
 
 def _load_student_index_cached(conn: Any, db_key: str) -> List[Dict[str, Any]]:
@@ -671,7 +914,7 @@ def search_students_cached(
         }
 
     # 2. Cached typo-search path (5-minute TTL)
-    cache_key = ("students", db_key, cls_norm, bch_norm, st_norm, gen_norm, q_norm)
+    cache_key = ("students_v2", db_key, cls_norm, bch_norm, st_norm, gen_norm, q_norm)
     now_ts = time.time()
     matched_ids: Optional[List[int]] = None
     active_sid = ""
