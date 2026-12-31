@@ -548,8 +548,10 @@ def _sync_single_question_relational_media(conn: Any, qid: int, t_en_json: str, 
                     (tid, r_idx, json.dumps([str(c) for c in row_cells], ensure_ascii=False)),
                 )
 
+    from exam_system.services.media_storage import mime_type_for_url, save_exam_media_if_inline
+
     for role_lbl, img_val in (("question", q_img), ("solution", sol_img)):
-        u = str(img_val or "").strip()
+        u = save_exam_media_if_inline(img_val)
         if not u:
             continue
         exists_f = conn.execute(
@@ -557,9 +559,7 @@ def _sync_single_question_relational_media(conn: Any, qid: int, t_en_json: str, 
             (int(qid), role_lbl, u),
         ).fetchone()
         if not exists_f:
-            mime = ""
-            if u.startswith("data:") and ";" in u:
-                mime = u[5 : u.index(";")]
+            mime = mime_type_for_url(u)
             conn.execute(
                 """
                 INSERT INTO mock_question_figures (
@@ -615,12 +615,14 @@ def _backfill_exam_db_relational_data(conn: Any, now_utc: str) -> None:
             now_utc,
         )
 
-    # 4. Backfill option figures into mock_question_figures
+    # 4. Backfill option figures into mock_question_figures (extracting any inline media to files)
+    from exam_system.services.media_storage import mime_type_for_url, save_exam_media_if_inline
+
     opt_imgs = conn.execute(
         "SELECT question_id, option_key, image_url, display_order FROM mock_question_options WHERE TRIM(COALESCE(image_url,'')) <> ''"
     ).fetchall()
     for oi in opt_imgs:
-        u = str(oi[2] or "").strip()
+        u = save_exam_media_if_inline(oi[2])
         if not u:
             continue
         ex = conn.execute(
@@ -628,7 +630,7 @@ def _backfill_exam_db_relational_data(conn: Any, now_utc: str) -> None:
             (int(oi[0]), str(oi[1] or "")),
         ).fetchone()
         if not ex:
-            mime = u[5 : u.index(";")] if (u.startswith("data:") and ";" in u) else ""
+            mime = mime_type_for_url(u)
             conn.execute(
                 """
                 INSERT INTO mock_question_figures (
@@ -775,6 +777,10 @@ def _seed_papers_into_exam_db(conn: Any) -> int:
                     else:
                         exp_en = exp_raw
 
+                from exam_system.services.media_storage import save_exam_media_if_inline
+
+                q_img = save_exam_media_if_inline(q_img)
+                sol_img = save_exam_media_if_inline(sol_img)
                 qc = conn.execute(
                     """
                     INSERT INTO mock_questions (
@@ -812,7 +818,7 @@ def _seed_papers_into_exam_db(conn: Any) -> int:
                     o_en = str(opts_en[oi] if oi < len(opts_en) else "").strip()
                     o_hi = str(opts_hi[oi] if oi < len(opts_hi) else "").strip()
                     o_img_k = str(opts_img[oi] if oi < len(opts_img) and opts_img[oi] else "").strip()
-                    o_img = str(images.get(o_img_k) or o_img_k) if o_img_k else ""
+                    o_img = save_exam_media_if_inline(str(images.get(o_img_k) or o_img_k)) if o_img_k else ""
                     is_c = 1 if ok == ans_key else 0
                     conn.execute(
                         """

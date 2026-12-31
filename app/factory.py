@@ -329,7 +329,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
             if app.debug or app.testing or role in ("admin", "developer"):
                 response.headers["X-Response-Time-Ms"] = f"{elapsed_ms:.1f}"
                 response.headers["X-Query-Count"] = str(getattr(g, "_db_query_count", 0))
-            if role or request.path.startswith("/api/v1/"):
+            if (role or request.path.startswith("/api/v1/")) and not request.path.startswith("/exam-media/"):
                 response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
                 response.headers["Pragma"] = "no-cache"
                 response.headers["Expires"] = "0"

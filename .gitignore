@@ -23,6 +23,8 @@ storage/logs/*
 !storage/logs/.gitkeep
 storage/office_receipts/*
 !storage/office_receipts/.gitkeep
+storage/exam_media/*
+!storage/exam_media/.gitkeep
 config/institute.cfg
 config/secrets.cfg
 config/firebase-service-account.json

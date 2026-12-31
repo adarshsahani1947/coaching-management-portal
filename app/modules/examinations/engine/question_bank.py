@@ -76,20 +76,33 @@ def normalize_option_key(raw_key: Any, idx: int = 1) -> str:
     return chr(64 + idx) if 1 <= idx <= 26 else f"OPT{idx}"
 
 
-def _resolve_media_or_svg(raw_url: Any, *svg_candidates: Any) -> str:
-    """Return a clean image URL/data URI, converting raw inline SVG strings safely when supplied."""
+def _resolve_media_or_svg(raw_url: Any, *svg_candidates: Any, persist_to_disk: bool = False) -> str:
+    """Return a clean image URL/data URI, converting inline base64/SVG to `/exam-media/...` files when persisting."""
+    from exam_system.services.media_storage import save_exam_media_if_inline
+
     u = str(raw_url or "").strip()
+    resolved = ""
     if u:
         if u.lower().startswith("<svg"):
-            return svg_to_safe_data_uri(u)
-        return u
-    for cand in svg_candidates:
-        if cand and "<svg" in str(cand).lower():
-            return svg_to_safe_data_uri(cand)
-    return ""
+            resolved = svg_to_safe_data_uri(u)
+        else:
+            resolved = u
+    else:
+        for cand in svg_candidates:
+            if cand and "<svg" in str(cand).lower():
+                resolved = svg_to_safe_data_uri(cand)
+                break
+    if resolved and persist_to_disk:
+        return save_exam_media_if_inline(resolved)
+    return resolved
 
 
-def _normalize_options(raw_options: List[Dict[str, Any]], q_type: str) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+def _normalize_options(
+    raw_options: List[Dict[str, Any]],
+    q_type: str,
+    *,
+    persist_to_disk: bool = False,
+) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     min_opts = 0 if q_type in ("numerical", "integer", "fill_blank") else (2 if q_type == "true_false" else 4)
     if min_opts == 0 and not raw_options:
         return [], None
@@ -107,13 +120,14 @@ def _normalize_options(raw_options: List[Dict[str, Any]], q_type: str) -> Tuple[
         seen_keys.add(key)
         text_en = str(opt.get("option_text_en") or opt.get("text_en") or opt.get("text") or "").strip()
         text_hi = str(opt.get("option_text_hi") or opt.get("text_hi") or "").strip()
-        # Do NOT truncate base64 data URIs! Also convert inline AI SVG diagrams safely.
+        # Extract inline base64/SVG option diagrams to storage/exam_media when persisting to DB.
         img = _resolve_media_or_svg(
             opt.get("image_url") or opt.get("img"),
             opt.get("svg"),
             opt.get("figure_svg"),
             opt.get("diagram_svg"),
             opt.get("image_svg"),
+            persist_to_disk=persist_to_disk,
         )
         if not text_en and not text_hi and not img:
             return [], f"Option {key} cannot be empty."
@@ -219,6 +233,8 @@ def _sync_question_tables_and_figures(
                 (tid, r_idx, json.dumps(cells, ensure_ascii=False)),
             )
 
+    from exam_system.services.media_storage import mime_type_for_url, save_exam_media_if_inline
+
     fig_entries: List[Dict[str, Any]] = []
     if isinstance(figures, list) and figures:
         for f in figures:
@@ -230,6 +246,7 @@ def _sync_question_tables_and_figures(
                 f.get("figure_svg"),
                 f.get("diagram_svg"),
                 f.get("image_svg"),
+                persist_to_disk=True,
             )
             if not u:
                 continue
@@ -240,19 +257,21 @@ def _sync_question_tables_and_figures(
                 "caption_hi": str(f.get("caption_hi") or "").strip(),
                 "image_url": u,
             })
+    image_url = save_exam_media_if_inline(image_url)
+    solution_image_url = save_exam_media_if_inline(solution_image_url)
     if image_url and not any(f["role"] == "question" and f["image_url"] == image_url for f in fig_entries):
         fig_entries.insert(0, {"role": "question", "option_key": "", "caption_en": "", "caption_hi": "", "image_url": image_url})
     if solution_image_url and not any(f["role"] == "solution" and f["image_url"] == solution_image_url for f in fig_entries):
         fig_entries.append({"role": "solution", "option_key": "", "caption_en": "", "caption_hi": "", "image_url": solution_image_url})
     for o in (options or []):
-        ou = str(o.get("image_url") or "").strip()
+        ou = save_exam_media_if_inline(o.get("image_url") or "")
         ok = str(o.get("option_key") or "").strip().upper()
         if ou and not any(f["role"] == "option" and f["option_key"] == ok and f["image_url"] == ou for f in fig_entries):
             fig_entries.append({"role": "option", "option_key": ok, "caption_en": "", "caption_hi": "", "image_url": ou})
 
     for ord_idx, f in enumerate(fig_entries, start=1):
-        u = f["image_url"]
-        mime = u[5 : u.index(";")] if (u.startswith("data:") and ";" in u) else ""
+        u = save_exam_media_if_inline(f["image_url"])
+        mime = mime_type_for_url(u)
         conn.execute(
             """
             INSERT INTO mock_question_figures (
@@ -395,11 +414,12 @@ def insert_question_in_conn(
         data.get("figure_svg"),
         data.get("diagram_svg"),
         data.get("image_svg"),
+        persist_to_disk=True,
     )
     if not text_en and not text_hi and not image_url:
         return None, "Question text (English or Hindi) is required."
 
-    options, opt_err = _normalize_options(data.get("options") or [], q_type)
+    options, opt_err = _normalize_options(data.get("options") or [], q_type, persist_to_disk=True)
     if opt_err:
         return None, opt_err
 
@@ -416,6 +436,7 @@ def insert_question_in_conn(
     solution_image_url = _resolve_media_or_svg(
         data.get("solution_image_url") or data.get("sol_img"),
         data.get("solution_svg"),
+        persist_to_disk=True,
     )
     passage_text = str(data.get("passage_text") or "").strip()
     passage_text_hi = str(data.get("passage_text_hi") or "").strip()
@@ -561,17 +582,19 @@ def update_question(question_id: int, data: Dict[str, Any], actor_role: str, act
         data.get("figure_svg"),
         data.get("diagram_svg"),
         data.get("image_svg"),
+        persist_to_disk=True,
     )
     eff_simg = _resolve_media_or_svg(
         data.get("solution_image_url") if "solution_image_url" in data else existing.get("solution_image_url", ""),
         data.get("solution_svg"),
+        persist_to_disk=True,
     )
     if not text_en and not text_hi and not eff_img:
         return None, "Question text (English or Hindi) is required."
 
     options = None
     if "options" in data and data["options"] is not None:
-        options, opt_err = _normalize_options(data["options"], q_type)
+        options, opt_err = _normalize_options(data["options"], q_type, persist_to_disk=True)
         if opt_err:
             return None, opt_err
 

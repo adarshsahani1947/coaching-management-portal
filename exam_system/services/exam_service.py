@@ -285,8 +285,12 @@ def save_exam_questions(
             q_type = str(q.get("question_type") or ("multi_mcq" if len(corr_set) > 1 else "single_mcq")).strip().lower()
             if q_type not in ("single_mcq", "multi_mcq", "match_following", "true_false", "numerical"):
                 q_type = "single_mcq"
+            from exam_system.services.media_storage import mime_type_for_url, save_exam_media_if_inline
+
             tbl_en = q.get("table_en_json") or (json.dumps(q["table_en"], ensure_ascii=False) if q.get("table_en") else "")
             tbl_hi = q.get("table_hi_json") or (json.dumps(q["table_hi"], ensure_ascii=False) if q.get("table_hi") else "")
+            q_img_url = save_exam_media_if_inline(q.get("image_url") or q.get("svg") or "", db_path=db_path)
+            sol_img_url = save_exam_media_if_inline(q.get("solution_image_url") or q.get("solution_svg") or "", db_path=db_path)
             q_cur = conn.execute(
                 """
                 INSERT INTO mock_questions (
@@ -305,8 +309,8 @@ def save_exam_questions(
                     str(q.get("topic") or "").strip()[:120],
                     str(q.get("difficulty") or "medium").strip().lower(),
                     pos_m, neg_m,
-                    str(q.get("image_url") or "").strip(),
-                    str(q.get("solution_image_url") or "").strip(),
+                    q_img_url,
+                    sol_img_url,
                     str(q.get("passage_text") or "").strip(),
                     str(tbl_en).strip(),
                     str(tbl_hi).strip(),
@@ -315,8 +319,30 @@ def save_exam_questions(
                 ),
             )
             qid = int(q_cur.lastrowid)
+            fig_order = 0
+            if q_img_url:
+                fig_order += 1
+                conn.execute(
+                    """
+                    INSERT INTO mock_question_figures (
+                        question_id, figure_role, option_key, caption_en, caption_hi, mime_type, image_url, display_order, created_at_utc
+                    ) VALUES (?, 'question', '', ?, '', ?, ?, ?, ?)
+                    """,
+                    (qid, str(q.get("image_caption") or "").strip(), mime_type_for_url(q_img_url), q_img_url, fig_order, now),
+                )
+            if sol_img_url:
+                fig_order += 1
+                conn.execute(
+                    """
+                    INSERT INTO mock_question_figures (
+                        question_id, figure_role, option_key, caption_en, caption_hi, mime_type, image_url, display_order, created_at_utc
+                    ) VALUES (?, 'solution', '', '', '', ?, ?, ?, ?)
+                    """,
+                    (qid, mime_type_for_url(sol_img_url), sol_img_url, fig_order, now),
+                )
             for oi, opt in enumerate(q.get("options") or [], start=1):
                 ok = str(opt.get("option_key") or opt.get("key") or chr(64 + oi)).strip().upper()[:8]
+                o_img_url = save_exam_media_if_inline(opt.get("image_url") or opt.get("svg") or "", db_path=db_path)
                 conn.execute(
                     """
                     INSERT OR IGNORE INTO mock_question_options (
@@ -327,11 +353,21 @@ def save_exam_questions(
                         qid, ok,
                         str(opt.get("text_en") or opt.get("option_text_en") or opt.get("text") or "").strip(),
                         str(opt.get("text_hi") or opt.get("option_text_hi") or "").strip(),
-                        str(opt.get("image_url") or "").strip(),
+                        o_img_url,
                         1 if (ok in corr_set or bool(opt.get("is_correct"))) else 0,
                         oi,
                     ),
                 )
+                if o_img_url:
+                    fig_order += 1
+                    conn.execute(
+                        """
+                        INSERT INTO mock_question_figures (
+                            question_id, figure_role, option_key, caption_en, caption_hi, mime_type, image_url, display_order, created_at_utc
+                        ) VALUES (?, 'option', ?, '', '', ?, ?, ?, ?)
+                        """,
+                        (qid, ok, mime_type_for_url(o_img_url), o_img_url, fig_order, now),
+                    )
             conn.execute(
                 "INSERT INTO mock_test_questions (test_id, section_id, question_id, question_order, pos_marks_override, neg_marks_override) VALUES (?, ?, ?, ?, ?, ?)",
                 (int(exam_id), q.get("section_id"), qid, idx, pos_m, neg_m),

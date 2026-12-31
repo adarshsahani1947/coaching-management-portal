@@ -23,8 +23,9 @@ OFFICE_RECEIPTS_DIR = os.path.join(STORAGE_DIR, "office_receipts")
 UPLOAD_DIR = os.path.join(BASE_DIR, "app", "static", "uploads")
 LEGACY_PHOTOS_DIR = os.path.join(UPLOAD_DIR, "photos")
 PHOTOS_DIR = os.path.join(STORAGE_DIR, "private_photos")
+EXAM_MEDIA_DIR = os.path.join(STORAGE_DIR, "exam_media")
 
-for _d in (CONFIG_DIR, STORAGE_DIR, LOGS_DIR, PRIVATE_DOCS_DIR, OFFICE_RECEIPTS_DIR, UPLOAD_DIR, PHOTOS_DIR):
+for _d in (CONFIG_DIR, STORAGE_DIR, LOGS_DIR, PRIVATE_DOCS_DIR, OFFICE_RECEIPTS_DIR, UPLOAD_DIR, PHOTOS_DIR, EXAM_MEDIA_DIR):
     os.makedirs(_d, exist_ok=True)
 
 

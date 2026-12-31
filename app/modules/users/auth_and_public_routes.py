@@ -13,7 +13,7 @@ import re
 import secrets as py_secrets
 import time
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from flask import (
     Blueprint,
@@ -1714,6 +1714,28 @@ def serve_private_media(filename: str) -> Any:
                 return send_from_directory(folder, safe)
             return "Forbidden", 403
     return "Not found", 404
+
+
+@public_bp.route("/exam-media/<filename>")
+def serve_exam_media(filename: str) -> Any:
+    """Serve content-addressed exam images stored under `storage/exam_media/` (never inside SQLite)."""
+    from exam_system.services.media_storage import get_exam_media_dir, is_safe_exam_media_filename
+
+    clean = str(filename or "").strip()
+    if not is_safe_exam_media_filename(clean):
+        return "Not found", 404
+    media_dir = get_exam_media_dir()
+    real_dir = os.path.realpath(media_dir)
+    cand = os.path.realpath(os.path.join(real_dir, clean))
+    if not cand.startswith(real_dir + os.sep) or not os.path.isfile(cand):
+        return "Not found", 404
+
+    resp = send_from_directory(real_dir, clean)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    if clean.lower().endswith(".svg"):
+        resp.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    return resp
 
 
 @public_bp.route("/manifest.json")
