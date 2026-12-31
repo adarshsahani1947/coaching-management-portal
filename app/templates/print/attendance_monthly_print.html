@@ -1,58 +1,78 @@
 {% extends "layout/base.html" %}
 {% block title %}Attendance Report Print — {{ matrix.month_label }}{% endblock %}
 {% block extra_head %}
+{% set row_cnt = matrix.rows|length %}
+{% set effective_fit = 'single' if (fit == 'single' and row_cnt <= 22) else 'multi' %}
+{% set default_orient = 'landscape' if mode == 'full' else 'portrait' %}
+{% set default_per_page = 20 if mode == 'full' else 25 %}
 <style id="attDynamicPageStyle" nonce="{{ csp_nonce }}">
   @page {
-    size: {{ 'A4 landscape' if (mode == 'full' or fit == 'single') else 'A4 portrait' }};
-    margin: {{ '4mm' if fit == 'single' else '5mm' }};
+    size: A4 {{ default_orient }};
+    margin: 7mm;
   }
 </style>
 <style nonce="{{ csp_nonce }}">
   .as-mp-toolbar {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 10px;
     align-items: center;
     padding: 10px 14px;
     background: var(--bg-surface, #f8fafc);
     border: 1px solid var(--border-subtle, #cbd5e1);
     border-radius: 10px;
     margin-bottom: 12px;
-    font-size: 0.82rem;
+    font-size: 0.84rem;
   }
   .as-mp-toolbar label {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     font-weight: 700;
     color: var(--text-secondary, #334155);
   }
   .as-mp-toolbar select {
-    padding: 4px 8px;
+    padding: 5px 9px;
     border-radius: 6px;
     border: 1px solid var(--border-strong, #cbd5e1);
     background: var(--bg-input, #fff);
     color: var(--text-primary, #0f172a);
-    font-size: 0.8rem;
+    font-size: 0.82rem;
   }
-  .as-mp-sheet {
+  .as-mp-auto-notice {
+    padding: 8px 12px;
+    margin-bottom: 10px;
+    border-radius: 8px;
+    background: #eff6ff;
+    border: 1px solid #93c5fd;
+    color: #1e3a8a;
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+  .as-mp-pages {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .as-mp-page {
     display: block;
     background: #ffffff;
     color: #0f172a;
-    padding: 6px;
+    padding: 10px 12px;
     border-radius: 8px;
     border: 1px solid #cbd5e1;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
   }
   .as-mp-hdr {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     background: linear-gradient(135deg, #0284c7, #0369a1);
     color: #fff;
-    padding: 6px 10px;
+    padding: 8px 12px;
     border-radius: 6px;
-    margin-bottom: 6px;
+    margin-bottom: 8px;
     break-inside: avoid;
     page-break-inside: avoid;
   }
@@ -64,78 +84,104 @@
     width: 100%;
     border-collapse: collapse;
     table-layout: auto;
-    font-size: 0.68rem;
-    line-height: 1.15;
+    font-size: 9pt;
+    line-height: 1.3;
   }
   .as-mp-tbl thead { display: table-header-group; }
   .as-mp-tbl th {
     background: #0c4a6e;
     color: #ffffff;
-    padding: 2.5px 1.5px;
+    padding: 5px 2.5px;
     text-align: center;
-    border: 0.6px solid #0369a1;
+    border: 0.75pt solid #0369a1;
     white-space: nowrap;
     font-weight: 800;
     vertical-align: middle;
   }
   .as-mp-tbl th.ta-l, .as-mp-tbl td.ta-l {
     text-align: left;
-    padding-left: 4px;
-    padding-right: 4px;
+    padding-left: 6px;
+    padding-right: 6px;
   }
   .as-mp-tbl td.as-mp-name {
-    max-width: 130px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    min-width: 120px;
+    max-width: 185px;
+    white-space: normal;
+    word-break: break-word;
+    line-height: 1.2;
   }
   .as-mp-tbl td {
-    padding: 2px 1.5px;
-    border: 0.6px solid #cbd5e1;
+    padding: 4.5px 2.5px;
+    border: 0.65pt solid #94a3b8;
     text-align: center;
     vertical-align: middle;
+  }
+  .as-mp-tbl td.as-mp-day {
+    min-width: 17px;
+    font-weight: 800;
   }
   .as-mp-tbl tbody tr {
     break-inside: avoid;
     page-break-inside: avoid;
   }
-  .as-mp-tbl tbody tr:nth-child(even) { background: #e8f4fd; }
-  .as-mp-tbl tbody tr:nth-child(odd) { background: #ffffff; }
-  .c-p { color: #15803d; font-weight: 900; }
-  .c-a { color: #dc2626; font-weight: 900; }
-  .c-l { color: #d97706; font-weight: 900; }
-  .c-e { color: #cbd5e1; }
+  .as-mp-tbl tbody tr:nth-child(even) td { background: #f0f9ff; }
+  .as-mp-tbl tbody tr:nth-child(odd) td { background: #ffffff; }
+  .c-p { color: #14532d; font-weight: 900; }
+  .c-a { color: #b91c1c; font-weight: 900; background: #fee2e2 !important; }
+  .c-l { color: #92400e; font-weight: 900; background: #fef3c7 !important; }
+  .c-e { color: #94a3b8; font-weight: 400; }
   .as-mp-footer {
     margin-top: 8px;
+    padding-top: 6px;
+    border-top: 0.75pt solid #cbd5e1;
     display: flex;
     justify-content: space-between;
     align-items: flex-end;
-    font-size: 0.7rem;
-    color: #475569;
+    gap: 12px;
+    font-size: 8.5pt;
+    color: #334155;
     break-inside: avoid;
     page-break-inside: avoid;
   }
 
-  /* Density tiers */
-  .as-mp-sheet.den-standard .as-mp-tbl { font-size: 0.76rem; line-height: 1.25; }
-  .as-mp-sheet.den-standard .as-mp-tbl th,
-  .as-mp-sheet.den-standard .as-mp-tbl td { padding: 3.5px 3px; }
-  .as-mp-sheet.den-compact .as-mp-tbl { font-size: 0.61rem; line-height: 1.1; }
-  .as-mp-sheet.den-compact .as-mp-tbl th,
-  .as-mp-sheet.den-compact .as-mp-tbl td { padding: 1.6px 1.2px; }
-  .as-mp-sheet.den-ultra .as-mp-tbl { font-size: 0.54rem; line-height: 1.05; }
-  .as-mp-sheet.den-ultra .as-mp-tbl th,
-  .as-mp-sheet.den-ultra .as-mp-tbl td { padding: 1px 0.8px; }
-  .as-mp-sheet.den-ultra .as-mp-hdr { padding: 4px 8px; margin-bottom: 4px; }
-  .as-mp-sheet.den-ultra .as-mp-footer { margin-top: 4px; font-size: 0.62rem; }
-  .as-mp-sheet.mode-summary .as-mp-tbl { font-size: 0.8rem; }
-  .as-mp-sheet.mode-summary.den-compact .as-mp-tbl { font-size: 0.72rem; }
-  .as-mp-sheet.mode-summary.den-ultra .as-mp-tbl { font-size: 0.64rem; }
+  /* Clear, paper-friendly text size tiers (never microscopic!) */
+  .as-mp-pages.sz-large .as-mp-tbl { font-size: 10pt; line-height: 1.35; }
+  .as-mp-pages.sz-large .as-mp-tbl th,
+  .as-mp-pages.sz-large .as-mp-tbl td { padding: 6px 3px; }
+  .as-mp-pages.sz-large .as-mp-tbl th.ta-l,
+  .as-mp-pages.sz-large .as-mp-tbl td.ta-l { padding-left: 7px; padding-right: 7px; }
+
+  .as-mp-pages.sz-readable .as-mp-tbl { font-size: 9pt; line-height: 1.3; }
+  .as-mp-pages.sz-readable .as-mp-tbl th,
+  .as-mp-pages.sz-readable .as-mp-tbl td { padding: 4.5px 2.5px; }
+  .as-mp-pages.sz-readable .as-mp-tbl th.ta-l,
+  .as-mp-pages.sz-readable .as-mp-tbl td.ta-l { padding-left: 6px; padding-right: 6px; }
+
+  .as-mp-pages.sz-compact .as-mp-tbl { font-size: 8.2pt; line-height: 1.22; }
+  .as-mp-pages.sz-compact .as-mp-tbl th,
+  .as-mp-pages.sz-compact .as-mp-tbl td { padding: 3px 2px; }
+  .as-mp-pages.sz-compact .as-mp-tbl th.ta-l,
+  .as-mp-pages.sz-compact .as-mp-tbl td.ta-l { padding-left: 5px; padding-right: 5px; }
+
+  /* Count-only summary mode has fewer columns so text can be even larger */
+  .as-mp-pages.mode-summary.sz-large .as-mp-tbl { font-size: 11pt; }
+  .as-mp-pages.mode-summary.sz-large .as-mp-tbl th,
+  .as-mp-pages.mode-summary.sz-large .as-mp-tbl td { padding: 7px 7px; }
+  .as-mp-pages.mode-summary.sz-readable .as-mp-tbl { font-size: 10pt; }
+  .as-mp-pages.mode-summary.sz-readable .as-mp-tbl th,
+  .as-mp-pages.mode-summary.sz-readable .as-mp-tbl td { padding: 5.5px 6px; }
+  .as-mp-pages.mode-summary.sz-compact .as-mp-tbl { font-size: 9pt; }
+  .as-mp-pages.mode-summary.sz-compact .as-mp-tbl th,
+  .as-mp-pages.mode-summary.sz-compact .as-mp-tbl td { padding: 4px 5px; }
 
   @media print {
     * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-    .as-mp-toolbar { display: none !important; }
-    .as-mp-sheet {
+    .as-mp-toolbar, .as-mp-auto-notice { display: none !important; }
+    .as-mp-pages {
+      display: block !important;
+      gap: 0 !important;
+    }
+    .as-mp-page {
       display: block !important;
       border: none !important;
       padding: 0 !important;
@@ -143,6 +189,12 @@
       border-radius: 0 !important;
       width: 100% !important;
       box-shadow: none !important;
+      page-break-after: always;
+      break-after: page;
+    }
+    .as-mp-page:last-child {
+      page-break-after: auto;
+      break-after: auto;
     }
     .as-mp-tbl-wrap {
       display: block !important;
@@ -156,34 +208,34 @@
     .as-mp-tbl th {
       background: #0c4a6e !important;
       color: #ffffff !important;
-      border: 0.5pt solid #0369a1 !important;
+      border: 0.7pt solid #0369a1 !important;
       text-align: center !important;
       vertical-align: middle !important;
     }
     .as-mp-tbl th.ta-l, .as-mp-tbl td.ta-l { text-align: left !important; }
     .as-mp-tbl td {
-      border: 0.5pt solid #cbd5e1 !important;
+      border: 0.65pt solid #94a3b8 !important;
       vertical-align: middle !important;
     }
-    .as-mp-tbl tbody tr:nth-child(even) td { background: #e8f4fd !important; }
+    .as-mp-tbl tbody tr:nth-child(even) td { background: #f0f9ff !important; }
     .as-mp-tbl tbody tr:nth-child(odd) td { background: #ffffff !important; }
-    .as-mp-sheet.fit-single {
-      break-inside: avoid;
-      page-break-inside: avoid;
-    }
+    .as-mp-tbl td.c-a { background: #fee2e2 !important; color: #b91c1c !important; }
+    .as-mp-tbl td.c-l { background: #fef3c7 !important; color: #92400e !important; }
   }
 </style>
 {% endblock %}
 {% block content %}
 {% set row_cnt = matrix.rows|length %}
-{% set auto_den = 'ultra' if row_cnt > 42 else ('compact' if row_cnt > 24 else 'standard') %}
+{% set effective_fit = 'single' if (fit == 'single' and row_cnt <= 22) else 'multi' %}
+{% set default_orient = 'landscape' if mode == 'full' else 'portrait' %}
+{% set default_per_page = 20 if mode == 'full' else 25 %}
 <div class="as-no-print as-page-head">
   <div>
     <h1>🖨️ Printable Attendance Report &mdash; {{ matrix.month_label }}</h1>
     <p class="as-page-sub">
       Mode: <strong>{{ 'Whole Attendance Grid' if mode == 'full' else 'Count Only Summary' }}</strong> &bull;
       {{ row_cnt }} student(s) &bull;
-      <span id="attFitNote">Auto-tuned so all rows fill the page cleanly with zero empty gaps.</span>
+      <span id="attFitNote">Split cleanly into readable A4 pages so every name and day mark is crisp on paper.</span>
     </p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -192,7 +244,29 @@
   </div>
 </div>
 
+{% if fit == 'single' and row_cnt > 22 %}
+<div class="as-no-print as-mp-auto-notice">
+  ℹ️ Switched automatically to <strong>Readable Multi-Page</strong> ({{ default_per_page }} students per page) because fitting {{ row_cnt }} students onto 1 sheet would make text too small to read on paper. You can adjust <strong>Students / Page</strong> below anytime.
+</div>
+{% endif %}
+
 <div class="as-no-print as-mp-toolbar">
+  <label>Students / Page
+    <select id="attPerPageSel">
+      <option value="15">15 / page (Extra Clear)</option>
+      <option value="20" {{ 'selected' if (effective_fit == 'multi' and default_per_page == 20) else '' }}>20 / page (Recommended Grid)</option>
+      <option value="25" {{ 'selected' if (effective_fit == 'multi' and default_per_page == 25) else '' }}>25 / page (Recommended Summary)</option>
+      <option value="30">30 / page (Compact)</option>
+      <option value="all" {{ 'selected' if effective_fit == 'single' else '' }}>All on 1 Page (≤22 students)</option>
+    </select>
+  </label>
+  <label>Text Size
+    <select id="attSizeSel">
+      <option value="large">Large (Easiest to Read)</option>
+      <option value="readable" selected>Readable (Default)</option>
+      <option value="compact">Compact</option>
+    </select>
+  </label>
   <label>Paper
     <select id="attPaperSel">
       <option value="A4" selected>A4</option>
@@ -201,40 +275,27 @@
   </label>
   <label>Orientation
     <select id="attOrientSel">
-      <option value="landscape" {{ 'selected' if (mode == 'full' or fit == 'single') else '' }}>Landscape (Best for 31 Days)</option>
-      <option value="portrait" {{ 'selected' if (mode != 'full' and fit != 'single') else '' }}>Portrait</option>
+      <option value="landscape" {{ 'selected' if default_orient == 'landscape' else '' }}>Landscape (Best for 31 Days)</option>
+      <option value="portrait" {{ 'selected' if default_orient == 'portrait' else '' }}>Portrait (Best for Summary)</option>
     </select>
   </label>
-  <label>Page Fit
-    <select id="attFitSel">
-      <option value="single" {{ 'selected' if fit == 'single' else '' }}>Fit on 1 Page (Auto-Scale)</option>
-      <option value="multi" {{ 'selected' if fit != 'single' else '' }}>Natural Multi-Page</option>
-    </select>
-  </label>
-  <label>Density
-    <select id="attDensitySel">
-      <option value="auto" selected>Auto ({{ auto_den|title }})</option>
-      <option value="standard">Standard</option>
-      <option value="compact">Compact</option>
-      <option value="ultra">Ultra Compact</option>
-    </select>
-  </label>
-  <span style="margin-left:auto;font-size:0.75rem;color:var(--text-muted);" id="attTipText">
-    Tip: In mobile Save as PDF, match Paper Size / Orientation above.
+  <span style="margin-left:auto;font-size:0.78rem;color:var(--text-muted);" id="attPageCountBadge">
+    Ready to print
   </span>
 </div>
 
-<div class="as-mp-sheet {{ 'mode-summary' if mode != 'full' else 'mode-full' }} den-{{ auto_den }} {{ 'fit-single' if fit == 'single' else '' }}" id="attPrintSheet" data-rows="{{ row_cnt }}" data-auto-den="{{ auto_den }}">
-  <div id="attScaleWrap">
-    <div class="as-mp-hdr">
-      <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:{{ '28px' if (fit == 'single' or row_cnt > 35) else '38px' }};height:{{ '28px' if (fit == 'single' or row_cnt > 35) else '38px' }};border-radius:6px;background:#fff;padding:1.5px;object-fit:cover;flex-shrink:0;" onerror="this.style.display='none'" />
+<!-- Source container (JS paginates this into clean per-page sheets; also prints cleanly as-is if JS is off) -->
+<div class="as-mp-pages {{ 'mode-summary' if mode != 'full' else 'mode-full' }} sz-readable" id="attPagesRoot" data-rows="{{ row_cnt }}" data-mode="{{ mode }}">
+  <div class="as-mp-page" id="attSourcePage">
+    <div class="as-mp-hdr" id="attHeaderTpl">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:36px;height:36px;border-radius:6px;background:#fff;padding:2px;object-fit:cover;flex-shrink:0;" onerror="this.style.display='none'" />
         <div style="min-width:0;">
-          <div style="font-size:{{ '0.88rem' if row_cnt > 35 else '1.05rem' }};font-weight:900;line-height:1.15;">{{ cfg.INSTITUTE_FULL_NAME }}</div>
-          <div style="font-size:0.66rem;color:#e0f2fe;line-height:1.15;">{{ cfg.INSTITUTE_TAGLINE }}{% if cfg.INSTITUTE_ADDRESS %} &bull; {{ cfg.INSTITUTE_ADDRESS }}{% endif %}</div>
+          <div style="font-size:1.05rem;font-weight:900;line-height:1.15;">{{ cfg.INSTITUTE_FULL_NAME }}</div>
+          <div style="font-size:0.72rem;color:#e0f2fe;line-height:1.15;">{{ cfg.INSTITUTE_TAGLINE }}{% if cfg.INSTITUTE_ADDRESS %} &bull; {{ cfg.INSTITUTE_ADDRESS }}{% endif %}</div>
         </div>
       </div>
-      <div style="text-align:right;font-size:0.66rem;line-height:1.2;flex-shrink:0;">
+      <div style="text-align:right;font-size:0.74rem;line-height:1.25;flex-shrink:0;">
         <div><strong>{{ 'WHOLE-MONTH ATTENDANCE REGISTER' if mode == 'full' else 'ATTENDANCE COUNT SUMMARY' }}</strong></div>
         <div>{{ matrix.month_label }}{% if cls_filter %} &bull; {{ cls_filter }}{% endif %}{% if batch_filter %} ({{ batch_filter }}){% endif %}</div>
         <div>Generated: {{ generated_at }}</div>
@@ -242,12 +303,12 @@
     </div>
 
     <div class="as-mp-tbl-wrap">
-      <table class="as-mp-tbl">
+      <table class="as-mp-tbl" id="attSourceTable">
         <thead>
           <tr>
-            <th style="width:24px;">Roll</th>
-            <th class="ta-l" style="min-width:86px;">Student Name</th>
-            {% if not cls_filter %}<th class="ta-l">Class</th>{% endif %}
+            <th style="width:30px;">Roll</th>
+            <th class="ta-l" style="min-width:125px;">Student Name</th>
+            {% if not cls_filter %}<th class="ta-l" style="min-width:60px;">Class</th>{% endif %}
             {% if mode == 'full' %}
               {% if matrix.is_whole_year %}
                 {% for m_name in month_names %}<th>{{ m_name[:3] }}<br><small>P/A/L</small></th>{% endfor %}
@@ -262,7 +323,7 @@
             <th>%</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody id="attSourceBody">
           {% for r in matrix.rows %}
           <tr>
             <td><strong>{{ r.roll_number or '-' }}</strong></td>
@@ -277,30 +338,34 @@
               {% else %}
                 {% for d in matrix.days %}
                 {% set code = r.day_codes.get(d, '') %}
-                <td class="{{ 'c-p' if code == 'P' else ('c-a' if code == 'A' else ('c-l' if code == 'L' else 'c-e')) }}">{{ code or '·' }}</td>
+                <td class="as-mp-day {{ 'c-p' if code == 'P' else ('c-a' if code == 'A' else ('c-l' if code == 'L' else 'c-e')) }}">{{ code or '·' }}</td>
                 {% endfor %}
               {% endif %}
             {% endif %}
             <td class="c-p">{{ r.present }}</td>
             <td class="c-a">{{ r.absent }}</td>
             <td class="c-l">{{ r.leave }}</td>
-            <td>{{ r.total }}</td>
+            <td><strong>{{ r.total }}</strong></td>
             <td><strong>{{ r.pct }}%</strong></td>
           </tr>
           {% else %}
-          <tr><td colspan="40" style="text-align:center;color:var(--as-muted);padding:14px;">No attendance records found.</td></tr>
+          <tr data-empty="1"><td colspan="40" style="text-align:center;color:var(--as-muted);padding:16px;">No attendance records found.</td></tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
 
-    <div class="as-mp-footer">
-      <div>Legend: <span class="c-p">P = Present</span> &bull; <span class="c-a">A = Absent</span> &bull; <span class="c-l">L = Leave</span> &bull; Total Students: <strong>{{ row_cnt }}</strong></div>
-      <div style="text-align:center;">
+    <div class="as-mp-footer" id="attFooterTpl">
+      <div>
+        Legend: <span class="c-p">P = Present</span> &bull; <span class="c-a" style="padding:0 3px;border-radius:3px;">A = Absent</span> &bull; <span class="c-l" style="padding:0 3px;border-radius:3px;">L = Leave</span> &bull;
+        Total Students: <strong>{{ row_cnt }}</strong>
+        <span class="as-mp-page-label"></span>
+      </div>
+      <div class="as-mp-sig-box" style="text-align:center;">
         {% if principal_signature_path %}
-        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" style="max-height:28px;display:block;margin:0 auto 2px;" />
+        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" style="max-height:30px;display:block;margin:0 auto 2px;" />
         {% endif %}
-        <div style="border-top:1px solid #334155;padding-top:2px;min-width:130px;font-weight:700;color:#0f172a;">Principal / Authorized Signatory</div>
+        <div style="border-top:1px solid #334155;padding-top:2px;min-width:140px;font-weight:700;color:#0f172a;">Principal / Authorized Signatory</div>
       </div>
     </div>
   </div>
@@ -308,74 +373,114 @@
 
 <script nonce="{{ csp_nonce }}">
   (function () {
-    var sheet = document.getElementById('attPrintSheet');
-    var scaleWrap = document.getElementById('attScaleWrap');
+    var pagesRoot = document.getElementById('attPagesRoot');
+    var headerTpl = document.getElementById('attHeaderTpl');
+    var sourceTable = document.getElementById('attSourceTable');
+    var sourceBody = document.getElementById('attSourceBody');
+    var footerTpl = document.getElementById('attFooterTpl');
+    var perPageSel = document.getElementById('attPerPageSel');
+    var sizeSel = document.getElementById('attSizeSel');
     var paperSel = document.getElementById('attPaperSel');
     var orientSel = document.getElementById('attOrientSel');
-    var fitSel = document.getElementById('attFitSel');
-    var denSel = document.getElementById('attDensitySel');
     var pageStyle = document.getElementById('attDynamicPageStyle');
     var printBtn = document.getElementById('attPrintBtn');
     var fitNote = document.getElementById('attFitNote');
-    var autoDen = (sheet && sheet.getAttribute('data-auto-den')) || 'compact';
+    var pageCountBadge = document.getElementById('attPageCountBadge');
 
-    function getPageDimsMm() {
+    if (!pagesRoot || !sourceTable || !sourceBody || !headerTpl || !footerTpl) return;
+
+    var theadHtml = sourceTable.querySelector('thead') ? sourceTable.querySelector('thead').outerHTML : '';
+    var headerCloneBase = headerTpl.cloneNode(true);
+    var footerCloneBase = footerTpl.cloneNode(true);
+    var allRows = Array.prototype.slice.call(sourceBody.querySelectorAll('tr'));
+    var isEmpty = allRows.length === 1 && allRows[0].getAttribute('data-empty') === '1';
+
+    function renderPages() {
       var paper = (paperSel && paperSel.value) || 'A4';
       var orient = (orientSel && orientSel.value) || 'landscape';
-      var w = paper === 'Letter' ? 215.9 : 210.0;
-      var h = paper === 'Letter' ? 279.4 : 297.0;
-      return orient === 'landscape' ? { w: h, h: w, paper: paper, orient: orient } : { w: w, h: h, paper: paper, orient: orient };
-    }
+      var sizeCls = (sizeSel && sizeSel.value) || 'readable';
+      var perPageRaw = (perPageSel && perPageSel.value) || '20';
 
-    function applyPageSettings() {
-      var d = getPageDimsMm();
-      var fit = (fitSel && fitSel.value) || 'multi';
-      var marginMm = fit === 'single' ? 4 : 5;
       if (pageStyle) {
-        pageStyle.textContent = '@page { size: ' + d.paper + ' ' + d.orient + '; margin: ' + marginMm + 'mm; }';
+        pageStyle.textContent = '@page { size: ' + paper + ' ' + orient + '; margin: 7mm; }';
       }
-      var den = (denSel && denSel.value) || 'auto';
-      var effDen = den === 'auto' ? autoDen : den;
-      sheet.classList.remove('den-standard', 'den-compact', 'den-ultra');
-      sheet.classList.add('den-' + effDen);
-      sheet.classList.toggle('fit-single', fit === 'single');
 
-      // Reset zoom first so we can measure natural height at target printable width
-      scaleWrap.style.zoom = '';
-      var pxPerMm = 96 / 25.4;
-      var usableH = (d.h - marginMm * 2 - 2) * pxPerMm;
-      var usableW = (d.w - marginMm * 2 - 1) * pxPerMm;
+      pagesRoot.classList.remove('sz-large', 'sz-readable', 'sz-compact');
+      pagesRoot.classList.add('sz-' + sizeCls);
 
-      if (fit === 'single') {
-        var natH = scaleWrap.scrollHeight;
-        var natW = scaleWrap.scrollWidth;
-        var rH = natH > 0 ? Math.min(1, usableH / natH) : 1;
-        var rW = natW > 0 ? Math.min(1, usableW / natW) : 1;
-        var z = Math.max(0.45, Math.min(rH, rW));
-        if (z < 0.99) {
-          scaleWrap.style.zoom = String(Number(z.toFixed(3)));
+      var totalStudents = isEmpty ? 0 : allRows.length;
+      var perPage = perPageRaw === 'all' ? Math.max(1, totalStudents) : Math.max(1, parseInt(perPageRaw, 10) || 20);
+      var totalPages = totalStudents === 0 ? 1 : Math.ceil(totalStudents / perPage);
+
+      pagesRoot.innerHTML = '';
+
+      for (var p = 0; p < totalPages; p++) {
+        var pageDiv = document.createElement('div');
+        pageDiv.className = 'as-mp-page';
+
+        var hdr = headerCloneBase.cloneNode(true);
+        hdr.removeAttribute('id');
+        pageDiv.appendChild(hdr);
+
+        var wrap = document.createElement('div');
+        wrap.className = 'as-mp-tbl-wrap';
+
+        var tbl = document.createElement('table');
+        tbl.className = 'as-mp-tbl';
+        tbl.innerHTML = theadHtml;
+
+        var tbody = document.createElement('tbody');
+        if (isEmpty) {
+          tbody.appendChild(allRows[0].cloneNode(true));
+        } else {
+          var start = p * perPage;
+          var end = Math.min(totalStudents, start + perPage);
+          for (var i = start; i < end; i++) {
+            tbody.appendChild(allRows[i].cloneNode(true));
+          }
         }
-        if (fitNote) {
-          fitNote.textContent = 'Fit 1-Page active (' + d.paper + ' ' + d.orient + ', scale ' + Math.round(z * 100) + '%).';
+        tbl.appendChild(tbody);
+        wrap.appendChild(tbl);
+        pageDiv.appendChild(wrap);
+
+        var ftr = footerCloneBase.cloneNode(true);
+        ftr.removeAttribute('id');
+        var pgLbl = ftr.querySelector('.as-mp-page-label');
+        if (pgLbl) {
+          var rangeTxt = totalStudents > 0
+            ? ' &bull; Showing ' + (p * perPage + 1) + '–' + Math.min(totalStudents, (p + 1) * perPage)
+            : '';
+          pgLbl.innerHTML = rangeTxt + ' &bull; <strong>Page ' + (p + 1) + ' of ' + totalPages + '</strong>';
         }
-      } else {
-        if (fitNote) {
-          fitNote.textContent = 'Natural Multi-Page (' + d.paper + ' ' + d.orient + ', ' + effDen + ' density).';
+        // Show Principal signature cleanly on the last page only
+        var sigBox = ftr.querySelector('.as-mp-sig-box');
+        if (sigBox && p < totalPages - 1) {
+          sigBox.innerHTML = '<div style="font-size:8pt;color:#64748b;font-weight:700;">Continued on Page ' + (p + 2) + ' &rarr;</div>';
         }
+        pageDiv.appendChild(ftr);
+
+        pagesRoot.appendChild(pageDiv);
+      }
+
+      if (pageCountBadge) {
+        pageCountBadge.innerHTML = '<strong>' + totalPages + ' page' + (totalPages === 1 ? '' : 's') + '</strong> (' + (perPageRaw === 'all' ? 'All on 1 sheet' : 'max ' + perPage + ' students/page') + ')';
+      }
+      if (fitNote) {
+        fitNote.textContent = paper + ' ' + orient + ' • ' + totalPages + ' page' + (totalPages === 1 ? '' : 's') + ' • ' + sizeCls + ' text (no microscopic shrinking).';
       }
     }
 
-    [paperSel, orientSel, fitSel, denSel].forEach(function (el) {
-      if (el) el.addEventListener('change', applyPageSettings);
+    [perPageSel, sizeSel, paperSel, orientSel].forEach(function (el) {
+      if (el) el.addEventListener('change', renderPages);
     });
-    window.addEventListener('beforeprint', applyPageSettings);
+    window.addEventListener('beforeprint', renderPages);
     if (printBtn) {
       printBtn.addEventListener('click', function () {
-        applyPageSettings();
+        renderPages();
         window.print();
       });
     }
-    applyPageSettings();
+    renderPages();
   })();
 </script>
 {% endblock %}

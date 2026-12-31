@@ -917,8 +917,8 @@ def build_attendance_register_pdf(
         else:
             u_cnt += 1
 
-    per_page = 32
-    row_h = 18.8
+    per_page = 25
+    row_h = 24.0
     total_pages = max(1, (len(students) + per_page - 1) // per_page)
     page_streams: List[bytes] = []
 
@@ -940,27 +940,27 @@ def build_attendance_register_pdf(
             f"0.90 0.96 1 rg BT /F1 7.8 Tf {text_x:.1f} 766 Td ({_pdf_escape(_trunc(contact_line, 98))}) Tj ET",
             "0.89 0.95 1.00 rg 24 720 547 24 re f",
             f"0.7 w {_SKY_BORDER} RG 24 720 547 24 re S",
-            f"{_SKY_DARK} rg BT /F2 9.2 Tf 36 729 Td ({_pdf_escape(_trunc(banner_meta, 112))}) Tj ET",
-            f"{_SKY_PRIMARY} rg 28 692 539 22 re f",
-            "1 1 1 rg BT /F2 9.8 Tf 38 700 Td (Roll) Tj ET",
-            "1 1 1 rg BT /F2 9.8 Tf 96 700 Td (Student Name) Tj ET",
+            f"{_SKY_DARK} rg BT /F2 9.4 Tf 36 729 Td ({_pdf_escape(_trunc(banner_meta, 112))}) Tj ET",
+            f"{_SKY_PRIMARY} rg 28 692 539 24 re f",
+            "1 1 1 rg BT /F2 10.2 Tf 38 700.5 Td (Roll) Tj ET",
+            "1 1 1 rg BT /F2 10.2 Tf 96 700.5 Td (Student Name) Tj ET",
         ])
         if show_class_col:
             ops.extend([
-                "1 1 1 rg BT /F2 9.8 Tf 312 700 Td (Class / Batch) Tj ET",
-                "1 1 1 rg BT /F2 9.8 Tf 420 700 Td (Adm No) Tj ET",
-                "1 1 1 rg BT /F2 9.8 Tf 498 700 Td (Status) Tj ET",
+                "1 1 1 rg BT /F2 10.2 Tf 310 700.5 Td (Class / Batch) Tj ET",
+                "1 1 1 rg BT /F2 10.2 Tf 420 700.5 Td (Adm No) Tj ET",
+                "1 1 1 rg BT /F2 10.2 Tf 498 700.5 Td (Status) Tj ET",
             ])
         else:
             ops.extend([
-                "1 1 1 rg BT /F2 9.8 Tf 378 700 Td (Admission No) Tj ET",
-                "1 1 1 rg BT /F2 9.8 Tf 492 700 Td (Status) Tj ET",
+                "1 1 1 rg BT /F2 10.2 Tf 378 700.5 Td (Admission No) Tj ET",
+                "1 1 1 rg BT /F2 10.2 Tf 492 700.5 Td (Status) Tj ET",
             ])
 
         y_top = 692.0
         for row_idx, st in enumerate(chunk):
             y_row_bot = y_top - row_h
-            y_txt = y_row_bot + 5.8
+            y_txt = y_row_bot + 8.0
             sid = int(st["id"])
             status = att_map.get(sid, "Not Marked")
             st_col = _GREEN_TEXT if status == "Present" else (_RED_TEXT if status == "Absent" else (_AMBER_TEXT if status == "Leave" else _TEXT_MUTED))
@@ -969,22 +969,22 @@ def build_attendance_register_pdf(
                 ops.append(f"0.90 0.95 0.99 rg 28 {y_row_bot:.1f} 539 {row_h:.1f} re f")
             else:
                 ops.append(f"1.00 1.00 1.00 rg 28 {y_row_bot:.1f} 539 {row_h:.1f} re f")
-            ops.append(f"0.4 w 0.80 0.89 0.96 RG 28 {y_row_bot:.1f} m 567 {y_row_bot:.1f} l S")
+            ops.append(f"0.5 w 0.72 0.82 0.90 RG 28 {y_row_bot:.1f} m 567 {y_row_bot:.1f} l S")
 
             ops.extend([
-                f"{_TEXT_DARK} rg BT /F2 9.8 Tf 38 {y_txt:.1f} Td ({_pdf_escape(_trunc(st.get('roll_number') or '-', 6))}) Tj ET",
-                f"{_TEXT_DARK} rg BT /F1 10.0 Tf 96 {y_txt:.1f} Td ({_pdf_escape(_trunc(st.get('name') or '', 28 if show_class_col else 38))}) Tj ET",
+                f"{_TEXT_DARK} rg BT /F2 10.4 Tf 38 {y_txt:.1f} Td ({_pdf_escape(_trunc(st.get('roll_number') or '-', 6))}) Tj ET",
+                f"{_TEXT_DARK} rg BT /F1 10.6 Tf 96 {y_txt:.1f} Td ({_pdf_escape(_trunc(st.get('name') or '', 28 if show_class_col else 38))}) Tj ET",
             ])
             if show_class_col:
                 ops.extend([
-                    f"{_TEXT_MUTED} rg BT /F1 9.2 Tf 312 {y_txt:.1f} Td ({_pdf_escape(_trunc(st.get('school_class') or '-', 12))} / {_pdf_escape(_trunc(st.get('batch') or '-', 8))}) Tj ET",
-                    f"{_TEXT_DARK} rg BT /F1 9.6 Tf 420 {y_txt:.1f} Td ({_pdf_escape(_trunc(st.get('admission_number') or '-', 12))}) Tj ET",
-                    f"{st_col} rg BT /F2 10.0 Tf 498 {y_txt:.1f} Td ({_pdf_escape(status)}) Tj ET",
+                    f"{_TEXT_MUTED} rg BT /F1 9.6 Tf 310 {y_txt:.1f} Td ({_pdf_escape(_trunc(st.get('school_class') or '-', 12))} / {_pdf_escape(_trunc(st.get('batch') or '-', 8))}) Tj ET",
+                    f"{_TEXT_DARK} rg BT /F1 10.0 Tf 420 {y_txt:.1f} Td ({_pdf_escape(_trunc(st.get('admission_number') or '-', 12))}) Tj ET",
+                    f"{st_col} rg BT /F2 10.5 Tf 498 {y_txt:.1f} Td ({_pdf_escape(status)}) Tj ET",
                 ])
             else:
                 ops.extend([
-                    f"{_TEXT_DARK} rg BT /F1 9.8 Tf 378 {y_txt:.1f} Td ({_pdf_escape(_trunc(st.get('admission_number') or '-', 14))}) Tj ET",
-                    f"{st_col} rg BT /F2 10.2 Tf 492 {y_txt:.1f} Td ({_pdf_escape(status)}) Tj ET",
+                    f"{_TEXT_DARK} rg BT /F1 10.2 Tf 378 {y_txt:.1f} Td ({_pdf_escape(_trunc(st.get('admission_number') or '-', 14))}) Tj ET",
+                    f"{st_col} rg BT /F2 10.6 Tf 492 {y_txt:.1f} Td ({_pdf_escape(status)}) Tj ET",
                 ])
             y_top = y_row_bot
 

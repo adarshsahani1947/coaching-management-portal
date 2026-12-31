@@ -36,15 +36,17 @@
     .or-tbl td { padding: 8px 6px; border: 1px solid #94a3b8; vertical-align: middle; }
     .or-tbl tbody tr:nth-child(even) { background: #e8f4fd; }
     .or-tbl tbody tr:nth-child(odd) { background: #ffffff; }
+    .or-tbl thead { display: table-header-group; }
+    .or-tbl tbody tr { break-inside: avoid; page-break-inside: avoid; }
     @media print {
       * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-      @page { size: A4 portrait; margin: 4.5mm; }
+      @page { size: A4 portrait; margin: 7mm; }
       body { background: #fff !important; padding: 0 !important; }
       .or-page { border: none !important; border-radius: 0 !important; margin: 0 !important; padding: 0 !important; max-width: none !important; width: 100% !important; }
-      .or-hdr { padding: 6px 10px; margin-bottom: 5px; border-radius: 5px; }
-      .or-tbl { font-size: 7.2pt; }
-      .or-tbl th { background: #0c4a6e !important; color: #fff !important; border: 0.5pt solid #0369a1 !important; padding: 2.5px 4px; font-size: 6.6pt; }
-      .or-tbl td { padding: 2.8px 4px; border: 0.5pt solid #94a3b8 !important; vertical-align: middle !important; }
+      .or-hdr { padding: 8px 12px; margin-bottom: 8px; border-radius: 6px; }
+      .or-tbl { font-size: 9.2pt; line-height: 1.3; }
+      .or-tbl th { background: #0c4a6e !important; color: #fff !important; border: 0.65pt solid #0369a1 !important; padding: 5px 5px; font-size: 8.5pt; }
+      .or-tbl td { padding: 6px 5px; border: 0.65pt solid #94a3b8 !important; vertical-align: middle !important; }
       .or-tbl tbody tr:nth-child(even) td { background: #e8f4fd !important; }
     }
   </style>
