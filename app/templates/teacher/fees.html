@@ -8,7 +8,7 @@
      data-currency="{{ currency_symbol }}"
      data-current-year="{{ current_year }}"
      data-current-month="{{ current_month }}"
-     data-search-endpoint="{{ url_for('public.api_cached_student_search') }}"
+     data-search-endpoint="{{ url_for('teacher.teacher_fees_suggest') }}"
      data-student-status-tpl="{{ url_for('teacher.teacher_fee_student_status', student_id=999999)|replace('999999', '__ID__') }}"
      data-receipt-url-tpl="{{ url_for('teacher.teacher_fee_receipt', fee_id=999999, layout='1up')|replace('999999', '__ID__') }}"
      data-batch-print-url="{{ url_for('teacher.teacher_fee_receipts_batch') }}">

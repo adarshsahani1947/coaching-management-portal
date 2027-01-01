@@ -965,32 +965,76 @@ def teacher_fees_suggest() -> Any:
     tid = int(session["teacher_id"])
     q = (request.args.get("q") or "").strip()
     page = request.args.get("page", 1, type=int) or 1
+    per_page = resolve_per_page(request.args)
     search_id = (request.args.get("search_id") or "").strip()
     conn = get_db_connection()
     try:
         denied = _deny_if_no_perm(conn, tid, "can_update_fees", "Collect Fees", as_json=True)
         if denied:
             return denied
-        if not q:
-            return jsonify({"ok": True, "suggestions": [], "page": 1, "total_pages": 1, "total": 0})
-        pager = search_students_cached(conn, query=q, status="Active", page=page, per_page=resolve_per_page(request.args), search_id=search_id)
+        if not q and not search_id:
+            return jsonify({
+                "ok": True,
+                "items": [],
+                "suggestions": [],
+                "page": 1,
+                "per_page": per_page,
+                "total": 0,
+                "total_pages": 1,
+                "has_prev": False,
+                "has_next": False,
+                "page_numbers": [],
+                "start_index": 0,
+                "end_index": 0,
+                "search_id": "",
+                "from_cache": False,
+                "requires_query": True,
+                "message": "Enter a student name, admission number, roll number, or mobile and click Search.",
+            })
+        pager = search_students_cached(
+            conn,
+            query=q,
+            status="Active",
+            page=page,
+            per_page=per_page,
+            search_id=search_id,
+        )
     finally:
         conn.close()
     safe_items = []
     for r in pager["items"]:
-        rc = dict(r)
-        rc["phone"] = mask_phone_value(rc.get("phone") or "", rc.get("gender") or "")
-        rc["email"] = mask_email_value(rc.get("email") or "", rc.get("gender") or "")
-        safe_items.append(rc)
+        safe_items.append({
+            "id": int(r["id"]),
+            "name": r.get("name") or "",
+            "username": r.get("username") or "",
+            "father_name": r.get("father_name") or "",
+            "school_class": r.get("school_class") or "",
+            "batch": r.get("batch") or "",
+            "roll_number": r.get("roll_number") or "",
+            "admission_number": r.get("admission_number") or "",
+            "phone": mask_phone_value(r.get("phone") or "", r.get("gender") or ""),
+            "email": mask_email_value(r.get("email") or "", r.get("gender") or ""),
+            "gender": r.get("gender") or "",
+            "status": r.get("status") or "Active",
+            "monthly_fee": float(r.get("monthly_fee") or 0.0),
+            "bus_monthly_fee": float(r.get("bus_monthly_fee") or 0.0),
+        })
     return jsonify({
         "ok": True,
+        "items": safe_items,
         "suggestions": safe_items,
         "page": pager["page"],
-        "total_pages": pager["total_pages"],
+        "per_page": pager["per_page"],
         "total": pager["total"],
+        "total_pages": pager["total_pages"],
+        "has_prev": pager["has_prev"],
+        "has_next": pager["has_next"],
         "page_numbers": pager["page_numbers"],
+        "start_index": pager["start_index"],
+        "end_index": pager["end_index"],
         "search_id": pager["search_id"],
         "from_cache": pager["from_cache"],
+        "cache_ttl_sec": pager.get("cache_ttl_sec", 300),
     })
 
 

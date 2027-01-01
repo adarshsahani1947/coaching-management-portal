@@ -1446,6 +1446,103 @@ def test_fee_no_default_month_and_revert_workflows(app, login_as):
     assert "↩️ Revert" in full_html
 
 
+def test_teacher_fee_search_shows_students_without_class_teacher_assignment(app, login_as):
+    """
+    Regression: Faculty with can_update_fees=1 (even with zero class_teacher_assignments)
+    must see matching active students on /teacher/fees via /teacher/fees/suggest and be able
+    to collect & update fees, while teachers without can_update_fees are denied (403).
+    """
+    import re
+    from app.database.schema import get_db_connection
+    from app.core.security import hash_password
+
+    with app.app_context():
+        conn = get_db_connection()
+        pw_t = hash_password("FacultyPass!2027")
+        pw_s = hash_password("StudentPass!2027")
+        conn.execute(
+            """
+            INSERT INTO teachers (
+                username, password_hash, full_name, subject, phone, status, can_update_fees
+            ) VALUES ('fee_fac_no_ct', ?, 'Fee Collector Faculty', 'Math', '9822222222', 'Active', 1)
+            """,
+            (pw_t,),
+        )
+        conn.execute(
+            """
+            INSERT INTO teachers (
+                username, password_hash, full_name, subject, phone, status, can_update_fees
+            ) VALUES ('nofee_fac', ?, 'Non-Fee Faculty', 'Hindi', '9833333333', 'Active', 0)
+            """,
+            (pw_t,),
+        )
+        cur = conn.execute(
+            """
+            INSERT INTO students (
+                username, password_hash, name, father_name, dob, gender, phone,
+                school_class, batch, admission_number, roll_number, monthly_fee, bus_monthly_fee, status
+            ) VALUES ('fac_fee_stu', ?, 'Priya Fee Search', 'Suresh', '2010-03-03', 'Female',
+                      '9844445678', 'Class 11', 'Evening', '27988', '12', 1800, 200, 'Active')
+            """,
+            (pw_s,),
+        )
+        sid = int(cur.lastrowid)
+        conn.commit()
+        conn.close()
+
+    # 1) Authorized teacher with ZERO class_teacher_assignments opens /teacher/fees
+    fac_c = login_as("teacher", "fee_fac_no_ct", "FacultyPass!2027")
+    r_page = fac_c.get("/teacher/fees")
+    assert r_page.status_code == 200
+    html_page = r_page.data.decode("utf-8")
+    assert 'data-search-endpoint="/teacher/fees/suggest"' in html_page
+
+    # 2) Search returns student cleanly with safe fields (female phone masked, zero secrets)
+    r_srch = fac_c.get("/teacher/fees/suggest?q=Priya&page=1&per_page=15")
+    assert r_srch.status_code == 200
+    data = r_srch.get_json()
+    assert data["ok"] is True
+    assert len(data["items"]) >= 1
+    assert len(data["suggestions"]) == len(data["items"])
+    hit = next((x for x in data["items"] if x["id"] == sid), None)
+    assert hit is not None
+    assert hit["monthly_fee"] == 1800.0
+    assert hit["bus_monthly_fee"] == 200.0
+    assert "password_hash" not in hit
+    assert "national_id" not in hit
+    assert "9844445678" not in (hit.get("phone") or "")
+
+    # 3) Teacher collects fee for that student and student-status API reflects paid amount
+    csrf_m = re.search(r'name="csrf_token"\s+value="([^"]+)"', html_page)
+    assert csrf_m
+    r_post = fac_c.post(
+        "/teacher/fees",
+        data={
+            "csrf_token": csrf_m.group(1),
+            "action_type": "save",
+            "student_id": str(sid),
+            "fee_year": "2027",
+            "months[]": ["March 2027"],
+            "amount_mode": "per_month",
+            "tuition_fee": "1800",
+            "bus_fee": "200",
+            "payment_mode": "Cash",
+        },
+        follow_redirects=True,
+    )
+    assert r_post.status_code == 200
+    r_st = fac_c.get(f"/teacher/fees/student-status/{sid}")
+    assert r_st.status_code == 200
+    st_json = r_st.get_json()
+    assert st_json["periods"]["March 2027"]["status"] == "Paid"
+    assert st_json["periods"]["March 2027"]["amount"] == 2000.0
+
+    # 4) Unauthorized teacher (can_update_fees=0) is strictly blocked (403)
+    nofee_c = login_as("teacher", "nofee_fac", "FacultyPass!2027")
+    r_denied = nofee_c.get("/teacher/fees/suggest?q=Priya")
+    assert r_denied.status_code == 403
+
+
 
 
 
