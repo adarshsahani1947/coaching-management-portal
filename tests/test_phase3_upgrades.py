@@ -550,4 +550,146 @@ def test_setup_wizard_renders_all_module_labels_and_descriptions(login_as):
         assert mdef["description"] in body
 
 
+def test_seating_plan_side_by_side_and_new_randomization_modes(app, login_as):
+    """Seating plan prints bench-mates side-by-side and enforces 2D checkerboard, anti-friends, spaced, and gender bench policies."""
+    from app.core.security import hash_password
+    from app.services.portal_helpers import (
+        build_seating_plan_views,
+        generate_exam_seating_plan,
+        invalidate_search_cache,
+    )
+
+    with app.app_context():
+        conn = get_db_connection()
+        try:
+            pw = hash_password("Pass!2026")
+            # Seed 8 Class 11 (4F/4M, Morning/Evening) + 8 Class 12 (4F/4M, Morning/Evening) = 16 students
+            s_idx = 0
+            for cls_name in ("Class 11", "Class 12"):
+                for i in range(1, 9):
+                    s_idx += 1
+                    gender = "Female" if i <= 4 else "Male"
+                    batch = "Morning" if i % 2 == 1 else "Evening"
+                    conn.execute(
+                        """
+                        INSERT INTO students (
+                            admission_number, username, password_hash, name, school_class,
+                            batch, roll_number, gender, status
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Active')
+                        """,
+                        (
+                            f"27{700 + s_idx:03d}",
+                            f"seat_u_{s_idx}",
+                            pw,
+                            f"SeatStu {cls_name[-2:]}-{i}",
+                            cls_name,
+                            batch,
+                            str(i),
+                            gender,
+                        ),
+                    )
+            cur = conn.execute(
+                """
+                INSERT INTO exams (name, academic_session, target_class, target_classes, exam_date, created_at)
+                VALUES ('Annual Side-by-Side Test', '2026-27', 'Class 11', 'Class 11,Class 12', '2027-02-10', '2027-01-01 10:00:00')
+                """
+            )
+            exam_id = int(cur.lastrowid)
+            # Room with 4 rows x 4 cols x 2 seats/bench = 32 seats (enough for spaced mode too!)
+            conn.execute(
+                """
+                INSERT INTO exam_rooms (exam_id, room_no, room_name, bench_rows, bench_cols, seats_per_bench, capacity, gender_rule, include_in_shuffle, sort_order)
+                VALUES (?, 'R1', 'Main Hall', 4, 4, 2, 32, 'mixed', 1, 1)
+                """,
+                (exam_id,),
+            )
+            conn.commit()
+            expected_total = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM students WHERE school_class IN ('Class 11','Class 12') AND COALESCE(status,'Active')='Active'"
+                ).fetchone()[0]
+            )
+            assert expected_total >= 16
+
+            # 1) 2D Checkerboard: no same class side-by-side AND no same class front-to-back
+            ok, msg, info = generate_exam_seating_plan(
+                conn, exam_id, gender_policy="mixed_gender", class_mixing="checkerboard_2d", shuffle_seed="seed_cb"
+            )
+            assert ok, msg
+            assert info["assigned"] == expected_total
+            plan = build_seating_plan_views(conn, exam_id)
+            rv = plan["rooms"][0]
+            assert "2D Checkerboard" in plan["seating_mode_label"]
+            for r in range(rv["bench_rows"]):
+                for c in range(rv["bench_cols"]):
+                    occ = rv["bench_grid"][r][c]
+                    if len(occ) == 2:
+                        assert occ[0]["school_class"] != occ[1]["school_class"], "Side-by-side bench-mates must differ in class"
+                        assert occ[0]["seat_slot"] == 1 and occ[1]["seat_slot"] == 2
+                    if r > 0 and len(occ) == 2 and len(rv["bench_grid"][r - 1][c]) == 2:
+                        assert occ[0]["school_class"] != rv["bench_grid"][r - 1][c][0]["school_class"]
+                        assert occ[1]["school_class"] != rv["bench_grid"][r - 1][c][1]["school_class"]
+
+            # 2) Same-Gender Benches: ZERO benches have mixed Female + Male
+            ok, msg, _ = generate_exam_seating_plan(
+                conn, exam_id, gender_policy="same_gender_benches", class_mixing="mix_classes_interleaved", shuffle_seed="seed_sgb"
+            )
+            assert ok, msg
+            rv_sgb = build_seating_plan_views(conn, exam_id)["rooms"][0]
+            for r in range(rv_sgb["bench_rows"]):
+                for c in range(rv_sgb["bench_cols"]):
+                    occ = rv_sgb["bench_grid"][r][c]
+                    if len(occ) == 2:
+                        g0 = (occ[0].get("gender") or "").lower()
+                        g1 = (occ[1].get("gender") or "").lower()
+                        assert (g0 == "female") == (g1 == "female"), "No mixed-gender bench allowed in same_gender_benches"
+
+            # 3) Separate Left/Right Columns in Same Room: Females left cols, Males right cols
+            ok, msg, _ = generate_exam_seating_plan(
+                conn, exam_id, gender_policy="separate_columns_same_room", class_mixing="checkerboard_2d", shuffle_seed="seed_cols"
+            )
+            assert ok, msg
+            rv_sc = build_seating_plan_views(conn, exam_id)["rooms"][0]
+            f_cols_seen = {int(s["bench_col"]) for s in rv_sc["roster"] if (s.get("gender") or "").lower() == "female"}
+            m_cols_seen = {int(s["bench_col"]) for s in rv_sc["roster"] if (s.get("gender") or "").lower() != "female"}
+            assert f_cols_seen and m_cols_seen
+            assert max(f_cols_seen) < min(m_cols_seen), "Girls should occupy left columns and boys right columns"
+
+            # 4) Spaced / Staggered Seating (alternate_empty_seats): 16 students across 16 benches -> 1 per bench!
+            if expected_total == 16:
+                ok, msg, _ = generate_exam_seating_plan(
+                    conn, exam_id, gender_policy="mixed_gender", class_mixing="alternate_empty_seats", shuffle_seed="seed_sp"
+                )
+                assert ok, msg
+                rv_sp = build_seating_plan_views(conn, exam_id)["rooms"][0]
+                occ_counts = [
+                    len(rv_sp["bench_grid"][r][c])
+                    for r in range(rv_sp["bench_rows"])
+                    for c in range(rv_sp["bench_cols"])
+                ]
+                assert all(cnt == 1 for cnt in occ_counts), "With 16 benches & 16 students, spaced mode puts 1 per bench"
+
+            # 5) Anti-Friends (batch_anti_adjacent), Zig-Zag, and Class Row Bands all seat 100% cleanly
+            for m_key in ("batch_anti_adjacent", "zigzag_snake_shuffled", "class_row_bands"):
+                ok, msg, info_m = generate_exam_seating_plan(
+                    conn, exam_id, gender_policy="mixed_gender", class_mixing=m_key, shuffle_seed=f"seed_{m_key}"
+                )
+                assert ok, f"{m_key}: {msg}"
+                assert info_m["assigned"] == expected_total
+        finally:
+            conn.close()
+        invalidate_search_cache()
+
+    # 6) Print chart renders side-by-side bench container (.nb-bench-seats) and Landscape print default for 4x2=8 across
+    c = login_as("admin", "testadmin", "AdminPass!2026")
+    r_print = c.get(f"/admin/exams/{exam_id}/seating-plan/print")
+    assert r_print.status_code == 200
+    html_p = r_print.data.decode("utf-8")
+    assert "nb-bench-seats" in html_p
+    assert "grid-template-columns:repeat(2, minmax(0, 1fr));" in html_p
+    assert "Side-by-Side" in html_p
+    assert "size: A4 landscape" in html_p
+
+
+
 

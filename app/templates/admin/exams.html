@@ -413,23 +413,36 @@ function asToggleEditSub(sid) {
     <div class="as-field">
       <label>Gender Seating Policy</label>
       <select name="gender_policy">
-        <option value="mixed_gender" {{ 'selected' if ex.gender_policy == 'mixed_gender' else '' }}>Combined / Mixed Gender across rooms</option>
+        <option value="mixed_gender" {{ 'selected' if ex.gender_policy == 'mixed_gender' else '' }}>Combined / Mixed Gender across rooms &amp; benches</option>
+        <option value="same_gender_benches" {{ 'selected' if ex.gender_policy == 'same_gender_benches' else '' }}>Same-Gender Benches (No Boy+Girl Sharing a Bench; Mixed Room)</option>
+        <option value="separate_columns_same_room" {{ 'selected' if ex.gender_policy == 'separate_columns_same_room' else '' }}>Separate Left / Right Columns in Same Room (Girls Left, Boys Right)</option>
+        <option value="separate_rows_same_room" {{ 'selected' if ex.gender_policy == 'separate_rows_same_room' else '' }}>Separate Alternating Rows in Same Room</option>
         <option value="female_separate_rooms" {{ 'selected' if ex.gender_policy == 'female_separate_rooms' else '' }}>All Female Candidates in Separate Room(s)</option>
-        <option value="separate_rows_same_room" {{ 'selected' if ex.gender_policy == 'separate_rows_same_room' else '' }}>Separate Rows in Same Room (Alternating Rows)</option>
       </select>
     </div>
     <div class="as-field">
-      <label>Multi-Class Mixing Rule</label>
+      <label>Randomization &amp; Side-by-Side Mixing Mode</label>
       <select name="class_mixing" id="asClassMixingSel" onchange="asToggleClassLineBox()">
-        <option value="class_seat_line_same_col" {{ 'selected' if ex.seating_mode == 'class_seat_line_same_col' else '' }}>Same Line / One Behind One (Different Class Side-by-Side — Easy Paper Distribution)</option>
-        <option value="class_bench_col_line" {{ 'selected' if ex.seating_mode == 'class_bench_col_line' else '' }}>Whole Bench Column Per Class (One Behind One)</option>
-        <option value="mix_classes_interleaved" {{ 'selected' if ex.seating_mode == 'mix_classes_interleaved' else '' }}>Mix Different Classes Anti-Adjacent (Recommended)</option>
-        <option value="fully_random" {{ 'selected' if ex.seating_mode == 'fully_random' else '' }}>Fully Random Global Shuffle</option>
-        <option value="class_grouped_shuffled" {{ 'selected' if ex.seating_mode == 'class_grouped_shuffled' else '' }}>Shuffled Within Random Class Order</option>
+        <optgroup label="Anti-Cheating Side-by-Side Modes">
+          <option value="checkerboard_2d" {{ 'selected' if ex.seating_mode == 'checkerboard_2d' else '' }}>2D Checkerboard Anti-Cheating (No Same Class Side-by-Side OR Front-Back)</option>
+          <option value="mix_classes_interleaved" {{ 'selected' if ex.seating_mode == 'mix_classes_interleaved' else '' }}>Anti-Adjacent Side-by-Side (Different Class on Same Bench — Recommended)</option>
+          <option value="batch_anti_adjacent" {{ 'selected' if ex.seating_mode == 'batch_anti_adjacent' else '' }}>Anti-Friends (Separate Same Batch &amp; Close Original Roll Nos on Bench)</option>
+        </optgroup>
+        <optgroup label="Structured Class Line / Row Patterns (Random Inside Each Class)">
+          <option value="class_seat_line_same_col" {{ 'selected' if ex.seating_mode == 'class_seat_line_same_col' else '' }}>Vertical Class Lines (Same Class Front-to-Back, Different Class Side-by-Side)</option>
+          <option value="class_bench_col_line" {{ 'selected' if ex.seating_mode == 'class_bench_col_line' else '' }}>Whole Bench Column Per Class (Front-to-Back)</option>
+          <option value="class_row_bands" {{ 'selected' if ex.seating_mode == 'class_row_bands' else '' }}>Alternating Horizontal Rows by Class (Row 1 Class A, Row 2 Class B)</option>
+        </optgroup>
+        <optgroup label="Spaced, Serpentine &amp; Global Random Shuffles">
+          <option value="zigzag_snake_shuffled" {{ 'selected' if ex.seating_mode == 'zigzag_snake_shuffled' else '' }}>Zig-Zag / Serpentine Room Shuffle (Alternating Row Direction)</option>
+          <option value="alternate_empty_seats" {{ 'selected' if ex.seating_mode == 'alternate_empty_seats' else '' }}>Spaced / Staggered Seating (Skip Alternate Side-by-Side Seats When Spare Capacity Exists)</option>
+          <option value="fully_random" {{ 'selected' if ex.seating_mode == 'fully_random' else '' }}>Fully Random Global Shuffle (Cryptographic PRNG)</option>
+          <option value="class_grouped_shuffled" {{ 'selected' if ex.seating_mode == 'class_grouped_shuffled' else '' }}>Shuffled Within Random Class Order</option>
+        </optgroup>
       </select>
     </div>
-    <div class="as-field" id="asClassLineOrderBox" style="{{ '' if ex.seating_mode in ('class_seat_line_same_col', 'class_bench_col_line') else 'display:none;' }}">
-      <label>Class Line Order (e.g., Class 9, Class 10 — each checked class fills a vertical line front-to-back)</label>
+    <div class="as-field" id="asClassLineOrderBox" style="{{ '' if ex.seating_mode in ('class_seat_line_same_col', 'class_bench_col_line', 'class_row_bands') else 'display:none;' }}">
+      <label>Class Order (e.g., Class 9, Class 10 — applies to vertical line or row-band order)</label>
       <div style="display:flex;flex-wrap:wrap;gap:7px;padding:9px 10px;background:var(--primary-soft);border:1px solid var(--border-strong);border-radius:10px;margin-bottom:6px;">
         {% set _line_classes = target_classes_list if target_classes_list else db_class_names %}
         {% if _line_classes %}
@@ -451,7 +464,7 @@ function asToggleEditSub(sid) {
         var box = document.getElementById('asClassLineOrderBox');
         if (!sel || !box) return;
         var v = sel.value || '';
-        box.style.display = (v === 'class_seat_line_same_col' || v === 'class_bench_col_line') ? '' : 'none';
+        box.style.display = (v === 'class_seat_line_same_col' || v === 'class_bench_col_line' || v === 'class_row_bands') ? '' : 'none';
       }
       asToggleClassLineBox();
     </script>
@@ -512,12 +525,25 @@ function asToggleEditSub(sid) {
   </div>
 </div>
 
-<!-- Room-by-Room Generated Seating Preview -->
+<!-- Room-by-Room Generated Seating Preview (Side-by-Side Bench Grid) -->
 {% if seating_views and seating_views.total_assigned %}
 <div class="as-card">
   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
-    <h2 style="margin:0;">🪑 Generated Room-Wise Seating Plan ({{ seating_views.total_assigned }} Candidates)</h2>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <div>
+      <h2 style="margin:0;">🪑 Generated Room-Wise Seating Plan ({{ seating_views.total_assigned }} Candidates)</h2>
+      <div style="font-size:0.8rem;color:var(--text-secondary);margin-top:2px;">
+        Mode: <strong>{{ seating_views.seating_mode_label }}</strong> &bull; Gender: <strong>{{ seating_views.gender_policy_label }}</strong>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <form method="POST" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="action" value="generate_seating" />
+        <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+        <input type="hidden" name="gender_policy" value="{{ ex.gender_policy or 'mixed_gender' }}" />
+        <input type="hidden" name="class_mixing" value="{{ ex.seating_mode or 'mix_classes_interleaved' }}" />
+        <button type="submit" class="as-btn as-btn-outline as-btn-sm">🔀 Re-Shuffle Again</button>
+      </form>
       <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_exam_seating_plan_print', exam_id=ex.id) }}" target="_blank">🖨️ Master + Room Notice Charts</a>
       <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_exam_bench_slips_print', exam_id=ex.id) }}" target="_blank">🏷️ Print Bench Roll Slips</a>
       <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_exam_offline_roster_print', exam_id=ex.id) }}" target="_blank">✍️ Offline Candidate Sign-In Roster</a>
@@ -529,18 +555,55 @@ function asToggleEditSub(sid) {
     <div style="border:1px solid #bae6fd;border-radius:12px;padding:14px;background:var(--bg-surface-alt);">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
         <strong>🏛️ {{ rv.room_no }} &mdash; {{ rv.room.room_name }}</strong>
-        <span class="as-badge as-badge-sky">{{ rv.count }} / {{ rv.room.capacity }} ({{ rv.seats_per_bench }}/bench)</span>
+        <span class="as-badge as-badge-sky">{{ rv.count }} / {{ rv.room.capacity }} ({{ rv.seats_per_bench }}/bench side-by-side)</span>
       </div>
       <div style="font-size:0.82rem;margin-bottom:8px;">
         <strong>Numeric Roll Range:</strong> <code>{{ rv.roll_start }}</code> &rarr; <code>{{ rv.roll_end }}</code><br>
         <strong>Gender:</strong> Female: {{ rv.female_count }} | Male: {{ rv.male_count }}{% if rv.other_count %} | Other: {{ rv.other_count }}{% endif %}<br>
         <strong>Classes:</strong> {% for ck, cv in rv.class_counts.items() %}{{ ck }} ({{ cv }}){% if not loop.last %}, {% endif %}{% endfor %}
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
         <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_admit_cards_print', exam_id=ex.id, room=rv.room_no, per_page=2) }}" target="_blank">🪪 Room Admit Cards</a>
         <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_exam_bench_slips_print', exam_id=ex.id, room=rv.room_no) }}" target="_blank">🏷️ Bench Slips</a>
         <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_exam_offline_roster_print', exam_id=ex.id, room=rv.room_no) }}" target="_blank">✍️ Room Sign-In Roster</a>
       </div>
+      <details style="margin-top:4px;">
+        <summary style="cursor:pointer;font-size:0.8rem;font-weight:700;color:var(--primary);user-select:none;">👀 Preview Side-by-Side Bench Map ({{ rv.bench_rows }}R &times; {{ rv.bench_cols }}C)</summary>
+        <div style="overflow-x:auto;margin-top:8px;padding-bottom:4px;">
+          <div style="text-align:center;font-size:0.7rem;font-weight:800;color:#0369a1;background:#e0f2fe;padding:4px;border-radius:6px;margin-bottom:6px;">
+            ▲ BLACKBOARD (FRONT) &mdash; Left &rarr; Right on each bench ▲
+          </div>
+          <div style="display:grid;grid-template-columns:repeat({{ rv.bench_cols }}, minmax(145px, 1fr));gap:6px;">
+            {% for r_idx in range(rv.bench_rows) %}
+              {% for c_idx in range(rv.bench_cols) %}
+                {% set occupants = rv.bench_grid[r_idx][c_idx] %}
+                {% set slot_list = rv.bench_slots_grid[r_idx][c_idx] if rv.bench_slots_grid is defined else occupants %}
+                {% if occupants %}
+                <div style="border:1px solid #38bdf8;border-radius:7px;padding:4px 5px;background:var(--bg-surface);font-size:0.7rem;">
+                  <div style="font-weight:800;color:#0369a1;font-size:0.66rem;margin-bottom:3px;">R{{ r_idx + 1 }}C{{ c_idx + 1 }}</div>
+                  <div style="display:grid;grid-template-columns:repeat({{ slot_list|length }}, minmax(0, 1fr));gap:3px;">
+                    {% for seat in slot_list %}
+                      {% if seat %}
+                      {% set is_fem = (seat.gender_snapshot or seat.gender or '')|lower in ('female', 'f') %}
+                      <div style="border:1px solid {{ '#f9a8d4' if is_fem else '#bae6fd' }};background:{{ '#fdf2f8' if is_fem else '#f0f9ff' }};color:#0f172a;border-radius:4px;padding:3px 4px;min-width:0;overflow:hidden;">
+                        <div style="font-family:monospace;font-weight:800;font-size:0.66rem;color:#0369a1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ seat.exam_roll_number }}</div>
+                        <div style="font-weight:700;font-size:0.66rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ (seat.name or '')[:14] }}</div>
+                        <div style="font-size:0.6rem;color:#475569;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ seat.school_class }}{% if seat.gender %} &bull; {{ seat.gender[:1] }}{% endif %}</div>
+                      </div>
+                      {% else %}
+                      <div style="border:1px dashed #cbd5e1;border-radius:4px;padding:3px;text-align:center;font-size:0.6rem;color:#94a3b8;display:flex;align-items:center;justify-content:center;">Empty</div>
+                      {% endif %}
+                    {% endfor %}
+                  </div>
+                </div>
+                {% else %}
+                <div style="border:1px dashed #cbd5e1;border-radius:7px;padding:6px;text-align:center;font-size:0.66rem;color:#94a3b8;">R{{ r_idx + 1 }}C{{ c_idx + 1 }}<br>Empty</div>
+                {% endif %}
+              {% endfor %}
+            {% endfor %}
+          </div>
+        </div>
+      </details>
     </div>
     {% endfor %}
   </div>

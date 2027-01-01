@@ -9,13 +9,13 @@
   <link rel="stylesheet" href="{{ static_v('css/components/ui.css') }}" />
   <link rel="stylesheet" href="{{ static_v('css/core/print.css') }}" media="print" />
   <style nonce="{{ csp_nonce }}">
-    body { background: #f8fafc; padding: 18px; }
+    body { background: #f8fafc; padding: 14px; }
     .nb-page {
       background: #ffffff;
       border: 2px solid #0284c7;
       border-radius: 14px;
-      padding: 20px 22px;
-      max-width: 1020px;
+      padding: 16px 18px;
+      max-width: 1320px;
       margin: 0 auto 24px;
       page-break-after: always;
     }
@@ -23,70 +23,155 @@
     .nb-header {
       background: linear-gradient(135deg, #0c4a6e, #0284c7);
       color: #ffffff;
-      padding: 14px 18px;
+      padding: 12px 16px;
       border-radius: 10px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       flex-wrap: wrap;
       gap: 10px;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
     }
-    .nb-header h1, .nb-header h2 { margin: 0; color: #ffffff; font-size: 1.25rem; }
-    .nb-meta { font-size: 0.84rem; color: #e0f2fe; }
+    .nb-header h1, .nb-header h2 { margin: 0; color: #ffffff; font-size: 1.2rem; }
+    .nb-meta { font-size: 0.82rem; color: #e0f2fe; }
     .nb-roll-banner {
       background: #f0f9ff;
       border: 1px solid #38bdf8;
       border-radius: 9px;
-      padding: 10px 14px;
-      font-size: 0.9rem;
+      padding: 8px 12px;
+      font-size: 0.86rem;
       font-weight: 800;
       color: #0c4a6e;
       display: flex;
       justify-content: space-between;
       flex-wrap: wrap;
       gap: 10px;
-      margin-bottom: 14px;
+      margin-bottom: 10px;
     }
-    .nb-grid { display: grid; gap: 7px; margin-bottom: 16px; }
+    .nb-grid-wrap { overflow-x: auto; }
+    .nb-grid { display: grid; gap: 6px; margin-bottom: 14px; }
     .nb-bench {
       border: 1.4px solid #38bdf8;
       border-radius: 8px;
-      padding: 6px 7px;
+      padding: 5px 6px;
       background: #f0f9ff;
-      font-size: 0.72rem;
-      line-height: 1.3;
+      font-size: 0.7rem;
+      line-height: 1.25;
+      min-width: 0;
     }
     .nb-bench.is-empty { background: #f8fafc; border-style: dashed; border-color: #cbd5e1; color: #94a3b8; }
+    .nb-bench-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 800;
+      color: #0369a1;
+      font-size: 0.68rem;
+      margin-bottom: 4px;
+    }
+    .nb-bench-seats {
+      display: grid;
+      gap: 4px;
+      align-items: stretch;
+    }
     .nb-seat-slot {
       background: #ffffff;
       border: 1px solid #bae6fd;
-      border-radius: 6px;
+      border-radius: 5px;
       padding: 4px 5px;
-      margin-top: 4px;
+      min-width: 0;
+      overflow: hidden;
     }
     .nb-seat-slot.is-female { background: #fdf2f8; border-color: #f9a8d4; }
-    .nb-roll { font-family: ui-monospace, Menlo, monospace; font-weight: 800; font-size: 0.8rem; color: #0369a1; }
+    .nb-seat-slot.is-vacant {
+      background: #f8fafc;
+      border: 1px dashed #cbd5e1;
+      color: #94a3b8;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      font-size: 0.64rem;
+    }
+    .nb-seat-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 3px;
+      margin-bottom: 1px;
+    }
+    .nb-roll {
+      font-family: ui-monospace, Menlo, monospace;
+      font-weight: 800;
+      font-size: 0.72rem;
+      color: #0369a1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .nb-pos-tag {
+      font-weight: 800;
+      font-size: 0.6rem;
+      color: #475569;
+      background: #e2e8f0;
+      border-radius: 3px;
+      padding: 0 3px;
+      flex-shrink: 0;
+    }
+    .nb-seat-slot.is-female .nb-pos-tag { background: #fce7f3; color: #9d174d; }
+    .nb-stu-name {
+      font-weight: 800;
+      color: #0f172a;
+      font-size: 0.7rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .nb-stu-meta {
+      color: #475569;
+      font-size: 0.63rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     @media print {
       * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-      @page { size: A4; margin: 4.5mm; }
       body { background: #fff !important; padding: 0 !important; }
       .nb-page { border: none !important; border-radius: 0 !important; margin: 0 !important; padding: 0 !important; max-width: none !important; width: 100% !important; }
-      .nb-header { padding: 6px 10px; margin-bottom: 5px; border-radius: 5px; }
-      .nb-header h1, .nb-header h2 { font-size: 11pt; }
-      .nb-roll-banner { padding: 4px 8px; margin-bottom: 5px; font-size: 7.6pt; }
+      .nb-header { padding: 5px 9px; margin-bottom: 4px; border-radius: 5px; }
+      .nb-header h1, .nb-header h2 { font-size: 10.5pt; }
+      .nb-meta { font-size: 7pt; }
+      .nb-roll-banner { padding: 3.5px 7px; margin-bottom: 4px; font-size: 7.4pt; }
+      .nb-grid-wrap { overflow: visible !important; }
       .nb-grid { gap: 3px; margin-bottom: 6px; }
-      .nb-bench { padding: 2.5px 3.5px; font-size: 6.4pt; break-inside: avoid; page-break-inside: avoid; }
-      .nb-seat-slot { padding: 1.5px 3px; margin-top: 2px; }
+      .nb-bench { padding: 2.5px 3px; font-size: 6pt; break-inside: avoid; page-break-inside: avoid; }
+      .nb-bench-head { font-size: 5.8pt; margin-bottom: 2px; }
+      .nb-bench-seats { gap: 2.5px; }
+      .nb-seat-slot { padding: 2px 3px; border-radius: 3px; }
+      .nb-roll { font-size: 6.4pt; }
+      .nb-pos-tag { font-size: 5.2pt; padding: 0 2px; }
+      .nb-stu-name { font-size: 6.2pt; }
+      .nb-stu-meta { font-size: 5.6pt; }
     }
   </style>
+  {% set ns_ori = namespace(max_across=1) %}
+  {% for _rv in plan.rooms %}
+    {% set _across = (_rv.bench_cols or 1) * (_rv.seats_per_bench or 1) %}
+    {% if _across > ns_ori.max_across %}{% set ns_ori.max_across = _across %}{% endif %}
+  {% endfor %}
+  {% set default_ori = 'landscape' if ns_ori.max_across >= 7 else 'portrait' %}
+  <style id="nbPageOriStyle" nonce="{{ csp_nonce }}">@page { size: A4 {{ default_ori }}; margin: 4.5mm; }</style>
 </head>
 <body>
-  <div class="as-no-print" style="max-width:1020px;margin:0 auto 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+  <div class="as-no-print" style="max-width:1320px;margin:0 auto 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
     <div>
-      <strong>🪑 Notice-Board Seating Plan Ready</strong> &mdash; {{ plan.rooms|length }} room(s), {{ plan.total_assigned }} candidate(s)
+      <strong>🪑 Notice-Board Seating Plan Ready</strong> &mdash; {{ plan.rooms|length }} room(s), {{ plan.total_assigned }} candidate(s) &bull; Side-by-Side Bench View
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <button type="button" class="as-btn as-btn-outline" id="nbOriToggleBtn" data-ori="{{ default_ori }}">
+        📄 Print: {{ 'Landscape' if default_ori == 'landscape' else 'Portrait' }} (Switch)
+      </button>
       <button type="button" class="as-btn as-btn-primary" onclick="window.print()">🖨️ Print Master + Room Charts</button>
       {% if bench_slips_url %}
       <a class="as-btn as-btn-secondary" href="{{ bench_slips_url }}" target="_blank">🏷️ Bench Roll Slips</a>
@@ -116,7 +201,7 @@
 
     <div class="nb-roll-banner">
       <span>Classes: {{ plan.target_classes|join(', ') if plan.target_classes else 'All Classes' }}</span>
-      <span>Policy: {{ (plan.exam.gender_policy or 'mixed_gender').replace('_', ' ')|title }} &bull; {{ (plan.exam.seating_mode or 'shuffled').replace('_', ' ')|title }}</span>
+      <span>Policy: {{ plan.gender_policy_label or ((plan.exam.gender_policy or 'mixed_gender').replace('_', ' ')|title) }} &bull; {{ plan.seating_mode_label or ((plan.exam.seating_mode or 'shuffled').replace('_', ' ')|title) }}</span>
       <span>Total Seated: {{ plan.total_assigned }}</span>
     </div>
 
@@ -137,7 +222,7 @@
         <tr>
           <td><strong>{{ rv.room_no }}</strong></td>
           <td>{{ rv.room.room_name or rv.room_no }}</td>
-          <td>{{ rv.bench_rows }}R &times; {{ rv.bench_cols }}C ({{ rv.seats_per_bench }}/bench)</td>
+          <td>{{ rv.bench_rows }}R &times; {{ rv.bench_cols }}C ({{ rv.seats_per_bench }}/bench side-by-side)</td>
           <td><strong style="font-family:monospace;font-size:0.95rem;color:#0369a1;">{{ rv.roll_start }} &mdash; {{ rv.roll_end }}</strong></td>
           <td>{% for ck, cv in rv.class_counts.items() %}{{ ck }} ({{ cv }}){% if not loop.last %}, {% endif %}{% endfor %}</td>
           <td>F: {{ rv.female_count }} | M: {{ rv.male_count }}{% if rv.other_count %} | O: {{ rv.other_count }}{% endif %}</td>
@@ -157,7 +242,7 @@
     </div>
   </section>
 
-  <!-- ONE A4 PAGE PER ROOM: MULTI-SEAT VISUAL BENCH GRID (DOOR NOTICE BOARD CHART) -->
+  <!-- ONE A4 PAGE PER ROOM: SIDE-BY-SIDE MULTI-SEAT VISUAL BENCH GRID (DOOR NOTICE BOARD CHART) -->
   {% for rv in plan.rooms %}
   <section class="nb-page">
     <div class="nb-header">
@@ -166,7 +251,7 @@
         <div class="nb-meta">{{ cfg.INSTITUTE_FULL_NAME }} &bull; {{ plan.exam.name }} ({{ plan.exam.academic_session }})</div>
       </div>
       <div style="text-align:right;">
-        <div style="font-weight:800;">Candidates: {{ rv.count }} ({{ rv.seats_per_bench }}/Bench)</div>
+        <div style="font-weight:800;">Candidates: {{ rv.count }} ({{ rv.seats_per_bench }}/Bench Side-by-Side)</div>
         <div class="nb-meta">F: {{ rv.female_count }} | M: {{ rv.male_count }}</div>
       </div>
     </div>
@@ -176,40 +261,59 @@
       <span>Classes: {% for ck, cv in rv.class_counts.items() %}{{ ck }} ({{ cv }}){% if not loop.last %}, {% endif %}{% endfor %}</span>
     </div>
 
-    <div style="text-align:center;font-weight:800;font-size:0.8rem;color:#0369a1;background:#e0f2fe;padding:5px;border-radius:6px;margin-bottom:8px;">
-      ▲ BLACKBOARD / INVIGILATOR DESK (FRONT OF ROOM) ▲
+    <div style="text-align:center;font-weight:800;font-size:0.78rem;color:#0369a1;background:#e0f2fe;padding:5px;border-radius:6px;margin-bottom:8px;">
+      ▲ BLACKBOARD / INVIGILATOR DESK (FRONT OF ROOM) &mdash; Seats on each bench are shown Left &rarr; Right (Side-by-Side) ▲
     </div>
 
-    <div class="nb-grid" style="grid-template-columns:repeat({{ rv.bench_cols }}, minmax(0, 1fr));">
-      {% for r_idx in range(rv.bench_rows) %}
-        {% for c_idx in range(rv.bench_cols) %}
-          {% set occupants = rv.bench_grid[r_idx][c_idx] %}
-          {% if occupants %}
-          <div class="nb-bench">
-            <div style="font-weight:800;color:#0369a1;font-size:0.7rem;">Bench R{{ r_idx + 1 }}C{{ c_idx + 1 }}</div>
-            {% for seat in occupants %}
-            {% set is_fem = (seat.gender_snapshot or seat.gender or '')|lower in ('female', 'f') %}
-            <div class="nb-seat-slot {{ 'is-female' if is_fem else '' }}">
-              <div style="display:flex;justify-content:space-between;">
-                <span class="nb-roll">{{ seat.exam_roll_number }}</span>
-                <span style="font-weight:700;color:#64748b;">{{ seat.seat_no }}</span>
+    <div class="nb-grid-wrap">
+      <div class="nb-grid" style="grid-template-columns:repeat({{ rv.bench_cols }}, minmax(0, 1fr));">
+        {% for r_idx in range(rv.bench_rows) %}
+          {% for c_idx in range(rv.bench_cols) %}
+            {% set occupants = rv.bench_grid[r_idx][c_idx] %}
+            {% set slot_list = rv.bench_slots_grid[r_idx][c_idx] if rv.bench_slots_grid is defined else occupants %}
+            {% if occupants %}
+            <div class="nb-bench">
+              <div class="nb-bench-head">
+                <span>Bench R{{ r_idx + 1 }}C{{ c_idx + 1 }}</span>
+                {% if slot_list|length > 1 %}
+                <span style="font-weight:600;color:#64748b;">{% if slot_list|length == 2 %}L | R{% else %}S1..S{{ slot_list|length }}{% endif %}</span>
+                {% endif %}
               </div>
-              <div style="font-weight:800;color:#0f172a;">{{ (seat.name or '')[:18] }}</div>
-              <div style="color:#475569;font-size:0.68rem;">{{ seat.school_class }}{% if seat.gender %} &bull; {{ seat.gender[:1] }}{% endif %}</div>
+              <div class="nb-bench-seats" style="grid-template-columns:repeat({{ slot_list|length }}, minmax(0, 1fr));">
+                {% for seat in slot_list %}
+                  {% set slot_i = loop.index %}
+                  {% set pos_lbl = ('S' ~ slot_i) if slot_list|length > 1 else 'S1' %}
+                  {% if seat %}
+                    {% set is_fem = (seat.gender_snapshot or seat.gender or '')|lower in ('female', 'f') %}
+                    <div class="nb-seat-slot {{ 'is-female' if is_fem else '' }}" title="{{ seat.seat_no }} — {{ seat.name }} ({{ seat.school_class }})">
+                      <div class="nb-seat-top">
+                        <span class="nb-roll">{{ seat.exam_roll_number }}</span>
+                        <span class="nb-pos-tag">{{ pos_lbl }}</span>
+                      </div>
+                      <div class="nb-stu-name">{{ (seat.name or '')[:18] }}</div>
+                      <div class="nb-stu-meta">{{ seat.school_class }}{% if seat.gender %} &bull; {{ seat.gender[:1] }}{% endif %}</div>
+                    </div>
+                  {% else %}
+                    <div class="nb-seat-slot is-vacant">
+                      <span class="nb-pos-tag">{{ pos_lbl }}</span>
+                      <span>Empty</span>
+                    </div>
+                  {% endif %}
+                {% endfor %}
+              </div>
             </div>
-            {% endfor %}
-          </div>
-          {% else %}
-          <div class="nb-bench is-empty">
-            <div>Bench R{{ r_idx + 1 }}C{{ c_idx + 1 }}</div>
-            <div>Empty</div>
-          </div>
-          {% endif %}
+            {% else %}
+            <div class="nb-bench is-empty">
+              <div class="nb-bench-head" style="color:#94a3b8;"><span>Bench R{{ r_idx + 1 }}C{{ c_idx + 1 }}</span></div>
+              <div style="text-align:center;padding:4px 0;">Empty Bench</div>
+            </div>
+            {% endif %}
+          {% endfor %}
         {% endfor %}
-      {% endfor %}
+      </div>
     </div>
 
-    <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:18px;font-size:0.8rem;font-weight:700;color:#334155;">
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:14px;font-size:0.78rem;font-weight:700;color:#334155;">
       <span>Invigilator Signature: _______________________</span>
       <div style="text-align:center;">
         {% if principal_signature_path %}
@@ -220,5 +324,19 @@
     </div>
   </section>
   {% endfor %}
+  <script nonce="{{ csp_nonce }}">
+    (function () {
+      var btn = document.getElementById('nbOriToggleBtn');
+      var st = document.getElementById('nbPageOriStyle');
+      if (!btn || !st) return;
+      btn.addEventListener('click', function () {
+        var cur = btn.getAttribute('data-ori') === 'landscape' ? 'landscape' : 'portrait';
+        var nxt = cur === 'landscape' ? 'portrait' : 'landscape';
+        btn.setAttribute('data-ori', nxt);
+        st.textContent = '@page { size: A4 ' + nxt + '; margin: 4.5mm; }';
+        btn.textContent = '📄 Print: ' + (nxt === 'landscape' ? 'Landscape' : 'Portrait') + ' (Switch)';
+      });
+    })();
+  </script>
 </body>
 </html>

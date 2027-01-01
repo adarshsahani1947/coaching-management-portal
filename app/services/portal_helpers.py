@@ -1901,6 +1901,41 @@ def generate_seating_exam_roll_number(
         suffix += 1
 
 
+SEATING_MODE_LABELS: Dict[str, str] = {
+    "checkerboard_2d": "2D Checkerboard Anti-Cheating (Side-by-Side + Front/Back)",
+    "mix_classes_interleaved": "Anti-Adjacent Side-by-Side (Different Class on Bench)",
+    "batch_anti_adjacent": "Anti-Friends (Separate Same Batch & Close Roll Nos)",
+    "class_seat_line_same_col": "Vertical Class Lines (Different Class Side-by-Side)",
+    "class_bench_col_line": "Whole Bench Column Per Class (Front-to-Back)",
+    "class_row_bands": "Alternating Horizontal Rows by Class",
+    "zigzag_snake_shuffled": "Zig-Zag / Serpentine Room Shuffle",
+    "alternate_empty_seats": "Spaced / Staggered Seating (Skip Alternate Seats)",
+    "fully_random": "Fully Random Global Shuffle",
+    "class_grouped_shuffled": "Shuffled Within Random Class Order",
+}
+
+GENDER_POLICY_LABELS: Dict[str, str] = {
+    "mixed_gender": "Mixed Gender",
+    "same_gender_benches": "Same-Gender Benches (No Mixed Bench)",
+    "separate_columns_same_room": "Separate Left / Right Columns (Girls Left, Boys Right)",
+    "separate_rows_same_room": "Separate Alternating Rows",
+    "female_separate_rooms": "Separate Female Room(s)",
+}
+
+
+def _parse_seat_slot_index(seat_no: Any) -> int:
+    """Extract numeric bench slot (1, 2, 3...) from seat labels like 'R1C2-S2'."""
+    m = re.search(r"-S(\d+)\s*$", str(seat_no or "").strip(), re.IGNORECASE)
+    return int(m.group(1)) if m else 1
+
+
+def _parse_numeric_roll(raw: Any) -> Optional[int]:
+    """Parse integer roll number if present for roll-distance anti-friends checks."""
+    s = str(raw or "").strip()
+    m = re.search(r"\d+", s)
+    return int(m.group(0)) if m else None
+
+
 def _shuffle_pool_by_class_policy(
     students: List[Dict[str, Any]],
     class_mixing: str,
@@ -1936,13 +1971,11 @@ def _shuffle_pool_by_class_policy(
             out.extend(by_cls[ck])
         return out
 
-    # Default: `mix_classes_interleaved` — anti-adjacent round-robin across randomly ordered class buckets
-    # Always pulls next from the largest remaining class bucket that differs from previous student's class!
+    # Default / interleaved: anti-adjacent round-robin across randomly ordered class buckets
     out = []
     last_cls = None
     while any(by_cls.values()):
         non_empty = [ck for ck, b in by_cls.items() if b]
-        # Prefer classes different from last_cls; prioritize larger buckets with random tie-break
         alt = [ck for ck in non_empty if ck != last_cls]
         candidates = alt if alt else non_empty
         candidates.sort(key=lambda ck: (-len(by_cls[ck]), rng.random()))
@@ -1965,14 +1998,13 @@ def generate_exam_seating_plan(
 ) -> Tuple[bool, str, Dict[str, Any]]:
     """
     Randomized Multi-Class & Gender-Controlled Exam Seating Plan Generator.
-    Supports per-room Bench Rows, Bench Columns, Students Per Bench (`seats_per_bench`),
-    and selective room inclusion (`include_in_shuffle`).
-    Also supports line-based class seating modes (`class_seat_line_same_col` and
-    `class_bench_col_line`) so students of the same class sit ONE BEHIND ANOTHER
-    along a vertical line for effortless question-paper distribution while remaining
-    randomly shuffled within each class.
-    Assigns every eligible student to a Room + Bench (Row, Col, Seat) and a UNIQUE PURE-NUMERIC
-    seating-based Exam Roll Number (`YY + ExamID(2) + RoomSeq(2) + SeatSeq(3)`).
+    Models real exam benches where S1, S2, S3 sit SIDE BY SIDE horizontally facing the board.
+    Supports 10 randomization modes (including 2D Checkerboard, Anti-Friends Batch/Roll
+    Separation, Zig-Zag Serpentine, Spaced Staggered, Vertical Class Lines, Row Bands,
+    Anti-Adjacent Side-by-Side, and Pure Cryptographic Random) and 5 gender policies
+    (Mixed, Same-Gender Benches, Separate Left/Right Columns, Separate Rows, Separate Rooms).
+    Assigns every eligible student a Room + Bench (Row, Col, Side-by-Side Seat Slot) and a
+    UNIQUE PURE-NUMERIC Exam Roll Number (`YY + ExamID(2) + RoomSeq(2) + SeatSeq(3)`).
     """
     exam = conn.execute("SELECT * FROM exams WHERE id = ?", (int(exam_id),)).fetchone()
     if not exam:
@@ -2027,11 +2059,16 @@ def generate_exam_seating_plan(
     def _is_female(st: Dict[str, Any]) -> bool:
         return str(st.get("gender") or "").strip().lower() in ("female", "f", "girl", "woman")
 
+    def _cls_key(st: Dict[str, Any]) -> str:
+        return (str(st.get("school_class") or "General")).strip() or "General"
+
+    def _batch_key(st: Dict[str, Any]) -> str:
+        return (str(st.get("batch") or "")).strip().lower()
+
     female_pool = _shuffle_pool_by_class_policy([s for s in students if _is_female(s)], c_pol, rng)
     other_pool = _shuffle_pool_by_class_policy([s for s in students if not _is_female(s)], c_pol, rng)
     combined_pool = _shuffle_pool_by_class_policy(students, c_pol, rng)
 
-    # Compute effective room capacities & dimensions (with seats_per_bench!)
     room_slots: List[Dict[str, Any]] = []
     for idx, rm in enumerate(rooms, start=1):
         b_rows = max(1, int(rm.get("bench_rows") or 6))
@@ -2051,283 +2088,491 @@ def generate_exam_seating_plan(
             "seats": [],  # list of (bench_row, bench_col, seat_on_bench, student_dict)
         })
 
-    def _iter_room_positions(rs: Dict[str, Any]):
-        for r_i in range(1, rs["rows"] + 1):
-            for c_i in range(1, rs["cols"] + 1):
-                for sb_i in range(1, rs["spb"] + 1):
-                    yield r_i, c_i, sb_i
-
-    def _fill_room_by_class_lines(rs: Dict[str, Any], pool_list: List[Dict[str, Any]], whole_col_mode: bool) -> List[Dict[str, Any]]:
-        """
-        Place students in `pool_list` into `rs` so each vertical line (one behind one,
-        row 1 -> row N) holds the SAME class with randomized student order.
-          - `whole_col_mode=False` (`class_seat_line_same_col`):
-            Each vertical seat-line `(bench_col, seat_slot)` gets its own class so
-            adjacent seats on the same bench belong to DIFFERENT classes (anti-copy!)
-            while front-to-back in that line is the SAME class (easy paper distribution!).
-          - `whole_col_mode=True` (`class_bench_col_line`):
-            Each entire bench column `bench_col` gets one class front-to-back.
-        Returns leftover students not placed in this room.
-        """
-        if not pool_list or len(rs["seats"]) >= rs["cap"]:
-            return pool_list
-        buckets: Dict[str, List[Dict[str, Any]]] = {}
-        for st in pool_list:
-            ck = (st.get("school_class") or "General").strip() or "General"
-            buckets.setdefault(ck, []).append(st)
-        for b in buckets.values():
-            rng.shuffle(b)
-
-        # Build ordered class sequence honoring admin's `class_line_order` selection first
+    def _ordered_classes_for(buckets: Dict[str, List[Dict[str, Any]]]) -> List[str]:
         requested = [str(c or "").strip() for c in (class_line_order or []) if str(c or "").strip()]
-        ordered_classes: List[str] = []
-        seen_c = set()
+        ordered: List[str] = []
+        seen = set()
         for rc in requested:
             for bk in buckets.keys():
-                if bk.lower() == rc.lower() and bk not in seen_c:
-                    ordered_classes.append(bk)
-                    seen_c.add(bk)
-        remaining_keys = [bk for bk in buckets.keys() if bk not in seen_c]
-        remaining_keys.sort(key=lambda x: (-len(buckets[x]), x.lower()))
-        ordered_classes.extend(remaining_keys)
-        if not ordered_classes:
-            return pool_list
+                if bk.lower() == rc.lower() and bk not in seen:
+                    ordered.append(bk)
+                    seen.add(bk)
+        rem = [bk for bk in buckets.keys() if bk not in seen]
+        rem.sort(key=lambda x: (-len(buckets[x]), x.lower()))
+        ordered.extend(rem)
+        return ordered
+
+    def _build_positions(
+        rs: Dict[str, Any],
+        mode: str,
+        *,
+        allowed_rows: Optional[set] = None,
+        allowed_cols: Optional[set] = None,
+        allowed_benches: Optional[List[Tuple[int, int]]] = None,
+    ) -> List[Tuple[int, int, int]]:
+        rows_list = [r for r in range(1, rs["rows"] + 1) if allowed_rows is None or r in allowed_rows]
+        cols_list = [c for c in range(1, rs["cols"] + 1) if allowed_cols is None or c in allowed_cols]
+        spb = rs["spb"]
+
+        if allowed_benches is not None:
+            benches = list(allowed_benches)
+            if mode == "alternate_empty_seats" and spb > 1:
+                p1 = [(r, c, ((r + c) % spb) + 1) for r, c in benches]
+                p2 = [
+                    (r, c, sb)
+                    for r, c in benches
+                    for sb in range(1, spb + 1)
+                    if sb != (((r + c) % spb) + 1)
+                ]
+                return p1 + p2
+            return [(r, c, sb) for r, c in benches for sb in range(1, spb + 1)]
+
+        if mode == "zigzag_snake_shuffled":
+            pos: List[Tuple[int, int, int]] = []
+            for idx_r, r_i in enumerate(rows_list):
+                c_seq = cols_list if (idx_r % 2 == 0) else list(reversed(cols_list))
+                sb_seq = list(range(1, spb + 1)) if (idx_r % 2 == 0) else list(range(spb, 0, -1))
+                for c_i in c_seq:
+                    for sb_i in sb_seq:
+                        pos.append((r_i, c_i, sb_i))
+            return pos
+
+        if mode == "alternate_empty_seats":
+            # Spread 1 student per bench diagonally first (leaving side-by-side gap), then backfill remaining seats
+            p1: List[Tuple[int, int, int]] = []
+            p2: List[Tuple[int, int, int]] = []
+            for r_i in rows_list:
+                for c_i in cols_list:
+                    primary_sb = ((r_i + c_i) % spb) + 1
+                    p1.append((r_i, c_i, primary_sb))
+                    for sb_i in range(1, spb + 1):
+                        if sb_i != primary_sb:
+                            p2.append((r_i, c_i, sb_i))
+            return p1 + p2
+
+        return [
+            (r_i, c_i, sb_i)
+            for r_i in rows_list
+            for c_i in cols_list
+            for sb_i in range(1, spb + 1)
+        ]
+
+    def _fill_room_smart(
+        rs: Dict[str, Any],
+        pool_list: List[Dict[str, Any]],
+        mode: str,
+        *,
+        allowed_rows: Optional[set] = None,
+        allowed_cols: Optional[set] = None,
+        allowed_benches: Optional[List[Tuple[int, int]]] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Core 2D bench-aware seating allocator for a room (or sub-region of a room).
+        Handles all 10 randomization modes while treating (r, c, 1..spb) as side-by-side bench-mates.
+        Returns leftover unplaced students.
+        """
+        if not pool_list or len(rs["seats"]) >= rs["cap"]:
+            return list(pool_list)
 
         occ = {(r_i, c_i, sb_i) for r_i, c_i, sb_i, _ in rs["seats"]}
+        placed_map: Dict[Tuple[int, int, int], Dict[str, Any]] = {
+            (r_i, c_i, sb_i): st for r_i, c_i, sb_i, st in rs["seats"]
+        }
+        spb = rs["spb"]
 
-        def _pop_for_class(preferred_cls: str) -> Optional[Dict[str, Any]]:
-            if buckets.get(preferred_cls):
-                return buckets[preferred_cls].pop()
-            # Backfill from largest remaining class so no seat goes wasted
-            non_empty = [ck for ck in ordered_classes if buckets.get(ck)]
-            if not non_empty:
-                return None
-            non_empty.sort(key=lambda ck: -len(buckets[ck]))
-            return buckets[non_empty[0]].pop()
+        # 1) Vertical class-line modes (same class front-to-back, different class side-by-side)
+        if mode in ("class_seat_line_same_col", "class_bench_col_line") and allowed_benches is None:
+            whole_col = (mode == "class_bench_col_line")
+            buckets: Dict[str, List[Dict[str, Any]]] = {}
+            for st in pool_list:
+                buckets.setdefault(_cls_key(st), []).append(st)
+            for b in buckets.values():
+                rng.shuffle(b)
+            ordered_classes = _ordered_classes_for(buckets)
+            if not ordered_classes:
+                return list(pool_list)
 
-        if whole_col_mode:
-            for c_i in range(1, rs["cols"] + 1):
-                line_cls = ordered_classes[(c_i - 1) % len(ordered_classes)]
-                if not buckets.get(line_cls):
-                    alt = [ck for ck in ordered_classes if buckets.get(ck)]
-                    if not alt:
-                        break
-                    line_cls = max(alt, key=lambda ck: len(buckets[ck]))
-                for r_i in range(1, rs["rows"] + 1):
-                    for sb_i in range(1, rs["spb"] + 1):
-                        if len(rs["seats"]) >= rs["cap"]:
-                            break
-                        if (r_i, c_i, sb_i) in occ:
-                            continue
-                        st = _pop_for_class(line_cls)
-                        if not st:
-                            break
-                        rs["seats"].append((r_i, c_i, sb_i, st))
-                        occ.add((r_i, c_i, sb_i))
-        else:
-            # Seat-line mode: (bench_col, seat_slot) -> vertical line, cycling classes
-            line_idx = 0
-            for c_i in range(1, rs["cols"] + 1):
-                for sb_i in range(1, rs["spb"] + 1):
-                    if len(rs["seats"]) >= rs["cap"]:
-                        break
-                    line_cls = ordered_classes[line_idx % len(ordered_classes)]
-                    line_idx += 1
+            rows_list = [r for r in range(1, rs["rows"] + 1) if allowed_rows is None or r in allowed_rows]
+            cols_list = [c for c in range(1, rs["cols"] + 1) if allowed_cols is None or c in allowed_cols]
+
+            def _pop_cls(pref: str) -> Optional[Dict[str, Any]]:
+                if buckets.get(pref):
+                    return buckets[pref].pop()
+                non_empty = [ck for ck in ordered_classes if buckets.get(ck)]
+                if not non_empty:
+                    return None
+                non_empty.sort(key=lambda ck: -len(buckets[ck]))
+                return buckets[non_empty[0]].pop()
+
+            if whole_col:
+                for idx_c, c_i in enumerate(cols_list):
+                    line_cls = ordered_classes[idx_c % len(ordered_classes)]
                     if not buckets.get(line_cls):
                         alt = [ck for ck in ordered_classes if buckets.get(ck)]
                         if not alt:
                             break
                         line_cls = max(alt, key=lambda ck: len(buckets[ck]))
-                    for r_i in range(1, rs["rows"] + 1):
+                    for r_i in rows_list:
+                        for sb_i in range(1, spb + 1):
+                            if len(rs["seats"]) >= rs["cap"]:
+                                break
+                            if (r_i, c_i, sb_i) in occ:
+                                continue
+                            st = _pop_cls(line_cls)
+                            if not st:
+                                break
+                            rs["seats"].append((r_i, c_i, sb_i, st))
+                            occ.add((r_i, c_i, sb_i))
+            else:
+                line_idx = 0
+                for c_i in cols_list:
+                    for sb_i in range(1, spb + 1):
+                        if len(rs["seats"]) >= rs["cap"]:
+                            break
+                        line_cls = ordered_classes[line_idx % len(ordered_classes)]
+                        line_idx += 1
+                        if not buckets.get(line_cls):
+                            alt = [ck for ck in ordered_classes if buckets.get(ck)]
+                            if not alt:
+                                break
+                            line_cls = max(alt, key=lambda ck: len(buckets[ck]))
+                        for r_i in rows_list:
+                            if len(rs["seats"]) >= rs["cap"]:
+                                break
+                            if (r_i, c_i, sb_i) in occ:
+                                continue
+                            st = _pop_cls(line_cls)
+                            if not st:
+                                break
+                            rs["seats"].append((r_i, c_i, sb_i, st))
+                            occ.add((r_i, c_i, sb_i))
+
+            leftovers: List[Dict[str, Any]] = []
+            for ck in ordered_classes:
+                leftovers.extend(buckets.get(ck) or [])
+            return leftovers
+
+        # 2) Horizontal alternating class row bands (Row 1 = Class A, Row 2 = Class B...)
+        if mode == "class_row_bands" and allowed_benches is None:
+            buckets = {}
+            for st in pool_list:
+                buckets.setdefault(_cls_key(st), []).append(st)
+            for b in buckets.values():
+                rng.shuffle(b)
+            ordered_classes = _ordered_classes_for(buckets)
+            rows_list = [r for r in range(1, rs["rows"] + 1) if allowed_rows is None or r in allowed_rows]
+            cols_list = [c for c in range(1, rs["cols"] + 1) if allowed_cols is None or c in allowed_cols]
+
+            for idx_r, r_i in enumerate(rows_list):
+                row_cls = ordered_classes[idx_r % len(ordered_classes)]
+                if not buckets.get(row_cls):
+                    alt = [ck for ck in ordered_classes if buckets.get(ck)]
+                    if not alt:
+                        break
+                    row_cls = max(alt, key=lambda ck: len(buckets[ck]))
+                for c_i in cols_list:
+                    for sb_i in range(1, spb + 1):
                         if len(rs["seats"]) >= rs["cap"]:
                             break
                         if (r_i, c_i, sb_i) in occ:
                             continue
-                        st = _pop_for_class(line_cls)
-                        if not st:
-                            break
+                        if buckets.get(row_cls):
+                            st = buckets[row_cls].pop()
+                        else:
+                            alt = [ck for ck in ordered_classes if buckets.get(ck)]
+                            if not alt:
+                                break
+                            alt.sort(key=lambda ck: -len(buckets[ck]))
+                            st = buckets[alt[0]].pop()
                         rs["seats"].append((r_i, c_i, sb_i, st))
                         occ.add((r_i, c_i, sb_i))
 
-        # Return remaining unplaced students
-        leftovers: List[Dict[str, Any]] = []
-        for ck in ordered_classes:
-            leftovers.extend(buckets.get(ck) or [])
-        return leftovers
+            leftovers = []
+            for ck in ordered_classes:
+                leftovers.extend(buckets.get(ck) or [])
+            return leftovers
 
-    if c_pol in ("class_seat_line_same_col", "class_bench_col_line"):
-        whole_col = (c_pol == "class_bench_col_line")
-        if g_pol == "female_separate_rooms":
-            f_rem = list(female_pool)
-            m_rem = list(other_pool)
-            used_for_f = set()
-            for rs in room_slots:
-                if rs["rule"] == "female_only":
-                    f_rem = _fill_room_by_class_lines(rs, f_rem, whole_col)
-                    used_for_f.add(id(rs))
-            for rs in room_slots:
-                if rs["rule"] in ("female_only", "male_only") or not f_rem:
-                    continue
-                f_rem = _fill_room_by_class_lines(rs, f_rem, whole_col)
+        positions = [
+            p for p in _build_positions(
+                rs,
+                mode,
+                allowed_rows=allowed_rows,
+                allowed_cols=allowed_cols,
+                allowed_benches=allowed_benches,
+            )
+            if p not in occ
+        ]
+        avail_cap = max(0, rs["cap"] - len(rs["seats"]))
+        positions = positions[:avail_cap]
+        if not positions:
+            return list(pool_list)
+
+        # 3) 2D Checkerboard & Anti-Adjacent Side-by-Side (strict bench-mate + optional front-back separation)
+        if mode in ("checkerboard_2d", "mix_classes_interleaved", "alternate_empty_seats"):
+            buckets = {}
+            for st in pool_list:
+                buckets.setdefault(_cls_key(st), []).append(st)
+            for b in buckets.values():
+                rng.shuffle(b)
+            strict_front = (mode == "checkerboard_2d")
+
+            for r_i, c_i, sb_i in positions:
+                non_empty = [ck for ck, b in buckets.items() if b]
+                if not non_empty:
+                    break
+                # Side-by-side bench-mates on the exact same bench (r_i, c_i)
+                bench_classes = {
+                    _cls_key(placed_map[(r_i, c_i, other_sb)])
+                    for other_sb in range(1, spb + 1)
+                    if other_sb != sb_i and (r_i, c_i, other_sb) in placed_map
+                }
+                # Across-aisle horizontal neighbor (left bench's rightmost seat or right bench's leftmost seat)
+                aisle_classes = set()
+                if sb_i == 1 and (r_i, c_i - 1, spb) in placed_map:
+                    aisle_classes.add(_cls_key(placed_map[(r_i, c_i - 1, spb)]))
+                if sb_i == spb and (r_i, c_i + 1, 1) in placed_map:
+                    aisle_classes.add(_cls_key(placed_map[(r_i, c_i + 1, 1)]))
+                # Front neighbor (directly in front, same seat slot)
+                front_cls = _cls_key(placed_map[(r_i - 1, c_i, sb_i)]) if (r_i - 1, c_i, sb_i) in placed_map else None
+
+                def _tier_score(ck: str) -> Tuple[int, int, int, int, float]:
+                    same_bench = 1 if ck in bench_classes else 0
+                    same_front = 1 if (strict_front and front_cls is not None and ck == front_cls) else 0
+                    same_aisle = 1 if (strict_front and ck in aisle_classes) else 0
+                    return (same_bench, same_front, same_aisle, -len(buckets[ck]), rng.random())
+
+                picked_cls = min(non_empty, key=_tier_score)
+                st = buckets[picked_cls].pop()
+                rs["seats"].append((r_i, c_i, sb_i, st))
+                occ.add((r_i, c_i, sb_i))
+                placed_map[(r_i, c_i, sb_i)] = st
+
+            leftovers = []
+            for ck in sorted(buckets.keys()):
+                leftovers.extend(buckets[ck])
+            return leftovers
+
+        # 4) Anti-Friends: Separate Same Batch & Close Original Roll Numbers on the Same Bench!
+        if mode == "batch_anti_adjacent":
+            remaining = list(pool_list)
+            rng.shuffle(remaining)
+
+            for r_i, c_i, sb_i in positions:
+                if not remaining:
+                    break
+                mates = [
+                    placed_map[(r_i, c_i, other_sb)]
+                    for other_sb in range(1, spb + 1)
+                    if other_sb != sb_i and (r_i, c_i, other_sb) in placed_map
+                ]
+                front_st = placed_map.get((r_i - 1, c_i, sb_i))
+
+                if not mates and not front_st:
+                    st = remaining.pop()
+                else:
+                    # Evaluate up to 48 candidates for O(N) speed even on 500+ students
+                    sample_count = min(len(remaining), 48)
+                    sample_indices = (
+                        list(range(len(remaining)))
+                        if len(remaining) <= sample_count
+                        else rng.sample(range(len(remaining)), sample_count)
+                    )
+                    best_idx = sample_indices[0]
+                    best_cost: Tuple[int, int, int, int, float] = (999, 999, 999, 999, 1.0)
+                    for idx_cand in sample_indices:
+                        cand = remaining[idx_cand]
+                        c_cls = _cls_key(cand)
+                        c_bat = _batch_key(cand)
+                        c_roll = _parse_numeric_roll(cand.get("roll_number"))
+                        same_cls_mate = sum(1 for m in mates if _cls_key(m) == c_cls)
+                        same_bat_mate = sum(1 for m in mates if c_bat and _batch_key(m) == c_bat)
+                        close_roll_mate = 0
+                        if c_roll is not None:
+                            for m in mates:
+                                m_roll = _parse_numeric_roll(m.get("roll_number"))
+                                if m_roll is not None and abs(c_roll - m_roll) <= 5:
+                                    close_roll_mate += 1
+                        same_front = 0
+                        if front_st is not None:
+                            if _cls_key(front_st) == c_cls and (not c_bat or _batch_key(front_st) == c_bat):
+                                same_front = 1
+                        cost = (same_cls_mate, same_bat_mate, close_roll_mate, same_front, rng.random())
+                        if cost < best_cost:
+                            best_cost = cost
+                            best_idx = idx_cand
+                    st = remaining.pop(best_idx)
+
+                rs["seats"].append((r_i, c_i, sb_i, st))
+                occ.add((r_i, c_i, sb_i))
+                placed_map[(r_i, c_i, sb_i)] = st
+
+            return remaining
+
+        # 5) Remaining modes (fully_random, class_grouped_shuffled, zigzag_snake_shuffled)
+        ordered_pool = _shuffle_pool_by_class_policy(pool_list, mode, rng)
+        placed_count = min(len(positions), len(ordered_pool))
+        for i in range(placed_count):
+            r_i, c_i, sb_i = positions[i]
+            st = ordered_pool[i]
+            rs["seats"].append((r_i, c_i, sb_i, st))
+            occ.add((r_i, c_i, sb_i))
+            placed_map[(r_i, c_i, sb_i)] = st
+        return ordered_pool[placed_count:]
+
+    # --- Dispatch across Gender Policies (all respecting chosen c_pol!) ---
+    if g_pol == "female_separate_rooms":
+        f_rem = list(female_pool)
+        m_rem = list(other_pool)
+        used_for_f = set()
+        for rs in room_slots:
+            if rs["rule"] == "female_only" and f_rem:
+                f_rem = _fill_room_smart(rs, f_rem, c_pol)
                 used_for_f.add(id(rs))
-            for rs in room_slots:
-                if rs["rule"] == "male_only":
-                    m_rem = _fill_room_by_class_lines(rs, m_rem, whole_col)
-            for rs in room_slots:
-                if id(rs) in used_for_f or rs["rule"] in ("female_only", "male_only") or not m_rem:
-                    continue
-                m_rem = _fill_room_by_class_lines(rs, m_rem, whole_col)
-            leftover = f_rem + m_rem
-            for rs in room_slots:
-                if not leftover:
-                    break
-                leftover = _fill_room_by_class_lines(rs, leftover, whole_col)
-        else:
-            # Mixed or per-room gender rule with vertical class-lines
-            f_rem = list(female_pool)
-            m_rem = list(other_pool)
-            placed_ids = set()
-            for rs in room_slots:
-                if rs["rule"] == "female_only":
-                    before = len(rs["seats"])
-                    f_rem = _fill_room_by_class_lines(rs, f_rem, whole_col)
-                    for _, _, _, st in rs["seats"][before:]:
-                        placed_ids.add(int(st["id"]))
-                elif rs["rule"] == "male_only":
-                    before = len(rs["seats"])
-                    m_rem = _fill_room_by_class_lines(rs, m_rem, whole_col)
-                    for _, _, _, st in rs["seats"][before:]:
-                        placed_ids.add(int(st["id"]))
-            rem_pool = [s for s in combined_pool if int(s["id"]) not in placed_ids]
-            if g_pol == "separate_rows_same_room":
-                # Keep females in odd rows & others in even rows while respecting line mode via seat backfill
-                fi = 0
-                mi = 0
-                f_list = [s for s in rem_pool if _is_female(s)]
-                m_list = [s for s in rem_pool if not _is_female(s)]
-                for rs in room_slots:
-                    if rs["rule"] in ("female_only", "male_only"):
-                        continue
-                    for r_i, c_i, sb_i in _iter_room_positions(rs):
-                        if len(rs["seats"]) >= rs["cap"]:
-                            break
-                        if r_i % 2 == 1 and fi < len(f_list):
-                            rs["seats"].append((r_i, c_i, sb_i, f_list[fi])); fi += 1
-                        elif r_i % 2 == 0 and mi < len(m_list):
-                            rs["seats"].append((r_i, c_i, sb_i, m_list[mi])); mi += 1
-                        elif fi < len(f_list):
-                            rs["seats"].append((r_i, c_i, sb_i, f_list[fi])); fi += 1
-                        elif mi < len(m_list):
-                            rs["seats"].append((r_i, c_i, sb_i, m_list[mi])); mi += 1
-            else:
-                for rs in room_slots:
-                    if rs["rule"] in ("female_only", "male_only") or not rem_pool:
-                        continue
-                    rem_pool = _fill_room_by_class_lines(rs, rem_pool, whole_col)
-
-    elif g_pol == "female_separate_rooms":
-        f_idx = 0
-        m_idx = 0
-        f_preferred = [rs for rs in room_slots if rs["rule"] == "female_only"]
-        m_preferred = [rs for rs in room_slots if rs["rule"] == "male_only"]
-        neutral = [rs for rs in room_slots if rs["rule"] not in ("female_only", "male_only")]
-
-        def _fill_room_sequential(rs: Dict[str, Any], pool_list: List[Dict[str, Any]], cursor: int) -> int:
-            for r_i, c_i, sb_i in _iter_room_positions(rs):
-                if len(rs["seats"]) >= rs["cap"] or cursor >= len(pool_list):
-                    return cursor
-                rs["seats"].append((r_i, c_i, sb_i, pool_list[cursor]))
-                cursor += 1
-            return cursor
-
-        for rs in f_preferred:
-            f_idx = _fill_room_sequential(rs, female_pool, f_idx)
-        used_for_female = set(id(rs) for rs in f_preferred)
-        for rs in neutral:
-            if f_idx >= len(female_pool):
-                break
-            f_idx = _fill_room_sequential(rs, female_pool, f_idx)
-            used_for_female.add(id(rs))
-        for rs in m_preferred:
-            m_idx = _fill_room_sequential(rs, other_pool, m_idx)
-        for rs in neutral:
-            if id(rs) in used_for_female:
+        for rs in room_slots:
+            if rs["rule"] in ("female_only", "male_only") or not f_rem:
                 continue
-            if m_idx >= len(other_pool):
+            f_rem = _fill_room_smart(rs, f_rem, c_pol)
+            used_for_f.add(id(rs))
+        for rs in room_slots:
+            if rs["rule"] == "male_only" and m_rem:
+                m_rem = _fill_room_smart(rs, m_rem, c_pol)
+        for rs in room_slots:
+            if id(rs) in used_for_f or rs["rule"] in ("female_only", "male_only") or not m_rem:
+                continue
+            m_rem = _fill_room_smart(rs, m_rem, c_pol)
+        leftover = f_rem + m_rem
+        for rs in room_slots:
+            if not leftover:
                 break
-            m_idx = _fill_room_sequential(rs, other_pool, m_idx)
-        if f_idx < len(female_pool) or m_idx < len(other_pool):
-            leftover = female_pool[f_idx:] + other_pool[m_idx:]
-            li = 0
-            for rs in room_slots:
-                if li >= len(leftover):
-                    break
-                occ = {(r_i, c_i, sb_i) for r_i, c_i, sb_i, _ in rs["seats"]}
-                for r_i, c_i, sb_i in _iter_room_positions(rs):
-                    if len(rs["seats"]) >= rs["cap"] or li >= len(leftover):
-                        break
-                    if (r_i, c_i, sb_i) in occ:
-                        continue
-                    rs["seats"].append((r_i, c_i, sb_i, leftover[li]))
-                    occ.add((r_i, c_i, sb_i))
-                    li += 1
+            leftover = _fill_room_smart(rs, leftover, c_pol)
+
+    elif g_pol == "same_gender_benches":
+        # Every bench is strictly Girl+Girl or Boy+Boy (no mixed bench-mates!), sharing the same room
+        f_rem = list(female_pool)
+        m_rem = list(other_pool)
+        for rs in room_slots:
+            if rs["rule"] == "female_only" and f_rem:
+                f_rem = _fill_room_smart(rs, f_rem, c_pol)
+            elif rs["rule"] == "male_only" and m_rem:
+                m_rem = _fill_room_smart(rs, m_rem, c_pol)
+        for rs in room_slots:
+            if rs["rule"] in ("female_only", "male_only") or (not f_rem and not m_rem):
+                continue
+            spb = rs["spb"]
+            all_benches = [(r_i, c_i) for r_i in range(1, rs["rows"] + 1) for c_i in range(1, rs["cols"] + 1)]
+            total_benches = min(len(all_benches), (rs["cap"] + spb - 1) // spb)
+            f_benches_needed = (len(f_rem) + spb - 1) // spb if f_rem else 0
+            m_benches_needed = (len(m_rem) + spb - 1) // spb if m_rem else 0
+            f_benches: List[Tuple[int, int]] = []
+            m_benches: List[Tuple[int, int]] = []
+            # Alternate bench assignment across room so boys & girls benches are balanced cleanly
+            for idx_b, b_coord in enumerate(all_benches[:total_benches]):
+                want_f = (idx_b % 2 == 0)
+                if want_f and len(f_benches) < f_benches_needed:
+                    f_benches.append(b_coord)
+                elif not want_f and len(m_benches) < m_benches_needed:
+                    m_benches.append(b_coord)
+                elif len(f_benches) < f_benches_needed:
+                    f_benches.append(b_coord)
+                elif len(m_benches) < m_benches_needed:
+                    m_benches.append(b_coord)
+            if f_benches and f_rem:
+                f_rem = _fill_room_smart(rs, f_rem, c_pol, allowed_benches=f_benches)
+            if m_benches and m_rem:
+                m_rem = _fill_room_smart(rs, m_rem, c_pol, allowed_benches=m_benches)
+        leftover = f_rem + m_rem
+        for rs in room_slots:
+            if not leftover:
+                break
+            leftover = _fill_room_smart(rs, leftover, c_pol)
+
+    elif g_pol == "separate_columns_same_room":
+        # Classic Indian exam hall: Left bench columns = Female, Right bench columns = Male
+        f_rem = list(female_pool)
+        m_rem = list(other_pool)
+        for rs in room_slots:
+            if rs["rule"] == "female_only" and f_rem:
+                f_rem = _fill_room_smart(rs, f_rem, c_pol)
+            elif rs["rule"] == "male_only" and m_rem:
+                m_rem = _fill_room_smart(rs, m_rem, c_pol)
+        for rs in room_slots:
+            if rs["rule"] in ("female_only", "male_only") or (not f_rem and not m_rem):
+                continue
+            cols_total = rs["cols"]
+            if not f_rem:
+                m_rem = _fill_room_smart(rs, m_rem, c_pol)
+            elif not m_rem:
+                f_rem = _fill_room_smart(rs, f_rem, c_pol)
+            elif cols_total >= 2:
+                ratio = len(f_rem) / max(1, len(f_rem) + len(m_rem))
+                f_col_cnt = max(1, min(cols_total - 1, round(cols_total * ratio)))
+                f_cols = set(range(1, f_col_cnt + 1))
+                m_cols = set(range(f_col_cnt + 1, cols_total + 1))
+                f_rem = _fill_room_smart(rs, f_rem, c_pol, allowed_cols=f_cols)
+                m_rem = _fill_room_smart(rs, m_rem, c_pol, allowed_cols=m_cols)
+            else:
+                f_rem = _fill_room_smart(rs, f_rem, c_pol)
+                m_rem = _fill_room_smart(rs, m_rem, c_pol)
+        leftover = f_rem + m_rem
+        for rs in room_slots:
+            if not leftover:
+                break
+            leftover = _fill_room_smart(rs, leftover, c_pol)
 
     elif g_pol == "separate_rows_same_room":
-        f_idx = 0
-        m_idx = 0
+        f_rem = list(female_pool)
+        m_rem = list(other_pool)
         for rs in room_slots:
-            for r_i, c_i, sb_i in _iter_room_positions(rs):
-                if len(rs["seats"]) >= rs["cap"]:
-                    break
-                prefer_female = (r_i % 2 == 1)
-                if rs["rule"] == "female_only":
-                    prefer_female = True
-                elif rs["rule"] == "male_only":
-                    prefer_female = False
-                if prefer_female and f_idx < len(female_pool):
-                    rs["seats"].append((r_i, c_i, sb_i, female_pool[f_idx]))
-                    f_idx += 1
-                elif not prefer_female and m_idx < len(other_pool):
-                    rs["seats"].append((r_i, c_i, sb_i, other_pool[m_idx]))
-                    m_idx += 1
-                elif f_idx < len(female_pool):
-                    rs["seats"].append((r_i, c_i, sb_i, female_pool[f_idx]))
-                    f_idx += 1
-                elif m_idx < len(other_pool):
-                    rs["seats"].append((r_i, c_i, sb_i, other_pool[m_idx]))
-                    m_idx += 1
+            if rs["rule"] == "female_only" and f_rem:
+                f_rem = _fill_room_smart(rs, f_rem, c_pol)
+            elif rs["rule"] == "male_only" and m_rem:
+                m_rem = _fill_room_smart(rs, m_rem, c_pol)
+        for rs in room_slots:
+            if rs["rule"] in ("female_only", "male_only") or (not f_rem and not m_rem):
+                continue
+            odd_rows = {r for r in range(1, rs["rows"] + 1) if r % 2 == 1}
+            even_rows = {r for r in range(1, rs["rows"] + 1) if r % 2 == 0}
+            if f_rem and odd_rows:
+                f_rem = _fill_room_smart(rs, f_rem, c_pol, allowed_rows=odd_rows)
+            if m_rem and even_rows:
+                m_rem = _fill_room_smart(rs, m_rem, c_pol, allowed_rows=even_rows)
+            # Backfill spare seats in this room if one pool had more students
+            if f_rem:
+                f_rem = _fill_room_smart(rs, f_rem, c_pol)
+            if m_rem:
+                m_rem = _fill_room_smart(rs, m_rem, c_pol)
+        leftover = f_rem + m_rem
+        for rs in room_slots:
+            if not leftover:
+                break
+            leftover = _fill_room_smart(rs, leftover, c_pol)
 
     else:
-        assigned_ids = set()
-        f_idx = 0
-        m_idx = 0
+        # mixed_gender (still honors explicit female_only / male_only room rules)
+        f_rem = list(female_pool)
+        m_rem = list(other_pool)
+        placed_ids = set()
         for rs in room_slots:
-            if rs["rule"] == "female_only":
-                for r_i, c_i, sb_i in _iter_room_positions(rs):
-                    if len(rs["seats"]) >= rs["cap"] or f_idx >= len(female_pool):
-                        break
-                    st = female_pool[f_idx]
-                    f_idx += 1
-                    rs["seats"].append((r_i, c_i, sb_i, st))
-                    assigned_ids.add(int(st["id"]))
-            elif rs["rule"] == "male_only":
-                for r_i, c_i, sb_i in _iter_room_positions(rs):
-                    if len(rs["seats"]) >= rs["cap"] or m_idx >= len(other_pool):
-                        break
-                    st = other_pool[m_idx]
-                    m_idx += 1
-                    rs["seats"].append((r_i, c_i, sb_i, st))
-                    assigned_ids.add(int(st["id"]))
-        rem_pool = [s for s in combined_pool if int(s["id"]) not in assigned_ids]
-        ri = 0
+            if rs["rule"] == "female_only" and f_rem:
+                before = len(rs["seats"])
+                f_rem = _fill_room_smart(rs, f_rem, c_pol)
+                for _, _, _, st in rs["seats"][before:]:
+                    placed_ids.add(int(st["id"]))
+            elif rs["rule"] == "male_only" and m_rem:
+                before = len(rs["seats"])
+                m_rem = _fill_room_smart(rs, m_rem, c_pol)
+                for _, _, _, st in rs["seats"][before:]:
+                    placed_ids.add(int(st["id"]))
+        rem_pool = [s for s in combined_pool if int(s["id"]) not in placed_ids]
         for rs in room_slots:
-            if rs["rule"] in ("female_only", "male_only"):
+            if rs["rule"] in ("female_only", "male_only") or not rem_pool:
                 continue
-            for r_i, c_i, sb_i in _iter_room_positions(rs):
-                if len(rs["seats"]) >= rs["cap"] or ri >= len(rem_pool):
-                    break
-                rs["seats"].append((r_i, c_i, sb_i, rem_pool[ri]))
-                ri += 1
+            rem_pool = _fill_room_smart(rs, rem_pool, c_pol)
+
+    # For row/bench-based modes, keep roll numbers ordered cleanly left-to-right across each bench (R1C1-S1, R1C1-S2, R1C2-S1...)
+    if c_pol not in ("class_seat_line_same_col", "class_bench_col_line"):
+        for rs in room_slots:
+            rs["seats"].sort(key=lambda item: (item[0], item[1], item[2]))
 
     existing_tokens = {
         int(r["student_id"]): str(r["verify_token"])
@@ -2389,15 +2634,16 @@ def generate_exam_seating_plan(
         (c_pol, g_pol, seed_str, int(exam_id)),
     )
     conn.commit()
+    mode_lbl = SEATING_MODE_LABELS.get(c_pol, c_pol.replace("_", " ").title())
     return (
         True,
-        f"Seating plan generated for {assigned_total} student(s) across {len(room_slots)} shuffled room(s) with unique numeric roll numbers.",
+        f"Seating plan generated for {assigned_total} student(s) across {len(room_slots)} room(s) using {mode_lbl}.",
         {"assigned": assigned_total, "rooms": room_summaries, "shuffle_seed": seed_str},
     )
 
 
 def build_seating_plan_views(conn: Any, exam_id: int) -> Optional[Dict[str, Any]]:
-    """Build structured room-wise multi-seat bench grids & notice-board rosters for UI and Print."""
+    """Build structured room-wise multi-seat bench grids (ordered left-to-right S1..SN) for UI and Print."""
     exam = conn.execute("SELECT * FROM exams WHERE id = ?", (int(exam_id),)).fetchone()
     if not exam:
         return None
@@ -2461,26 +2707,43 @@ def build_seating_plan_views(conn: Any, exam_id: int) -> Optional[Dict[str, Any]
         spb = rv["seats_per_bench"]
         max_r = max([b_rows] + [int(c.get("bench_row") or 0) for c in roster])
         max_c = max([b_cols] + [int(c.get("bench_col") or 0) for c in roster])
-        # Each bench cell holds a list of candidates seated on that bench (1, 2, or 3 per bench)
         bench_grid: List[List[List[Dict[str, Any]]]] = [[[] for _ in range(max_c)] for _ in range(max_r)]
-        # Also keep legacy single-item `grid` referencing first student per bench for backward compatibility
+        # Fixed-slot side-by-side bench representation (length == max(spb, len(occupants)), None for empty slot!)
+        bench_slots_grid: List[List[List[Optional[Dict[str, Any]]]]] = [
+            [[None for _ in range(spb)] for _ in range(max_c)] for _ in range(max_r)
+        ]
         grid: List[List[Optional[Dict[str, Any]]]] = [[None for _ in range(max_c)] for _ in range(max_r)]
         class_counts: Dict[str, int] = {}
         f_cnt = m_cnt = o_cnt = 0
         for idx, c in enumerate(roster):
             br = int(c.get("bench_row") or 0)
             bc = int(c.get("bench_col") or 0)
+            slot_num = _parse_seat_slot_index(c.get("seat_no"))
+            c["seat_slot"] = slot_num
             if br >= 1 and bc >= 1:
-                bench_grid[br - 1][bc - 1].append(c)
-                if grid[br - 1][bc - 1] is None:
-                    grid[br - 1][bc - 1] = c
+                rr_i, cc_i = br - 1, bc - 1
             else:
-                rr = (idx // max(1, spb)) // max_c
-                cc = (idx // max(1, spb)) % max_c
-                if rr < max_r and cc < max_c:
-                    bench_grid[rr][cc].append(c)
-                    if grid[rr][cc] is None:
-                        grid[rr][cc] = c
+                rr_i = (idx // max(1, spb)) // max_c
+                cc_i = (idx // max(1, spb)) % max_c
+            if 0 <= rr_i < max_r and 0 <= cc_i < max_c:
+                bench_grid[rr_i][cc_i].append(c)
+                if grid[rr_i][cc_i] is None:
+                    grid[rr_i][cc_i] = c
+                slot_idx = max(0, slot_num - 1)
+                while len(bench_slots_grid[rr_i][cc_i]) <= slot_idx:
+                    bench_slots_grid[rr_i][cc_i].append(None)
+                if bench_slots_grid[rr_i][cc_i][slot_idx] is None:
+                    bench_slots_grid[rr_i][cc_i][slot_idx] = c
+                else:
+                    # Fallback to first empty slot on bench
+                    placed_fb = False
+                    for si, ex_s in enumerate(bench_slots_grid[rr_i][cc_i]):
+                        if ex_s is None:
+                            bench_slots_grid[rr_i][cc_i][si] = c
+                            placed_fb = True
+                            break
+                    if not placed_fb:
+                        bench_slots_grid[rr_i][cc_i].append(c)
             cls_lbl = c.get("class_snapshot") or c.get("school_class") or "General"
             class_counts[cls_lbl] = class_counts.get(cls_lbl, 0) + 1
             g_low = str(c.get("gender_snapshot") or c.get("gender") or "").strip().lower()
@@ -2491,6 +2754,14 @@ def build_seating_plan_views(conn: Any, exam_id: int) -> Optional[Dict[str, Any]
             else:
                 o_cnt += 1
 
+        # Guarantee left-to-right S1 -> S2 -> S3 order inside every bench
+        for rr_i in range(max_r):
+            for cc_i in range(max_c):
+                if len(bench_grid[rr_i][cc_i]) > 1:
+                    bench_grid[rr_i][cc_i].sort(
+                        key=lambda item: (int(item.get("seat_slot") or 1), int(item.get("seat_index") or 0))
+                    )
+
         rolls = [str(c.get("exam_roll_number") or "") for c in roster if c.get("exam_roll_number")]
         room_views.append({
             "room": rv["room"],
@@ -2499,6 +2770,7 @@ def build_seating_plan_views(conn: Any, exam_id: int) -> Optional[Dict[str, Any]
             "bench_cols": max_c,
             "seats_per_bench": spb,
             "bench_grid": bench_grid,
+            "bench_slots_grid": bench_slots_grid,
             "grid": grid,
             "roster": roster,
             "count": len(roster),
@@ -2510,11 +2782,15 @@ def build_seating_plan_views(conn: Any, exam_id: int) -> Optional[Dict[str, Any]
             "class_counts": class_counts,
         })
 
+    raw_mode = str(exam_d.get("seating_mode") or "").strip().lower()
+    raw_gpol = str(exam_d.get("gender_policy") or "mixed_gender").strip().lower()
     return {
         "exam": exam_d,
         "rooms": room_views,
         "total_assigned": len(cards),
         "target_classes": parse_exam_target_classes(exam_d),
+        "seating_mode_label": SEATING_MODE_LABELS.get(raw_mode, raw_mode.replace("_", " ").title() or "Shuffled"),
+        "gender_policy_label": GENDER_POLICY_LABELS.get(raw_gpol, raw_gpol.replace("_", " ").title()),
     }
 
 
