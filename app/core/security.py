@@ -588,16 +588,87 @@ def clear_web_role_session(role: str) -> None:
         except (ImportError, sqlite3.Error) as exc:
             _sec_log.warning("Failed revoking server session %s: %s", sid, exc)
     prefixes = {
-        "admin": ("admin_logged_in", "admin_id", "admin_username", "admin_name", "admin_session_token", "admin_last_activity", "admin_sid", "pending_admin_mfa", "emergency_grant_uid", "emergency_grant_exp"),
-        "teacher": ("teacher_id", "teacher_username", "teacher_name", "teacher_session_token", "teacher_last_activity", "teacher_sid", "teacher_pending"),
-        "student": ("student_id", "student_username", "student_name", "student_session_token", "student_last_activity", "student_sid", "student_pending", "pending_reg_id"),
-        "developer": ("developer_logged_in", "developer_id", "developer_username", "developer_name", "developer_session_token", "developer_last_activity", "developer_sid", "dev_logs_unlocked"),
+        "admin": ("admin_logged_in", "admin_id", "admin_username", "admin_name", "admin_session_token", "admin_last_activity", "admin_sid", "admin_tab_id", "pending_admin_mfa", "emergency_grant_uid", "emergency_grant_exp"),
+        "teacher": ("teacher_id", "teacher_username", "teacher_name", "teacher_session_token", "teacher_last_activity", "teacher_sid", "teacher_tab_id", "teacher_pending"),
+        "student": ("student_id", "student_username", "student_name", "student_session_token", "student_last_activity", "student_sid", "student_tab_id", "student_pending", "pending_reg_id"),
+        "developer": ("developer_logged_in", "developer_id", "developer_username", "developer_name", "developer_session_token", "developer_last_activity", "developer_sid", "developer_tab_id", "dev_logs_unlocked"),
     }
     for k in prefixes.get(norm_role, ()):
         session.pop(k, None)
 
 
 _TABLE_TO_ROLE = {v: k for k, v in ROLE_TABLE_MAP.items()}
+
+
+def check_other_device_login_cooldown(
+    role: str,
+    user_row: Dict[str, Any],
+    *,
+    confirm_flag: bool = False,
+    client_tab_id: str = "",
+    now_ts: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Enforce 2-minute (configurable `OTHER_DEVICE_LOGIN_WAIT_SEC`, default 120s) cooldown
+    for ALL roles (`admin`, `teacher`, `student`, `developer`) when an account is already
+    actively logged in on another device, browser, or tab:
+      - If no active session token exists -> allow immediately.
+      - If >= 2 minutes have elapsed since the other session's `active_session_last_seen` ->
+        allow immediately (closes stale/abandoned session without making user wait 10 minutes).
+      - If same browser AND same tab (`own_tok == existing_tok` and matching `tab_id`) -> allow.
+      - Otherwise (active within 2 minutes on another tab, browser, or device) -> return
+        pending takeover payload with strict `unlock_at` timestamp (2-min countdown).
+    """
+    import math
+    from app.config.settings import get_institute_config
+
+    existing_tok = str(user_row.get("active_session_token") or "").strip()
+    if not existing_tok or confirm_flag:
+        return None
+
+    cfg = get_institute_config()
+    wait_sec = int(cfg.get("OTHER_DEVICE_LOGIN_WAIT_SEC", 120))
+    if wait_sec <= 0:
+        return None
+
+    now = float(now_ts if now_ts is not None else time.time())
+    last_seen = float(user_row.get("active_session_last_seen") or 0.0)
+    elapsed = max(0.0, now - last_seen) if last_seen > 0 else 0.0
+
+    # Once >= 2 minutes have elapsed since the other session's last activity, allow login cleanly
+    if last_seen > 0 and elapsed >= wait_sec:
+        return None
+
+    tok_key = f"{role}_session_token"
+    own_tok = str(session.get(tok_key) or "").strip()
+    sub_tab = (client_tab_id or "").strip()[:64]
+    saved_tab = str(session.get(f"{role}_tab_id") or "").strip()[:64]
+    if own_tok and hmac.compare_digest(existing_tok, own_tok):
+        # Same browser & same tab -> allow; different tab of same browser -> enforce 2-min cooldown
+        if not sub_tab or not saved_tab or hmac.compare_digest(sub_tab, saved_tab):
+            return None
+
+    rem_wait = max(1, min(wait_sec, int(math.ceil(wait_sec - elapsed)))) if last_seen > 0 else wait_sec
+    unlock_at = now + rem_wait
+    disp = str(user_row.get("full_name") or user_row.get("name") or user_row.get("username") or role.title())
+    mins, secs = divmod(rem_wait, 60)
+    return {
+        "role": role,
+        "user_id": int(user_row["id"]),
+        "username": str(user_row.get("username") or ""),
+        "display_name": disp,
+        "token": py_secrets.token_urlsafe(24),
+        "unlock_at": unlock_at,
+        "wait_seconds": rem_wait,
+        "remaining_wait": rem_wait,
+        "client_tab_id": sub_tab,
+        "exp": unlock_at + 300.0,
+        "message": (
+            f"This {role.title()} account ({disp}) is currently active on another tab, browser, or device. "
+            f"You can sign in here after the 2-minute cooldown ({mins:02d}:{secs:02d} remaining), "
+            f"which will safely close the other session."
+        ),
+    }
 
 
 def issue_web_session_token(table: str, user_id: int) -> str:
@@ -620,7 +691,7 @@ def issue_web_session_token(table: str, user_id: int) -> str:
 
         ua = (request.headers.get("User-Agent") or "") if request else ""
         ip = (request.remote_addr or "") if request else ""
-        sid = create_server_session(role, int(user_id), ip_addr=ip, user_agent=ua)
+        sid = create_server_session(role, int(user_id), ip_addr=ip, user_agent=ua, revoke_others=True)
         session[f"{role}_sid"] = sid
     return token
 

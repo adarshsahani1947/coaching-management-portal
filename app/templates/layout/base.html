@@ -81,9 +81,13 @@
 <body
   data-is-logged-in="{{ '1' if show_app_shell else '0' }}"
   data-active-role="{{ effective_nav_role or '' }}"
+  data-active-user-id="{{ active_user_id or 0 }}"
   data-remaining-sec="{{ session_remaining_sec }}"
   data-timeout-sec="{{ inactivity_timeout_sec }}"
   data-heartbeat-url="{{ url_for('public.session_heartbeat') }}"
+  data-save-state-url="{{ url_for('public.session_save_state') }}"
+  data-restore-state-url="{{ url_for('public.session_restore_state') }}"
+  data-clear-state-url="{{ url_for('public.session_clear_state') }}"
   data-logout-url="{{ url_for('public.logout', role=effective_nav_role, reason='timeout') if effective_nav_role else url_for('public.logout', reason='timeout') }}"
   data-login-url="{{ url_for('public.portal_home') }}"
 >

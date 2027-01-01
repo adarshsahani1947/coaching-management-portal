@@ -14,6 +14,7 @@ Cleanly separated from regular Institute Admin access, providing:
 from __future__ import annotations
 
 import importlib.metadata
+import math
 import os
 import platform
 import re
@@ -37,13 +38,12 @@ from app.database.schema import (
 from app.core.security import (
     ROLE_TABLE_MAP,
     check_bruteforce_lock,
+    check_other_device_login_cooldown,
     clear_bruteforce_failures,
     clear_expired_security_records,
     clear_web_db_token,
     clear_web_role_session,
     developer_required,
-    get_csrf_token,
-    has_any_other_web_role,
     hash_password,
     is_rate_limited,
     issue_web_session_token,
@@ -402,55 +402,64 @@ def _build_security_audit(conn: Any) -> List[Dict[str, str]]:
 @developer_bp.route("/developer/login", methods=["GET", "POST"])
 @developer_bp.route("/coder/login", methods=["GET", "POST"])
 def developer_login() -> Any:
-    if session.get("developer_logged_in") and session.get("developer_id"):
+    if session.get("developer_logged_in") and session.get("developer_id") and request.method == "GET":
         return redirect(url_for("developer.developer_console"))
+
+    pending_takeover = session.get("pending_takeover")
+    if isinstance(pending_takeover, dict):
+        if float(pending_takeover.get("exp") or 0) < time.time() or pending_takeover.get("role") != "developer":
+            if float(pending_takeover.get("exp") or 0) < time.time():
+                session.pop("pending_takeover", None)
+            pending_takeover = None
+        else:
+            unlock_at = float(pending_takeover.get("unlock_at") or 0.0)
+            rem_w = max(0, int(math.ceil(unlock_at - time.time()))) if unlock_at > 0 else 0
+            pending_takeover = dict(pending_takeover)
+            pending_takeover["remaining_wait"] = rem_w
 
     error = ""
     if request.method == "POST":
         if is_rate_limited("dev_login_ip", max_attempts=20, window_sec=300):
-            return render_template("developer/login.html", error="Too many login attempts. Please wait a few minutes."), 429
+            return render_template("developer/login.html", error="Too many login attempts. Please wait a few minutes.", pending_takeover=pending_takeover), 429
         username = (request.form.get("username") or "").strip()
-        password = (request.form.get("password") or "").strip()
+        password = request.form.get("password") or ""
         mfa_code = (request.form.get("mfa_code") or "").strip()
+        client_tab_id = (request.form.get("client_tab_id") or "").strip()[:64]
+        confirm_takeover = (request.form.get("confirm_takeover") or "").strip() == "1"
         locked, rem = check_bruteforce_lock("dev_login", username)
         if locked:
             error = f"Too many failed attempts. Locked for {max(1, (rem + 59) // 60)} minute(s)."
-            return render_template("developer/login.html", error=error), 429
+            return render_template("developer/login.html", error=error, pending_takeover=pending_takeover), 429
 
         conn = get_db_connection()
         try:
             dev = conn.execute("SELECT * FROM developers WHERE LOWER(TRIM(username)) = LOWER(?)", (username,)).fetchone()
             if dev and verify_password(dev["password_hash"], password):
                 if str(dev["status"] if "status" in dev.keys() and dev["status"] is not None else "Active") != "Active":
-                    return render_template("developer/login.html", error="This Developer account is disabled or suspended."), 403
+                    return render_template("developer/login.html", error="This Developer account is disabled or suspended.", pending_takeover=pending_takeover), 403
                 if is_mfa_enabled("developer", int(dev["id"]), conn=conn):
                     if not mfa_code or not verify_mfa_challenge("developer", int(dev["id"]), mfa_code):
                         record_bruteforce_failure("dev_login", username)
-                        return render_template("developer/login.html", error="Valid 6-digit Developer MFA code or recovery code is required."), 401
+                        return render_template("developer/login.html", error="Valid 6-digit Developer MFA code or recovery code is required.", pending_takeover=pending_takeover), 401
                 clear_bruteforce_failures("dev_login", username)
-                if not has_any_other_web_role(except_role="developer"):
-                    rotate_csrf_token()
-                else:
-                    get_csrf_token()
-                now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
-                conn.execute("UPDATE developers SET last_login = ? WHERE id = ?", (now_str, dev["id"]))
-                conn.commit()
-                tok = issue_web_session_token("developers", int(dev["id"]))
-                session["developer_logged_in"] = True
-                session["developer_id"] = int(dev["id"])
-                session["developer_username"] = dev["username"]
-                session["developer_name"] = dev["full_name"] or dev["username"]
-                session["developer_session_token"] = tok
-                session["developer_last_activity"] = time.time()
-                log_app(f"Developer login: {dev['username']}")
-                record_audit_event("developer_login", actor_role="developer", actor_id=int(dev["id"]), actor_name=dev["username"], summary="Developer authenticated.")
-                return redirect(url_for("developer.developer_console"))
+                dev_d = dict(dev)
+                pending = check_other_device_login_cooldown(
+                    "developer",
+                    dev_d,
+                    confirm_flag=confirm_takeover,
+                    client_tab_id=client_tab_id,
+                )
+                if pending:
+                    session["pending_takeover"] = pending
+                    return redirect(url_for("developer.developer_login"))
+                from app.modules.users.auth_and_public_routes import _complete_role_web_login
+                return _complete_role_web_login(conn, "developer", dev_d, client_tab_id=client_tab_id)
             record_bruteforce_failure("dev_login", username)
             error = "Invalid Developer credentials."
         finally:
             conn.close()
 
-    return render_template("developer/login.html", error=error)
+    return render_template("developer/login.html", error=error, pending_takeover=pending_takeover)
 
 
 @developer_bp.route("/developer/logout", methods=["GET", "POST"])

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import math
 import os
 import re
 import secrets as py_secrets
@@ -46,6 +47,7 @@ from app.services.notifications.service import issue_otp, verify_otp
 from app.core.security import (
     ROLE_TABLE_MAP,
     check_bruteforce_lock,
+    check_other_device_login_cooldown,
     clear_bruteforce_failures,
     clear_web_db_token,
     clear_web_role_session,
@@ -99,11 +101,169 @@ def health_check() -> Any:
         return jsonify({"ok": False, "status": "unhealthy"}), 503
 
 
-def _complete_role_web_login(conn: Any, role: str, user_row: Dict[str, Any]) -> Any:
+_SENSITIVE_STATE_KEY_RE = re.compile(
+    r"(pass(word|wd)?|otp|mfa|totp|csrf|secret|token|pin|cvv|auth_code|recovery|master_key)",
+    re.IGNORECASE,
+)
+
+_ROLE_RESUME_PREFIXES: Dict[str, Tuple[str, ...]] = {
+    "admin": ("/admin/", "/setup/"),
+    "teacher": ("/teacher/",),
+    "student": ("/student/", "/mock-tests/"),
+    "developer": ("/developer/", "/coder/"),
+}
+
+
+def _normalize_state_path(raw_path: str) -> str:
+    """Normalize a URL path + canonical query string into a compact, safe `user_drafts` page_key."""
+    raw = (raw_path or "").strip().split("#", 1)[0]
+    if "?" in raw:
+        p, q = raw.split("?", 1)
+    else:
+        p, q = raw, ""
+    if not p.startswith("/"):
+        p = "/" + p
+    p = re.sub(r"/{2,}", "/", p)
+    clean_p = re.sub(r"[^a-zA-Z0-9_./:-]", "", p)[:96] or "/"
+    if not q:
+        return clean_p
+    # Keep stable context query params (exam_id, subject_id, tab, date, school_class, batch, load, etc.)
+    parts: List[str] = []
+    for seg in q.split("&")[:16]:
+        if not seg:
+            continue
+        k = seg.split("=", 1)[0].strip().lower()
+        if not k or _SENSITIVE_STATE_KEY_RE.search(k) or k in ("msg", "flash", "reason", "next"):
+            continue
+        clean_seg = re.sub(r"[^a-zA-Z0-9_.=%+-]", "", seg)[:64]
+        if clean_seg:
+            parts.append(clean_seg)
+    parts.sort()
+    if not parts:
+        return clean_p
+    return f"{clean_p}?{'&'.join(parts)}"[:160]
+
+
+def _sanitize_state_payload(raw_payload: Any) -> Dict[str, Any]:
+    """Strip passwords, OTPs, MFA codes, CSRF tokens, secrets, and oversized values from saved UI state."""
+    if not isinstance(raw_payload, dict):
+        return {}
+    clean_out: Dict[str, Any] = {}
+    url_val = str(raw_payload.get("url") or "").strip()[:320]
+    if url_val and is_safe_redirect(url_val):
+        clean_out["url"] = url_val
+    path_val = _normalize_state_path(str(raw_payload.get("path") or url_val or "/"))
+    clean_out["path"] = path_val
+    try:
+        clean_out["scroll_y"] = max(0, min(500000, int(raw_payload.get("scroll_y") or 0)))
+    except (TypeError, ValueError):
+        clean_out["scroll_y"] = 0
+    clean_out["auto_logout"] = bool(raw_payload.get("auto_logout"))
+    clean_out["saved_at"] = time.time()
+
+    def _clean_kv_map(raw_map: Any, max_items: int = 1200) -> Dict[str, Any]:
+        if not isinstance(raw_map, dict):
+            return {}
+        out_map: Dict[str, Any] = {}
+        for k, v in list(raw_map.items())[:max_items]:
+            sk = str(k or "").strip()[:120]
+            if not sk or _SENSITIVE_STATE_KEY_RE.search(sk):
+                continue
+            if isinstance(v, list):
+                out_map[sk] = [str(item)[:500] for item in v[:120]]
+            elif isinstance(v, bool):
+                out_map[sk] = v
+            elif v is None:
+                continue
+            else:
+                out_map[sk] = str(v)[:4000]
+        return out_map
+
+    raw_forms = raw_payload.get("forms")
+    clean_forms: Dict[str, Dict[str, Any]] = {}
+    if isinstance(raw_forms, dict):
+        for fkey, fields in list(raw_forms.items())[:24]:
+            sfkey = re.sub(r"[^a-zA-Z0-9_.:/#-]", "", str(fkey or ""))[:96]
+            if not sfkey:
+                continue
+            cleaned = _clean_kv_map(fields, max_items=1200)
+            if cleaned:
+                clean_forms[sfkey] = cleaned
+    if clean_forms:
+        clean_out["forms"] = clean_forms
+
+    standalone = _clean_kv_map(raw_payload.get("standalone"), max_items=1200)
+    if standalone:
+        clean_out["standalone"] = standalone
+
+    raw_widgets = raw_payload.get("widgets")
+    if isinstance(raw_widgets, dict):
+        clean_widgets: Dict[str, Any] = {}
+        if isinstance(raw_widgets.get("open_details"), list):
+            clean_widgets["open_details"] = [str(x)[:64] for x in raw_widgets["open_details"][:30]]
+        if isinstance(raw_widgets.get("attendance"), dict):
+            att_clean = _clean_kv_map(raw_widgets.get("attendance"), max_items=600)
+            if att_clean:
+                clean_widgets["attendance"] = att_clean
+        if clean_widgets:
+            clean_out["widgets"] = clean_widgets
+
+    return clean_out
+
+
+def _is_role_resume_url_allowed(role: str, target_url: str) -> bool:
+    if not target_url or not is_safe_redirect(target_url):
+        return False
+    low = target_url.lower()
+    if any(bad in low for bad in ("/logout", "/login", "/auth/", "/api/")):
+        return False
+    prefixes = _ROLE_RESUME_PREFIXES.get(role, ())
+    return any(target_url.startswith(pref) for pref in prefixes)
+
+
+def _pop_auto_logout_resume_url(conn: Any, role: str, uid: int) -> Optional[str]:
+    """Return the pre-timeout page URL if the user was auto-logged out recently, and consume the flag."""
+    sess_resume = (session.pop("post_login_resume_url", None) or "").strip()
+    draft_target: Optional[str] = None
+    draft_has_edits = False
+    try:
+        row = conn.execute(
+            "SELECT payload_json FROM user_drafts WHERE role = ? AND user_id = ? AND page_key = '__session_state__'",
+            (role, int(uid)),
+        ).fetchone()
+        if row and row["payload_json"]:
+            data = json.loads(row["payload_json"])
+            if isinstance(data, dict) and data.get("auto_logout"):
+                saved_at = float(data.get("saved_at") or 0.0)
+                if saved_at <= 0 or (time.time() - saved_at) <= 86400:
+                    cand = str(data.get("url") or "").strip()
+                    if _is_role_resume_url_allowed(role, cand):
+                        draft_target = cand
+                        draft_has_edits = bool(data.get("has_forms"))
+                # Clear auto_logout flag so subsequent normal logins go to dashboard
+                data["auto_logout"] = False
+                conn.execute(
+                    "UPDATE user_drafts SET payload_json = ?, updated_at = ? WHERE role = ? AND user_id = ? AND page_key = '__session_state__'",
+                    (json.dumps(data)[:65536], now_in_timezone().strftime("%Y-%m-%d %H:%M:%S"), role, int(uid)),
+                )
+                conn.commit()
+    except (ValueError, TypeError, KeyError):
+        draft_target = None
+
+    if draft_target and draft_has_edits:
+        return draft_target
+    if _is_role_resume_url_allowed(role, sess_resume):
+        return sess_resume
+    if draft_target:
+        return draft_target
+    return None
+
+
+def _complete_role_web_login(conn: Any, role: str, user_row: Dict[str, Any], client_tab_id: str = "") -> Any:
     """
-    Finalize web session creation after password + optional takeover check.
-    Supports simultaneous multi-role login (Admin, Teacher, Student, Coder) in
-    separate tabs of the same browser without clearing other active roles.
+    Finalize web session creation after password + optional 2-min takeover check.
+    Supports ALL 4 roles (`admin`, `teacher`, `student`, `developer`) and simultaneous
+    multi-role login in separate tabs of the same browser without clearing other active roles.
     """
     if not has_any_other_web_role(except_role=role):
         rotate_csrf_token()
@@ -111,6 +271,35 @@ def _complete_role_web_login(conn: Any, role: str, user_row: Dict[str, Any]) -> 
         get_csrf_token()
     uid = int(user_row["id"])
     now_ts = time.time()
+    tab_id = (client_tab_id or request.form.get("client_tab_id") or "").strip()[:64]
+
+    if role == "developer":
+        now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute("UPDATE developers SET last_login = ? WHERE id = ?", (now_str, uid))
+        conn.commit()
+        tok = issue_web_session_token("developers", uid)
+        session["developer_logged_in"] = True
+        session["developer_id"] = uid
+        session["developer_username"] = user_row["username"]
+        session["developer_name"] = user_row.get("full_name") or user_row["username"]
+        session["developer_session_token"] = tok
+        session["developer_last_activity"] = now_ts
+        if tab_id:
+            session["developer_tab_id"] = tab_id
+        log_app(f"Developer login: {user_row['username']}")
+        record_audit_event(
+            "developer_login",
+            actor_role="developer",
+            actor_id=uid,
+            actor_name=user_row["username"],
+            summary="Developer authenticated.",
+        )
+        resume_url = _pop_auto_logout_resume_url(conn, "developer", uid)
+        if resume_url:
+            flash("Welcome back! Restored your previous page and unsaved form state.", "info")
+            return redirect(resume_url)
+        return redirect(url_for("developer.developer_console"))
+
     if role == "admin":
         tok = issue_web_session_token("admins", uid)
         session["admin_logged_in"] = True
@@ -119,7 +308,13 @@ def _complete_role_web_login(conn: Any, role: str, user_row: Dict[str, Any]) -> 
         session["admin_name"] = user_row.get("full_name") or user_row["username"]
         session["admin_session_token"] = tok
         session["admin_last_activity"] = now_ts
+        if tab_id:
+            session["admin_tab_id"] = tab_id
         log_app(f"Admin web login: {user_row['username']}")
+        resume_url = _pop_auto_logout_resume_url(conn, "admin", uid)
+        if resume_url:
+            flash(f"Welcome back, {session['admin_name']}! Restored your previous page and unsaved form draft.", "success")
+            return redirect(resume_url)
         flash(f"Welcome back, {session['admin_name']}!", "success")
         return redirect(url_for("admin.admin_dashboard"))
 
@@ -132,6 +327,8 @@ def _complete_role_web_login(conn: Any, role: str, user_row: Dict[str, Any]) -> 
         session["teacher_session_token"] = tok
         session["teacher_last_activity"] = now_ts
         session["teacher_pending"] = t_status == "Pending"
+        if tab_id:
+            session["teacher_tab_id"] = tab_id
         now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
         conn.execute(
             "INSERT INTO teacher_activity_log (teacher_id, action_type, detail, created_at) VALUES (?, 'LOGIN', ?, ?)",
@@ -142,6 +339,10 @@ def _complete_role_web_login(conn: Any, role: str, user_row: Dict[str, Any]) -> 
             clear_web_role_session("teacher")
             flash("Your faculty registration is awaiting Admin approval. Please sign in after approval.", "warning")
             return redirect(url_for("public.portal_home", role="teacher"))
+        resume_url = _pop_auto_logout_resume_url(conn, "teacher", uid)
+        if resume_url:
+            flash(f"Welcome back, {session['teacher_name']}! Restored your previous page and unsaved form draft.", "success")
+            return redirect(resume_url)
         flash(f"Welcome, {session['teacher_name']}!", "success")
         return redirect(url_for("teacher.teacher_dashboard"))
 
@@ -154,43 +355,43 @@ def _complete_role_web_login(conn: Any, role: str, user_row: Dict[str, Any]) -> 
     session["student_session_token"] = tok
     session["student_last_activity"] = now_ts
     session["student_pending"] = s_status == "Pending"
+    if tab_id:
+        session["student_tab_id"] = tab_id
     session.pop("pending_reg_id", None)
-    flash(f"Welcome, {session['student_name']}!", "success")
     next_url = (session.pop("post_login_next", None) or request.form.get("next") or request.args.get("next") or "").strip()
     if next_url and is_safe_redirect(next_url):
+        flash(f"Welcome, {session['student_name']}!", "success")
         return redirect(next_url)
+    resume_url = _pop_auto_logout_resume_url(conn, "student", uid)
+    if resume_url:
+        flash(f"Welcome back, {session['student_name']}! Restored your previous page and unsaved form draft.", "success")
+        return redirect(resume_url)
+    flash(f"Welcome, {session['student_name']}!", "success")
     return redirect(url_for("student.student_dashboard"))
 
 
-def _check_single_session_takeover(role: str, user_row: Dict[str, Any], confirm_flag: bool) -> Optional[Any]:
+def _check_single_session_takeover(
+    role: str,
+    user_row: Dict[str, Any],
+    confirm_flag: bool,
+    client_tab_id: str = "",
+) -> Optional[Any]:
     """
-    Show Session Takeover confirmation ONLY if this exact account is currently
-    logged in AND still active (within inactivity timeout) on ANOTHER browser/device.
-    Abandoned/expired DB tokens (> timeout_sec old) never trigger false prompts.
+    Enforce the 2-minute cooldown (`OTHER_DEVICE_LOGIN_WAIT_SEC`) across ALL roles when
+    an account is actively signed in on another tab, browser, or device.
     """
-    existing_tok = str(user_row.get("active_session_token") or "").strip()
-    if not existing_tok or confirm_flag:
+    tab_id = (client_tab_id or request.form.get("client_tab_id") or "").strip()[:64]
+    pending = check_other_device_login_cooldown(
+        role,
+        user_row,
+        confirm_flag=confirm_flag,
+        client_tab_id=tab_id,
+    )
+    if not pending:
         return None
-    tok_key = f"{role}_session_token"
-    own_tok = str(session.get(tok_key) or "").strip()
-    if own_tok and hmac.compare_digest(existing_tok, own_tok):
-        return None
-    timeout_sec = int(get_institute_config().get("INACTIVITY_TIMEOUT_SEC", 600))
-    last_seen = float(user_row.get("active_session_last_seen") or 0)
-    # If another browser's session has already expired (> timeout_sec), do NOT prompt takeover
-    if last_seen > 0 and (time.time() - last_seen) > timeout_sec:
-        return None
-    tk_tok = py_secrets.token_urlsafe(24)
-    disp = user_row.get("full_name") or user_row.get("name") or user_row["username"]
-    session["pending_takeover"] = {
-        "role": role,
-        "user_id": int(user_row["id"]),
-        "username": user_row["username"],
-        "display_name": disp,
-        "token": tk_tok,
-        "exp": time.time() + 180,
-        "message": f"This {role.title()} account ({disp}) is currently active on another browser/device. Confirm to sign in here and close the other session, or cancel.",
-    }
+    session["pending_takeover"] = pending
+    if role == "developer":
+        return redirect(url_for("developer.developer_login"))
     return redirect(url_for("public.portal_home", role=role))
 
 
@@ -208,6 +409,7 @@ def _process_login(expected_role: str = "any") -> Any:
     identifier = (request.form.get("username") or request.form.get("identifier") or "").strip()
     password = request.form.get("password") or ""
     confirm_takeover = (request.form.get("confirm_takeover") or "").strip() == "1"
+    client_tab_id = (request.form.get("client_tab_id") or "").strip()[:64]
 
     if not identifier or not password:
         flash("Please enter both username/ID and password.", "danger")
@@ -244,13 +446,14 @@ def _process_login(expected_role: str = "any") -> Any:
                     "username": adm["username"],
                     "exp": time.time() + 300,
                     "confirm_takeover": confirm_takeover,
+                    "client_tab_id": client_tab_id,
                 }
                 return redirect(url_for("public.admin_mfa_verify"))
             adm_d = dict(adm)
-            prompt = _check_single_session_takeover("admin", adm_d, confirm_takeover)
+            prompt = _check_single_session_takeover("admin", adm_d, confirm_takeover, client_tab_id=client_tab_id)
             if prompt:
                 return prompt
-            return _complete_role_web_login(conn, "admin", adm_d)
+            return _complete_role_web_login(conn, "admin", adm_d, client_tab_id=client_tab_id)
 
         if role == "teacher":
             tchr = conn.execute(
@@ -267,10 +470,10 @@ def _process_login(expected_role: str = "any") -> Any:
                 return redirect(url_for("public.portal_home", role="teacher"))
             clear_bruteforce_failures(bf_scope, identifier)
             t_d = dict(tchr)
-            prompt = _check_single_session_takeover("teacher", t_d, confirm_takeover)
+            prompt = _check_single_session_takeover("teacher", t_d, confirm_takeover, client_tab_id=client_tab_id)
             if prompt:
                 return prompt
-            return _complete_role_web_login(conn, "teacher", t_d)
+            return _complete_role_web_login(conn, "teacher", t_d, client_tab_id=client_tab_id)
 
         stu = conn.execute(
             """
@@ -317,10 +520,10 @@ def _process_login(expected_role: str = "any") -> Any:
 
         clear_bruteforce_failures(bf_scope, identifier)
         s_d = dict(stu)
-        prompt = _check_single_session_takeover("student", s_d, confirm_takeover)
+        prompt = _check_single_session_takeover("student", s_d, confirm_takeover, client_tab_id=client_tab_id)
         if prompt:
             return prompt
-        return _complete_role_web_login(conn, "student", s_d)
+        return _complete_role_web_login(conn, "student", s_d, client_tab_id=client_tab_id)
     finally:
         conn.close()
 
@@ -337,9 +540,18 @@ def portal_home() -> Any:
     except Exception:
         pass
     pending_takeover = session.get("pending_takeover")
-    if isinstance(pending_takeover, dict) and float(pending_takeover.get("exp") or 0) < time.time():
-        session.pop("pending_takeover", None)
-        pending_takeover = None
+    if isinstance(pending_takeover, dict):
+        if float(pending_takeover.get("exp") or 0) < time.time():
+            session.pop("pending_takeover", None)
+            pending_takeover = None
+        elif pending_takeover.get("role") == "developer":
+            # Developer takeovers are shown on /developer/login, not public portal_home
+            pending_takeover = None
+        else:
+            unlock_at = float(pending_takeover.get("unlock_at") or 0.0)
+            rem_w = max(0, int(math.ceil(unlock_at - time.time()))) if unlock_at > 0 else 0
+            pending_takeover = dict(pending_takeover)
+            pending_takeover["remaining_wait"] = rem_w
     role = (
         (pending_takeover["role"] if isinstance(pending_takeover, dict) and pending_takeover.get("role") else None)
         or (request.args.get("role") or "student").strip().lower()
@@ -411,19 +623,26 @@ def confirm_session_takeover() -> Any:
     pending = session.pop("pending_takeover", None)
     action = (request.form.get("takeover_action") or "confirm").strip().lower()
     sent_tok = (request.form.get("takeover_token") or "").strip()
+    pending_role = str(pending.get("role") or "") if isinstance(pending, dict) else ""
+
+    def _redirect_login_for_role(r: str) -> Any:
+        if r == "developer":
+            return redirect(url_for("developer.developer_login"))
+        return redirect(url_for("public.portal_home", role=r if r in ("admin", "teacher", "student") else "student"))
 
     if action == "cancel":
-        flash("Sign-in cancelled. The other device remains logged in.", "info")
-        return redirect(url_for("public.portal_home"))
+        flash("Sign-in cancelled. The other session remains logged in.", "info")
+        return _redirect_login_for_role(pending_role)
 
+    now_ts = time.time()
     if (
         not isinstance(pending, dict)
-        or float(pending.get("exp") or 0) < time.time()
+        or float(pending.get("exp") or 0) < now_ts
         or not pending.get("token")
         or not hmac.compare_digest(sent_tok, str(pending["token"]))
     ):
         flash("Session confirmation expired. Please sign in again.", "warning")
-        return redirect(url_for("public.portal_home"))
+        return _redirect_login_for_role(pending_role)
 
     role = str(pending["role"])
     tbl = ROLE_TABLE_MAP.get(role)
@@ -431,15 +650,42 @@ def confirm_session_takeover() -> Any:
         return redirect(url_for("public.portal_home"))
     conn = get_db_connection()
     try:
-        row = conn.execute(f"SELECT * FROM {tbl} WHERE id = ?", (int(pending["user_id"]),)).fetchone()
+        row = conn.execute(f"SELECT * FROM {tbl} WHERE id = ?", (int(pending["user_id"]),)).fetchone()  # nosec B608
         if not row:
             flash("Account not found.", "danger")
-            return redirect(url_for("public.portal_home"))
+            return _redirect_login_for_role(role)
         row_d = dict(row)
-        if role in ("teacher", "student") and str(row_d.get("status") or "Active") not in ("Active", "Pending" if role == "student" else "Active"):
+        acc_status = str(row_d.get("status") if row_d.get("status") is not None else "Active").strip()
+        if role in ("admin", "developer") and acc_status != "Active":
             flash("Your account is no longer active. Please contact Administration.", "danger")
-            return redirect(url_for("public.portal_home"))
-        return _complete_role_web_login(conn, role, row_d)
+            return _redirect_login_for_role(role)
+        if role in ("teacher", "student") and acc_status not in ("Active", "Pending" if role == "student" else "Active"):
+            flash("Your account is no longer active. Please contact Administration.", "danger")
+            return _redirect_login_for_role(role)
+
+        # Strict server-side enforcement of the 2-minute other-device/tab cooldown
+        wait_sec = int(get_institute_config().get("OTHER_DEVICE_LOGIN_WAIT_SEC", 120))
+        unlock_at = float(pending.get("unlock_at") or 0.0)
+        db_active_tok = str(row_d.get("active_session_token") or "").strip()
+        db_last_seen = float(row_d.get("active_session_last_seen") or 0.0)
+        other_still_fresh = bool(db_active_tok) and (db_last_seen <= 0.0 or (now_ts - db_last_seen) < wait_sec)
+        if wait_sec > 0 and unlock_at > now_ts and other_still_fresh:
+            rem_sec = max(1, int(math.ceil(unlock_at - now_ts)))
+            pending["remaining_wait"] = rem_sec
+            session["pending_takeover"] = pending
+            mins, secs = divmod(rem_sec, 60)
+            flash(
+                f"Another session is still active. Please wait {mins:02d}:{secs:02d} more before signing in here.",
+                "warning",
+            )
+            return _redirect_login_for_role(role)
+
+        return _complete_role_web_login(
+            conn,
+            role,
+            row_d,
+            client_tab_id=str(pending.get("client_tab_id") or request.form.get("client_tab_id") or ""),
+        )
     finally:
         conn.close()
 
@@ -475,6 +721,7 @@ def admin_mfa_verify() -> Any:
     admin_id = int(pending["admin_id"])
     username = str(pending.get("username") or "")
     confirm_takeover = bool(pending.get("confirm_takeover"))
+    client_tab_id = str(pending.get("client_tab_id") or "")
     emg_uid = str(pending.get("emergency_grant_uid") or "")
     emg_exp = float(pending.get("emergency_grant_exp") or 0.0)
     code = (request.form.get("code") or request.form.get("totp_code") or "").strip()
@@ -515,10 +762,10 @@ def admin_mfa_verify() -> Any:
         )
         conn.commit()
         if not emg_uid:
-            prompt = _check_single_session_takeover("admin", adm_d, confirm_takeover)
+            prompt = _check_single_session_takeover("admin", adm_d, confirm_takeover, client_tab_id=client_tab_id)
             if prompt:
                 return prompt
-        resp = _complete_role_web_login(conn, "admin", adm_d)
+        resp = _complete_role_web_login(conn, "admin", adm_d, client_tab_id=client_tab_id)
         if emg_uid and emg_exp > time.time():
             session["emergency_grant_uid"] = emg_uid
             session["emergency_grant_exp"] = emg_exp
@@ -531,13 +778,16 @@ def admin_mfa_verify() -> Any:
 def logout() -> Any:
     target_role = (request.values.get("role") or "").strip().lower()
     reason = (request.values.get("reason") or "").strip().lower()
+    resume_next = (request.values.get("next") or "").strip()
     if target_role in ("admin", "teacher", "student", "developer"):
         role, uid, _, _, tbl = get_active_web_session(preferred_role=target_role)
         if role == target_role and uid and tbl:
             clear_web_db_token(tbl, uid)
         clear_web_role_session(target_role)
+        if reason == "timeout" and _is_role_resume_url_allowed(target_role, resume_next):
+            session["post_login_resume_url"] = resume_next
         msg = (
-            "Signed out automatically after 10 minutes of browser inactivity."
+            "Signed out automatically after 10 minutes of browser inactivity. Your page and unsaved form state have been saved."
             if reason == "timeout"
             else f"Signed out of {target_role.title()} portal safely."
         )
@@ -553,7 +803,14 @@ def logout() -> Any:
             clear_web_db_token(tbl, uid)
         clear_web_role_session(r)
     session.pop("pending_takeover", None)
-    flash("You have been signed out safely.", "info")
+    if reason == "timeout" and resume_next and is_safe_redirect(resume_next):
+        session["post_login_resume_url"] = resume_next
+    flash(
+        "Signed out automatically after 10 minutes of browser inactivity. Your page and unsaved form state have been saved."
+        if reason == "timeout"
+        else "You have been signed out safely.",
+        "warning" if reason == "timeout" else "info",
+    )
     return redirect(url_for("public.portal_home"))
 
 
@@ -1880,18 +2137,33 @@ def session_clock() -> Any:
 @public_bp.route("/api/session/heartbeat", methods=["POST"])
 def session_heartbeat() -> Any:
     """
-    2-minute interval session heartbeat.
+    Periodic session heartbeat.
     - Refreshes session activity ONLY when client reports active user interaction
       (click/keydown) AND the session has not already exceeded the 10-minute idle limit.
+    - Verifies the DB single-session token so another-device takeovers are detected promptly.
     - When client reports active=false, returns true remaining seconds without extending.
     """
     cfg = get_institute_config()
     timeout_sec = int(cfg.get("INACTIVITY_TIMEOUT_SEC", 600))
     body = request.get_json(silent=True) or {}
     req_role = str(body.get("role") or request.args.get("role") or "").strip().lower() or None
-    role, uid, _, act_key, tbl = get_active_web_session(preferred_role=req_role)
+    role, uid, tok_key, act_key, tbl = get_active_web_session(preferred_role=req_role)
     if not role or not uid or not act_key:
         return jsonify({"ok": False, "session_expired": True}), 401
+    if tbl and tok_key and session.get(tok_key):
+        conn_chk = get_db_connection()
+        try:
+            row_chk = conn_chk.execute(
+                f"SELECT active_session_token FROM {tbl} WHERE id = ?",  # nosec B608
+                (int(uid),),
+            ).fetchone()
+        finally:
+            conn_chk.close()
+        db_tok = str(row_chk["active_session_token"] or "") if row_chk else ""
+        sess_tok = str(session.get(tok_key) or "")
+        if not db_tok or not sess_tok or not hmac.compare_digest(db_tok, sess_tok):
+            clear_web_role_session(role)
+            return jsonify({"ok": False, "kicked_out": True, "session_expired": True}), 401
     now_ts = time.time()
     try:
         last_f = float(session.get(act_key) or 0)
@@ -1914,6 +2186,150 @@ def session_heartbeat() -> Any:
         return jsonify({"ok": True, "role": role, "remaining_seconds": timeout_sec, "extended": True})
     rem = max(0, int(timeout_sec - (now_ts - last_f)))
     return jsonify({"ok": True, "role": role, "remaining_seconds": rem, "extended": False})
+
+
+@public_bp.route("/api/session/save-state", methods=["POST"])
+def session_save_state() -> Any:
+    """
+    Persist current page URL, scroll offset, and half-filled form fields for the active
+    authenticated user (e.g. debounced on input or immediately before 10-minute auto-logout).
+    Does NOT slide the inactivity timeout. Strips passwords, OTPs, MFA, and CSRF tokens.
+    """
+    if is_rate_limited("session_save_state", max_attempts=60, window_sec=120):
+        return jsonify({"ok": False, "error": "Too many state save requests."}), 429
+    body = request.get_json(silent=True) or {}
+    req_role = str(body.get("role") or request.args.get("role") or "").strip().lower() or None
+    role, uid, _, _, _ = get_active_web_session(preferred_role=req_role)
+    if not role or not uid or role not in ("admin", "teacher", "student", "developer"):
+        return jsonify({"ok": False, "error": "Authentication required."}), 401
+
+    clean = _sanitize_state_payload(body)
+    if not clean:
+        return jsonify({"ok": False, "error": "Empty state payload."}), 400
+
+    path_key = _normalize_state_path(clean.get("path") or clean.get("url") or "/")
+    page_draft_key = f"page:{path_key}"[:170]
+    now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+
+    has_edits = bool(clean.get("forms") or clean.get("standalone") or clean.get("widgets"))
+    session_meta = {
+        "url": clean.get("url") or path_key,
+        "path": path_key,
+        "scroll_y": clean.get("scroll_y", 0),
+        "auto_logout": bool(clean.get("auto_logout")),
+        "saved_at": clean.get("saved_at", time.time()),
+        "has_forms": has_edits,
+    }
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            """
+            INSERT INTO user_drafts (role, user_id, page_key, payload_json, updated_at)
+            VALUES (?, ?, '__session_state__', ?, ?)
+            ON CONFLICT(role, user_id, page_key) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at
+            """,
+            (role, int(uid), json.dumps(session_meta)[:16384], now_str),
+        )
+        if has_edits or clean.get("scroll_y") or clean.get("auto_logout"):
+            conn.execute(
+                """
+                INSERT INTO user_drafts (role, user_id, page_key, payload_json, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(role, user_id, page_key) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at
+                """,
+                (role, int(uid), page_draft_key, json.dumps(clean)[:131072], now_str),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify({
+        "ok": True,
+        "path": path_key,
+        "saved_forms": len(clean.get("forms") or {}),
+        "saved_standalone": len(clean.get("standalone") or {}),
+    })
+
+
+@public_bp.route("/api/session/restore-state", methods=["GET"])
+def session_restore_state() -> Any:
+    """Return saved page state & half-filled form/marks/attendance draft for the active authenticated user."""
+    req_role = str(request.args.get("role") or "").strip().lower() or None
+    role, uid, _, _, _ = get_active_web_session(preferred_role=req_role)
+    if not role or not uid or role not in ("admin", "teacher", "student", "developer"):
+        return jsonify({"ok": False, "error": "Authentication required."}), 401
+
+    raw_path = (request.args.get("path") or "").strip()
+    path_key = _normalize_state_path(raw_path) if raw_path else ""
+    page_draft_key = f"page:{path_key}"[:170] if path_key else ""
+
+    page_state: Dict[str, Any] = {}
+    session_state: Dict[str, Any] = {}
+    conn = get_db_connection()
+    try:
+        if page_draft_key:
+            prow = conn.execute(
+                "SELECT payload_json, updated_at FROM user_drafts WHERE role = ? AND user_id = ? AND page_key = ?",
+                (role, int(uid), page_draft_key),
+            ).fetchone()
+            if prow and prow["payload_json"]:
+                try:
+                    parsed = json.loads(prow["payload_json"])
+                    if isinstance(parsed, dict):
+                        page_state = parsed
+                        page_state["updated_at"] = prow["updated_at"]
+                except ValueError:
+                    page_state = {}
+        srow = conn.execute(
+            "SELECT payload_json, updated_at FROM user_drafts WHERE role = ? AND user_id = ? AND page_key = '__session_state__'",
+            (role, int(uid)),
+        ).fetchone()
+        if srow and srow["payload_json"]:
+            try:
+                parsed_s = json.loads(srow["payload_json"])
+                if isinstance(parsed_s, dict):
+                    session_state = parsed_s
+                    session_state["updated_at"] = srow["updated_at"]
+            except ValueError:
+                session_state = {}
+    finally:
+        conn.close()
+    return jsonify({
+        "ok": True,
+        "role": role,
+        "path": path_key,
+        "state": page_state,
+        "session_state": session_state,
+    })
+
+
+@public_bp.route("/api/session/clear-state", methods=["POST"])
+def session_clear_state() -> Any:
+    """Clear saved page form/marks/attendance draft after successful submit or user discard."""
+    body = request.get_json(silent=True) or {}
+    req_role = str(body.get("role") or request.args.get("role") or "").strip().lower() or None
+    role, uid, _, _, _ = get_active_web_session(preferred_role=req_role)
+    if not role or not uid or role not in ("admin", "teacher", "student", "developer"):
+        return jsonify({"ok": False, "error": "Authentication required."}), 401
+
+    raw_path = str(body.get("path") or request.args.get("path") or "").strip()
+    clear_all = bool(body.get("clear_all"))
+    conn = get_db_connection()
+    try:
+        if clear_all:
+            conn.execute(
+                "DELETE FROM user_drafts WHERE role = ? AND user_id = ? AND (page_key = '__session_state__' OR page_key LIKE 'page:%')",
+                (role, int(uid)),
+            )
+        elif raw_path:
+            page_draft_key = f"page:{_normalize_state_path(raw_path)}"[:170]
+            conn.execute(
+                "DELETE FROM user_drafts WHERE role = ? AND user_id = ? AND page_key = ?",
+                (role, int(uid), page_draft_key),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify({"ok": True})
 
 
 @public_bp.route("/api/draft/save", methods=["POST"])

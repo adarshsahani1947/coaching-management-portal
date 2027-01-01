@@ -129,6 +129,7 @@
       <form method="POST" action="{{ url_for('public.portal_home') }}" id="asLoginForm" class="lp-login-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
         <input type="hidden" name="role" id="asLoginRole" value="{{ selected_role }}" />
+        <input type="hidden" name="client_tab_id" class="as-client-tab-id" value="" />
         {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}" />{% endif %}
 
         <div class="cmp-field">
@@ -425,14 +426,24 @@
 </div>
 
 {% if pending_takeover %}
+{% set _rem_wait = pending_takeover.remaining_wait or 0 %}
 <div id="asTakeoverModal" class="cmp-modal-backdrop is-open" aria-hidden="false">
-  <div class="cmp-modal-box" role="dialog" aria-modal="true">
+  <div class="cmp-modal-box" role="dialog" aria-modal="true" aria-label="Active session cooldown">
     <h2 style="margin:0 0 8px;">⚠ Account Already Active Elsewhere</h2>
-    <p style="color:var(--text-secondary);">{{ pending_takeover.message }}</p>
-    <form method="POST" action="{{ url_for('public.confirm_session_takeover') }}" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;">
+    <p style="color:var(--text-secondary);margin:0 0 12px;">{{ pending_takeover.message }}</p>
+    <div class="as-alert as-alert-warning"
+         data-takeover-countdown="{{ _rem_wait }}"
+         style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;">
+      <span data-takeover-status>{% if _rem_wait > 0 %}⏳ Security cooldown active before signing in here:{% else %}✅ Cooldown complete — you can sign in now:{% endif %}</span>
+      <strong class="tabular-nums" data-takeover-timer style="font-size:1.05rem;">{{ "%02d:%02d"|format(_rem_wait // 60, _rem_wait % 60) }}</strong>
+    </div>
+    <form method="POST" action="{{ url_for('public.confirm_session_takeover') }}" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
       <input type="hidden" name="takeover_token" value="{{ pending_takeover.token }}" />
-      <button type="submit" name="takeover_action" value="confirm" class="cmp-btn cmp-btn-primary">Confirm &amp; Sign In Here</button>
+      <input type="hidden" name="client_tab_id" class="as-client-tab-id" value="{{ pending_takeover.client_tab_id or '' }}" />
+      <button type="submit" id="asTakeoverConfirmBtn" name="takeover_action" value="confirm" class="cmp-btn cmp-btn-primary" {% if _rem_wait > 0 %}disabled{% endif %}>
+        {% if _rem_wait > 0 %}⏳ Wait {{ "%02d:%02d"|format(_rem_wait // 60, _rem_wait % 60) }} to Sign In{% else %}✅ Confirm &amp; Sign In Here{% endif %}
+      </button>
       <button type="submit" name="takeover_action" value="cancel" class="cmp-btn cmp-btn-secondary">Cancel</button>
     </form>
   </div>

@@ -1543,6 +1543,258 @@ def test_teacher_fee_search_shows_students_without_class_teacher_assignment(app,
     assert r_denied.status_code == 403
 
 
+def test_two_minute_other_device_and_tab_login_cooldown_all_roles(app):
+    """All 4 roles (admin, teacher, student, developer) enforce a 2-minute cooldown for other-device/browser/tab login."""
+    import re
+    import time
+    from app.core.security import hash_password
+
+    with app.app_context():
+        conn = get_db_connection()
+        pw = hash_password("CoolPass!2027")
+        conn.execute(
+            "INSERT INTO teachers (username, password_hash, full_name, subject, phone, status) VALUES ('cd_tchr', ?, 'Cooldown Teacher', 'Math', '9876501111', 'Active')",
+            (pw,),
+        )
+        conn.execute(
+            "INSERT INTO students (username, password_hash, name, father_name, phone, school_class, batch, admission_number, status) VALUES ('cd_stu', ?, 'Cooldown Student', 'Father', '9876502222', 'Class 10', 'Morning', '27991', 'Active')",
+            (pw,),
+        )
+        conn.execute(
+            "INSERT INTO developers (username, password_hash, full_name, status) VALUES ('cd_dev', ?, 'Cooldown Dev', 'Active')",
+            (pw,),
+        )
+        conn.commit()
+        conn.close()
+
+    def _get_csrf(cl, path):
+        r = cl.get(path)
+        assert r.status_code == 200
+        m = re.search(r'name="csrf_token"\s+value="([^"]+)"', r.data.decode("utf-8"))
+        assert m, f"Missing csrf_token on {path}"
+        return m.group(1)
+
+    role_cases = [
+        ("admin", "testadmin", "AdminPass!2026", "/login?role=admin", "/admin/dashboard", "admins"),
+        ("teacher", "cd_tchr", "CoolPass!2027", "/login?role=teacher", "/teacher/dashboard", "teachers"),
+        ("student", "cd_stu", "CoolPass!2027", "/login?role=student", "/student/dashboard", "students"),
+        ("developer", "cd_dev", "CoolPass!2027", "/developer/login", "/developer/console", "developers"),
+    ]
+
+    for role, uname, pwd, login_path, dash_path, tbl in role_cases:
+        dev_a = app.test_client()
+        dev_b = app.test_client()
+
+        # 1) Device A logs in normally with tab_id = tab_A
+        csrf_a = _get_csrf(dev_a, login_path)
+        payload_a = {"csrf_token": csrf_a, "username": uname, "password": pwd, "client_tab_id": "tab_A"}
+        if role != "developer":
+            payload_a["role"] = role
+        r_a = dev_a.post(login_path.split("?")[0], data=payload_a, follow_redirects=False)
+        assert r_a.status_code == 302, f"{role} Device A login failed"
+
+        # 2) Same browser (Device A) trying to log in again from ANOTHER TAB (tab_B) hits 2-min cooldown
+        if role != "developer":
+            csrf_tab = _get_csrf(dev_a, login_path)
+            r_tab = dev_a.post(
+                "/login",
+                data={"csrf_token": csrf_tab, "role": role, "username": uname, "password": pwd, "client_tab_id": "tab_B"},
+                follow_redirects=False,
+            )
+            assert r_tab.status_code == 302
+            with dev_a.session_transaction() as sa:
+                pt_tab = sa.pop("pending_takeover", None)
+                assert pt_tab is not None and pt_tab["role"] == role
+                assert 1 <= int(pt_tab["remaining_wait"]) <= 120
+
+        # 3) Device B tries to log in immediately -> blocked with 2-min countdown modal
+        csrf_b = _get_csrf(dev_b, login_path)
+        payload_b = {"csrf_token": csrf_b, "username": uname, "password": pwd, "client_tab_id": "tab_B"}
+        if role != "developer":
+            payload_b["role"] = role
+        r_b = dev_b.post(login_path.split("?")[0], data=payload_b, follow_redirects=True)
+        assert r_b.status_code == 200
+        html_b = r_b.data.decode("utf-8")
+        assert "data-takeover-countdown=" in html_b
+        assert 'id="asTakeoverConfirmBtn"' in html_b
+        with dev_b.session_transaction() as sb:
+            pt = sb.get("pending_takeover")
+            assert isinstance(pt, dict) and pt["role"] == role
+            tk_tok = pt["token"]
+            assert float(pt["unlock_at"]) > time.time()
+
+        # 4) Early takeover confirmation BEFORE 2 minutes is strictly rejected server-side
+        r_early = dev_b.post(
+            "/auth/session-takeover",
+            data={"csrf_token": csrf_b, "takeover_token": tk_tok, "takeover_action": "confirm", "client_tab_id": "tab_B"},
+            follow_redirects=False,
+        )
+        assert r_early.status_code == 302
+        with dev_b.session_transaction() as sb:
+            assert sb.get("pending_takeover") is not None, f"{role} early takeover should stay blocked"
+            assert not sb.get(f"{role}_session_token"), f"{role} should not be logged in before 2 minutes"
+
+        # 5) After 2 minutes elapse (unlock_at <= now), Device B confirms and signs in cleanly
+        with dev_b.session_transaction() as sb:
+            sb["pending_takeover"] = {**sb["pending_takeover"], "unlock_at": time.time() - 2.0}
+        r_ok = dev_b.post(
+            "/auth/session-takeover",
+            data={"csrf_token": csrf_b, "takeover_token": tk_tok, "takeover_action": "confirm", "client_tab_id": "tab_B"},
+            follow_redirects=False,
+        )
+        assert r_ok.status_code == 302
+        with dev_b.session_transaction() as sb:
+            assert sb.get(f"{role}_session_token"), f"{role} Device B should now be signed in"
+            assert sb.get(f"{role}_tab_id") == "tab_B"
+
+        # 6) Device A is now kicked out cleanly on its next request
+        r_kick = dev_a.get(dash_path, follow_redirects=False)
+        assert r_kick.status_code == 302
+
+        # 7) If Device B has been idle >= 120s, Device C can sign in IMMEDIATELY without countdown
+        with app.app_context():
+            conn = get_db_connection()
+            conn.execute(f"UPDATE {tbl} SET active_session_last_seen = ? WHERE username = ?", (time.time() - 130.0, uname))
+            conn.commit()
+            conn.close()
+        dev_c = app.test_client()
+        csrf_c = _get_csrf(dev_c, login_path)
+        payload_c = {"csrf_token": csrf_c, "username": uname, "password": pwd, "client_tab_id": "tab_C"}
+        if role != "developer":
+            payload_c["role"] = role
+        r_c = dev_c.post(login_path.split("?")[0], data=payload_c, follow_redirects=False)
+        assert r_c.status_code == 302
+        with dev_c.session_transaction() as sc:
+            assert sc.get("pending_takeover") is None
+            assert sc.get(f"{role}_session_token"), f"{role} Device C should sign in immediately after >=2m idle"
 
 
+def test_ten_minute_inactivity_logout_and_state_marks_attendance_persistence(app, login_as):
+    """Backend enforces 10-min inactivity logout, saves/restores forms, marks sheets, & attendance state, and strips secrets."""
+    import re
+    import time
+    from app.core.security import hash_password
 
+    with app.app_context():
+        conn = get_db_connection()
+        pw = hash_password("StatePass!2027")
+        conn.execute(
+            "INSERT INTO teachers (username, password_hash, full_name, subject, phone, status) VALUES ('state_tchr', ?, 'State Teacher', 'Physics', '9876503333', 'Active')",
+            (pw,),
+        )
+        conn.commit()
+        conn.close()
+
+    tc = login_as("teacher", "state_tchr", "StatePass!2027")
+    r_dash = tc.get("/teacher/dashboard")
+    assert r_dash.status_code == 200
+    m_csrf = re.search(r'<meta\s+name="csrf-token"\s+content="([^"]+)"', r_dash.data.decode("utf-8"))
+    assert m_csrf
+    csrf = m_csrf.group(1)
+
+    # 1) Save half-filled Exam Marks Sheet + standalone attendance remarks + attendance widget + forbidden secret fields
+    with tc.session_transaction() as sess:
+        old_act = time.time() - 300.0
+        sess["teacher_last_activity"] = old_act
+
+    marks_url = "/teacher/exams?exam_id=5&subject_id=12"
+    r_save = tc.post(
+        "/api/session/save-state",
+        headers={"X-CSRFToken": csrf},
+        json={
+            "role": "teacher",
+            "url": marks_url,
+            "path": marks_url,
+            "scroll_y": 420,
+            "auto_logout": True,
+            "forms": {
+                "act:save_marks:12:0": {
+                    "marks_101": "87.5",
+                    "remarks_101": "Great diagram",
+                    "marks_102": "74",
+                    "csrf_token": "MUST_BE_STRIPPED",
+                    "password": "MUST_BE_STRIPPED",
+                    "otp_code": "123456",
+                }
+            },
+            "standalone": {
+                "t_att_rem:101": "Arrived 5 min late",
+                "mfa_secret": "STRIP_ME",
+            },
+            "widgets": {
+                "attendance": {"tchr_stu:101": "Present", "tchr_stu:102": "Absent"},
+                "open_details": ["d:0"],
+            },
+        },
+    )
+    assert r_save.status_code == 200
+    assert r_save.get_json()["ok"] is True
+
+    # 2) Saving state MUST NOT extend the 10-minute inactivity timer
+    with tc.session_transaction() as sess:
+        assert abs(float(sess["teacher_last_activity"]) - old_act) < 2.0
+
+    # 3) Heartbeat with active=False reports true remaining seconds without extending
+    r_hb_idle = tc.post(
+        "/api/session/heartbeat",
+        headers={"X-CSRFToken": csrf},
+        json={"active": False, "role": "teacher"},
+    )
+    assert r_hb_idle.status_code == 200
+    hb_data = r_hb_idle.get_json()
+    assert hb_data["extended"] is False
+    assert 250 <= int(hb_data["remaining_seconds"]) <= 310
+
+    # 4) Simulate > 10 minutes (605s) browser inactivity -> backend auto-logs out
+    with tc.session_transaction() as sess:
+        sess["teacher_last_activity"] = time.time() - 605.0
+    r_exp = tc.get("/teacher/dashboard", follow_redirects=False)
+    assert r_exp.status_code == 302
+    assert "/login" in (r_exp.headers.get("Location") or "")
+    with tc.session_transaction() as sess:
+        assert not sess.get("teacher_id")
+
+    # 5) Re-login redirects straight back to the saved pre-timeout Exam Marks Sheet URL!
+    r_login_page = tc.get("/login?role=teacher")
+    m_lcsrf = re.search(r'name="csrf_token"\s+value="([^"]+)"', r_login_page.data.decode("utf-8"))
+    assert m_lcsrf
+    r_relog = tc.post(
+        "/login",
+        data={"csrf_token": m_lcsrf.group(1), "role": "teacher", "username": "state_tchr", "password": "StatePass!2027"},
+        follow_redirects=False,
+    )
+    assert r_relog.status_code == 302
+    assert r_relog.headers.get("Location") == marks_url
+
+    # 6) Restore-state returns half-filled marks, attendance remarks & widgets, with ALL secrets stripped
+    r_rest = tc.get(f"/api/session/restore-state?role=teacher&path={marks_url.replace('&', '%26')}")
+    assert r_rest.status_code == 200
+    rest = r_rest.get_json()
+    assert rest["ok"] is True
+    st = rest["state"]
+    assert st["scroll_y"] == 420
+    form_fields = st["forms"]["act:save_marks:12:0"]
+    assert form_fields["marks_101"] == "87.5"
+    assert form_fields["remarks_101"] == "Great diagram"
+    assert form_fields["marks_102"] == "74"
+    assert "password" not in form_fields
+    assert "csrf_token" not in form_fields
+    assert "otp_code" not in form_fields
+    assert st["standalone"]["t_att_rem:101"] == "Arrived 5 min late"
+    assert "mfa_secret" not in st["standalone"]
+    assert st["widgets"]["attendance"]["tchr_stu:101"] == "Present"
+    assert st["widgets"]["attendance"]["tchr_stu:102"] == "Absent"
+
+    # 7) Clear-state removes the draft cleanly after form submit or discard
+    r_dash2 = tc.get("/teacher/dashboard")
+    m_csrf2 = re.search(r'<meta\s+name="csrf-token"\s+content="([^"]+)"', r_dash2.data.decode("utf-8"))
+    assert m_csrf2
+    r_clr = tc.post(
+        "/api/session/clear-state",
+        headers={"X-CSRFToken": m_csrf2.group(1)},
+        json={"role": "teacher", "path": marks_url},
+    )
+    assert r_clr.status_code == 200
+    r_rest2 = tc.get(f"/api/session/restore-state?role=teacher&path={marks_url.replace('&', '%26')}")
+    assert r_rest2.status_code == 200
+    assert r_rest2.get_json()["state"] == {}

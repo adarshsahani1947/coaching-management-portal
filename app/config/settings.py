@@ -186,6 +186,7 @@ DEFAULT_INSTITUTE_CONFIG: Dict[str, Any] = {
     "CANDIDATE_RECEIPT_LAYOUT": "2",
     "AUTO_ARCHIVE_OFFICE_COPY": "true",
     "INACTIVITY_TIMEOUT_SEC": "600",
+    "OTHER_DEVICE_LOGIN_WAIT_SEC": "120",
     "ADMISSION_OPEN": "true",
     "TEACHER_REGISTRATION_OPEN": "true",
     "SUPPORT_EMAIL": "",
@@ -305,6 +306,11 @@ def _load_institute_cfg_raw(path: str, example_path: Optional[str] = None) -> Di
         cfg["INACTIVITY_TIMEOUT_SEC"] = max(60, int(cfg.get("INACTIVITY_TIMEOUT_SEC", 600)))
     except (TypeError, ValueError):
         cfg["INACTIVITY_TIMEOUT_SEC"] = 600
+
+    try:
+        cfg["OTHER_DEVICE_LOGIN_WAIT_SEC"] = max(0, min(600, int(cfg.get("OTHER_DEVICE_LOGIN_WAIT_SEC", 120))))
+    except (TypeError, ValueError):
+        cfg["OTHER_DEVICE_LOGIN_WAIT_SEC"] = 120
 
     try:
         cfg["PASS_PERCENTAGE"] = max(1.0, min(100.0, float(cfg.get("PASS_PERCENTAGE", 33))))

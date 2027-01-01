@@ -1013,7 +1013,75 @@
     if (btnEl) btnEl.textContent = show ? '🙈' : '👁️';
   }
 
-  /* ---- 7. Live Server Clock & Session Heartbeat ---- */
+  /* ---- 7. Per-Tab Identity, 2-Min Takeover Cooldown & 10-Min Session Heartbeat ---- */
+  function getOrCreateTabId() {
+    var tid = '';
+    try {
+      tid = sessionStorage.getItem('cmp_tab_id') || '';
+      if (!tid) {
+        if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+          tid = window.crypto.randomUUID().replace(/-/g, '').slice(0, 24);
+        } else {
+          tid = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+        }
+        sessionStorage.setItem('cmp_tab_id', tid);
+      }
+    } catch (e) {
+      tid = 't' + Date.now().toString(36);
+    }
+    return tid;
+  }
+
+  function initClientTabId() {
+    var tid = getOrCreateTabId();
+    document.querySelectorAll('input.as-client-tab-id').forEach(function (inp) {
+      if (!inp.value) inp.value = tid;
+    });
+  }
+
+  function initTakeoverCountdown() {
+    var box = document.querySelector('[data-takeover-countdown]');
+    if (!box) return;
+    var rem = parseInt(box.getAttribute('data-takeover-countdown') || '0', 10);
+    var timerEl = box.querySelector('[data-takeover-timer]');
+    var statusEl = box.querySelector('[data-takeover-status]');
+    var confirmBtn = document.getElementById('asTakeoverConfirmBtn');
+
+    function fmt(sec) {
+      var m = String(Math.floor(sec / 60)).padStart(2, '0');
+      var s = String(sec % 60).padStart(2, '0');
+      return m + ':' + s;
+    }
+
+    function render() {
+      if (timerEl) timerEl.textContent = fmt(rem);
+      if (rem > 0) {
+        if (confirmBtn) {
+          confirmBtn.disabled = true;
+          confirmBtn.textContent = '⏳ Wait ' + fmt(rem) + ' to Sign In';
+        }
+      } else {
+        box.classList.remove('as-alert-warning');
+        box.classList.add('as-alert-success');
+        if (statusEl) statusEl.textContent = '✅ Cooldown complete — you can sign in now:';
+        if (confirmBtn) {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = '✅ Confirm & Sign In Here';
+        }
+      }
+    }
+
+    render();
+    if (rem <= 0) return;
+    var iv = setInterval(function () {
+      rem = Math.max(0, rem - 1);
+      render();
+      if (rem <= 0) clearInterval(iv);
+    }, 1000);
+  }
+
+  var _savePageStateFn = null;
+
   function initClockAndSession() {
     var body = document.body;
     if (!body) return;
@@ -1033,23 +1101,98 @@
     }
 
     if (body.dataset.isLoggedIn !== '1') return;
-    var remaining = parseInt(body.dataset.remainingSec || '900', 10);
-    var timeoutSec = parseInt(body.dataset.timeoutSec || '900', 10);
+    var timeoutSec = parseInt(body.dataset.timeoutSec || '600', 10) || 600;
+    var remaining = parseInt(body.dataset.remainingSec || String(timeoutSec), 10);
+    if (isNaN(remaining) || remaining <= 0) remaining = timeoutSec;
+    var activeRole = (body.dataset.activeRole || '').trim();
     var pill = document.getElementById('asSessionPill');
     var cdEl = document.getElementById('asSessionCountdown');
     var hbUrl = body.dataset.heartbeatUrl || '/api/session/heartbeat';
     var logoutUrl = body.dataset.logoutUrl || '/logout?reason=timeout';
     var lastActivity = Date.now();
     var lastBeat = Date.now();
+    var warnedAt60 = false;
+    var loggingOut = false;
 
     function markActive() {
       lastActivity = Date.now();
+      if (remaining < timeoutSec) warnedAt60 = false;
     }
-    ['click', 'keydown', 'mousemove', 'touchstart'].forEach(function (ev) {
+    ['click', 'keydown', 'input', 'change', 'touchstart', 'scroll'].forEach(function (ev) {
       document.addEventListener(ev, markActive, { passive: true });
     });
 
+    function buildTimeoutRedirect() {
+      var curPath = (window.location.pathname || '/') + (window.location.search || '');
+      var sep = logoutUrl.indexOf('?') === -1 ? '?' : '&';
+      return logoutUrl + sep + 'next=' + encodeURIComponent(curPath);
+    }
+
+    function triggerSafeAutoLogout(redirectOverride) {
+      if (loggingOut) return;
+      loggingOut = true;
+      try {
+        document.dispatchEvent(new CustomEvent('cmp:before-auto-logout'));
+      } catch (e) {}
+      // Blur focused input so attendance/inline blur auto-savers flush immediately
+      try {
+        var ae = document.activeElement;
+        if (ae && typeof ae.blur === 'function' && /^(INPUT|TEXTAREA|SELECT)$/i.test(ae.tagName)) {
+          ae.blur();
+        }
+      } catch (e) {}
+      var target = redirectOverride || buildTimeoutRedirect();
+      var savePromise = (typeof _savePageStateFn === 'function')
+        ? _savePageStateFn({ autoLogout: true, keepalive: true })
+        : Promise.resolve();
+      Promise.race([
+        savePromise,
+        new Promise(function (resolve) { setTimeout(resolve, 650); })
+      ]).finally(function () {
+        window.location.href = target;
+      });
+    }
+
+    function sendHeartbeat() {
+      if (loggingOut) return;
+      lastBeat = Date.now();
+      var isActive = (Date.now() - lastActivity) < 55000;
+      var headers = { 'Content-Type': 'application/json' };
+      var csrf = getCsrfToken();
+      if (csrf) headers['X-CSRFToken'] = csrf;
+      fetch(hbUrl, {
+        method: 'POST',
+        headers: headers,
+        credentials: 'same-origin',
+        body: JSON.stringify({ active: isActive, role: activeRole })
+      })
+        .then(function (r) {
+          if (r.status === 401) {
+            return r.json().catch(function () { return {}; }).then(function (d) {
+              var loginTarget = activeRole === 'developer'
+                ? '/developer/login'
+                : ('/login' + (activeRole ? ('?role=' + encodeURIComponent(activeRole)) : ''));
+              triggerSafeAutoLogout(d && d.kicked_out ? loginTarget : buildTimeoutRedirect());
+              return null;
+            });
+          }
+          return r.ok ? r.json() : null;
+        })
+        .then(function (d) {
+          if (!d) return;
+          if (typeof d.remaining_seconds === 'number') {
+            remaining = Math.max(0, Math.floor(d.remaining_seconds));
+          } else if (typeof d.remaining_sec === 'number') {
+            remaining = Math.max(0, Math.floor(d.remaining_sec));
+          } else if (d.ok && isActive) {
+            remaining = timeoutSec;
+          }
+        })
+        .catch(function () {});
+    }
+
     setInterval(function () {
+      if (loggingOut) return;
       remaining = Math.max(0, remaining - 1);
       if (cdEl) {
         var m = String(Math.floor(remaining / 60)).padStart(2, '0');
@@ -1059,17 +1202,18 @@
       if (pill) {
         pill.classList.toggle('is-warn', remaining <= 120);
       }
-      if (Date.now() - lastActivity < 60000 && Date.now() - lastBeat >= 120000) {
-        lastBeat = Date.now();
-        fetch(hbUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-          .then(function (r) { return r.ok ? r.json() : null; })
-          .then(function (d) {
-            if (d && typeof d.remaining_sec === 'number') remaining = d.remaining_sec;
-            else if (d && d.ok) remaining = timeoutSec;
-          }).catch(function () {});
+      if (remaining === 60 && !warnedAt60) {
+        warnedAt60 = true;
+        if (typeof _savePageStateFn === 'function') {
+          _savePageStateFn({ autoLogout: true, keepalive: false });
+        }
+        toast('⏳ 1 minute until auto-logout. Your page & unsaved edits have been backed up.', 'warning');
       }
-      if (remaining === 0) {
-        window.location.href = logoutUrl;
+      if (Date.now() - lastBeat >= 60000) {
+        sendHeartbeat();
+      }
+      if (remaining <= 1) {
+        triggerSafeAutoLogout();
       }
     }, 1000);
   }
@@ -1477,12 +1621,14 @@
       var ct = localStorage.getItem('as_contrast');
       if (ct === 'high') document.documentElement.setAttribute('data-a11y-contrast', 'high');
     } catch (e) {}
+    initClientTabId();
+    initTakeoverCountdown();
     initDelegation();
     initUserThemePicker();
     initSubjectPickers();
     initLockoutCountdowns();
     initSubmitLocks();
-    // Auto-save form drafts safely (excludes passwords, hidden, file & CSRF fields)
+    // Universal page, form, marks-sheet & attendance draft persistence (strips sensitive fields)
     initFormAutosave();
     initClockAndSession();
     initCmdPalette();
@@ -1490,46 +1636,579 @@
   });
 
   function initFormAutosave() {
-    document.querySelectorAll('form[data-autosave-key]').forEach(function (form) {
-      var key = 'cmp_draft_' + (form.getAttribute('data-autosave-key') || '').trim();
-      if (!key || key === 'cmp_draft_') return;
-      var skipTypes = { password: 1, hidden: 1, file: 1, submit: 1, button: 1, reset: 1 };
-      function saveDraft() {
-        try {
-          var data = {};
-          form.querySelectorAll('input, select, textarea').forEach(function (el) {
-            if (!el.name || el.name === 'csrf_token') return;
-            var t = (el.type || '').toLowerCase();
-            if (skipTypes[t]) return;
-            if (t === 'checkbox' || t === 'radio') {
-              if (el.checked) data[el.name] = el.value;
-            } else {
-              data[el.name] = el.value;
-            }
-          });
-          localStorage.setItem(key, JSON.stringify(data));
-        } catch (e) {}
-      }
-      try {
-        var raw = localStorage.getItem(key);
-        if (raw) {
-          var saved = JSON.parse(raw);
-          if (saved && typeof saved === 'object') {
-            Object.keys(saved).forEach(function (name) {
-              if (name === 'csrf_token') return;
-              var el = form.querySelector('[name="' + name.replace(/"/g, '') + '"]');
-              if (!el || skipTypes[(el.type || '').toLowerCase()]) return;
-              if (!el.value) el.value = saved[name];
+    var SENSITIVE_RE = /(pass(word|wd)?|otp|mfa|totp|csrf|secret|token|pin|cvv|auth_code|recovery|master_key)/i;
+    var SKIP_TYPES = { password: 1, hidden: 1, file: 1, submit: 1, button: 1, reset: 1, image: 1 };
+
+    // 1. Legacy guest/explicit form[data-autosave-key] support when not logged in
+    var body = document.body;
+    if (!body || body.dataset.isLoggedIn !== '1') {
+      document.querySelectorAll('form[data-autosave-key]').forEach(function (form) {
+        var key = 'cmp_draft_' + (form.getAttribute('data-autosave-key') || '').trim();
+        if (!key || key === 'cmp_draft_') return;
+        function saveDraft() {
+          try {
+            var data = {};
+            form.querySelectorAll('input, select, textarea').forEach(function (el) {
+              if (!el.name || SENSITIVE_RE.test(el.name)) return;
+              var t = (el.type || '').toLowerCase();
+              if (SKIP_TYPES[t]) return;
+              if (t === 'checkbox' || t === 'radio') {
+                if (el.checked) data[el.name] = el.value;
+              } else {
+                data[el.name] = el.value;
+              }
             });
+            localStorage.setItem(key, JSON.stringify(data));
+          } catch (e) {}
+        }
+        try {
+          var raw = localStorage.getItem(key);
+          if (raw) {
+            var saved = JSON.parse(raw);
+            if (saved && typeof saved === 'object') {
+              Object.keys(saved).forEach(function (name) {
+                if (SENSITIVE_RE.test(name)) return;
+                var el = form.querySelector('[name="' + name.replace(/"/g, '') + '"]');
+                if (!el || SKIP_TYPES[(el.type || '').toLowerCase()]) return;
+                if (!el.value) el.value = saved[name];
+              });
+            }
           }
+        } catch (e) {}
+        form.addEventListener('input', saveDraft);
+        form.addEventListener('change', saveDraft);
+        form.addEventListener('submit', function () {
+          try { localStorage.removeItem(key); } catch (e) {}
+        });
+      });
+      return;
+    }
+
+    // 2. Universal Authenticated Page, Form, Marks Sheet & Attendance State Persistence
+    var activeRole = (body.dataset.activeRole || '').trim();
+    var activeUid = (body.dataset.activeUserId || '0').trim();
+    var saveUrl = body.dataset.saveStateUrl || '/api/session/save-state';
+    var restoreUrl = body.dataset.restoreStateUrl || '/api/session/restore-state';
+    var clearUrl = body.dataset.clearStateUrl || '/api/session/clear-state';
+
+    function getCanonicalPageKey() {
+      var p = (window.location.pathname || '/').replace(/\/{2,}/g, '/');
+      var qs = (window.location.search || '').replace(/^\?/, '');
+      if (!qs) return p;
+      var kept = [];
+      qs.split('&').forEach(function (seg) {
+        if (!seg) return;
+        var k = seg.split('=')[0].trim().toLowerCase();
+        if (!k || SENSITIVE_RE.test(k) || k === 'msg' || k === 'flash' || k === 'reason' || k === 'next') return;
+        kept.push(seg);
+      });
+      kept.sort();
+      return kept.length ? (p + '?' + kept.join('&')) : p;
+    }
+
+    var pageKey = getCanonicalPageKey();
+    var fullUrl = (window.location.pathname || '/') + (window.location.search || '');
+    var lsKey = 'cmp_state:' + activeRole + ':' + activeUid + ':' + pageKey;
+    var dirty = false;
+    var debounceTimer = null;
+    var isRestoring = false;
+
+    function isTrackableForm(form) {
+      if (!form || form.hasAttribute('data-no-autosave')) return false;
+      var method = (form.getAttribute('method') || 'GET').toUpperCase();
+      if (method !== 'POST' && !form.hasAttribute('data-autosave-key')) return false;
+      var act = (form.getAttribute('action') || '').toLowerCase();
+      if (act.indexOf('/logout') !== -1 || act.indexOf('/login') !== -1 || act.indexOf('/auth/') !== -1) return false;
+      if (form.hasAttribute('data-confirm-danger') && form.querySelectorAll('input:not([type="hidden"]), textarea, select').length === 0) return false;
+      return true;
+    }
+
+    function getFormKey(form, idx) {
+      var explicit = (form.getAttribute('data-autosave-key') || '').trim();
+      if (explicit) return 'k:' + explicit;
+      if (form.id) return 'id:' + form.id;
+      var actInput = form.querySelector('input[name="action"]');
+      var subInput = form.querySelector('input[name="subject_id"]');
+      if (actInput && actInput.value) {
+        return 'act:' + actInput.value + (subInput && subInput.value ? (':' + subInput.value) : '') + ':' + idx;
+      }
+      return 'f:' + idx;
+    }
+
+    function getStandaloneKey(el, idx) {
+      if (el.id) return 'id:' + el.id;
+      var remSid = el.getAttribute('data-rem-sid');
+      if (remSid) return 'att_rem:' + remSid;
+      var tremSid = el.getAttribute('data-trem');
+      if (tremSid) return 't_att_rem:' + tremSid;
+      if (el.name) return 'name:' + el.name + ':' + idx;
+      return 'el:' + (el.tagName || 'INP').toLowerCase() + ':' + idx;
+    }
+
+    function isFieldSensitive(el) {
+      if (!el) return true;
+      var t = (el.type || '').toLowerCase();
+      if (SKIP_TYPES[t]) return true;
+      var nm = (el.name || el.id || '').trim();
+      if (nm && SENSITIVE_RE.test(nm)) return true;
+      if (el.hasAttribute('data-no-autosave') || el.closest('[data-no-autosave]')) return true;
+      if (el.closest('#cmpCmdPaletteModal')) return true;
+      return false;
+    }
+
+    function isControlModifiedFromDefault(el) {
+      var tag = (el.tagName || '').toUpperCase();
+      var t = (el.type || '').toLowerCase();
+      if (tag === 'INPUT' && (t === 'checkbox' || t === 'radio')) {
+        return el.checked !== el.defaultChecked;
+      }
+      if (tag === 'SELECT') {
+        for (var i = 0; i < el.options.length; i++) {
+          if (el.options[i].selected !== el.options[i].defaultSelected) return true;
+        }
+        return false;
+      }
+      if (tag === 'INPUT' || tag === 'TEXTAREA') {
+        return String(el.value || '') !== String(el.defaultValue || '');
+      }
+      if (el.isContentEditable) {
+        var orig = el.getAttribute('data-cmp-init-text');
+        return orig !== null && (el.textContent || '') !== orig;
+      }
+      return false;
+    }
+
+    // Snapshot initial text for contenteditable nodes
+    document.querySelectorAll('[contenteditable="true"]').forEach(function (el) {
+      if (!el.hasAttribute('data-cmp-init-text')) {
+        el.setAttribute('data-cmp-init-text', el.textContent || '');
+      }
+    });
+
+    function collectFormsData() {
+      var formsMap = {};
+      var allForms = Array.prototype.slice.call(document.querySelectorAll('form'));
+      allForms.forEach(function (form, idx) {
+        if (!isTrackableForm(form)) return;
+        var fKey = getFormKey(form, idx);
+        var fields = {};
+        var groupedNames = {};
+        var controls = Array.prototype.slice.call(form.querySelectorAll('input, select, textarea'));
+        controls.forEach(function (el) {
+          if (el.disabled || !el.name || isFieldSensitive(el)) return;
+          groupedNames[el.name] = (groupedNames[el.name] || 0) + 1;
+        });
+
+        var handledMulti = {};
+        controls.forEach(function (el) {
+          if (el.disabled || !el.name || isFieldSensitive(el)) return;
+          var t = (el.type || '').toLowerCase();
+          var nm = el.name;
+          if (t === 'checkbox') {
+            if (groupedNames[nm] > 1 || nm.slice(-2) === '[]') {
+              if (handledMulti[nm]) return;
+              handledMulti[nm] = true;
+              var boxes = Array.prototype.slice.call(form.querySelectorAll('input[type="checkbox"]')).filter(function (b) { return b.name === nm && !b.disabled; });
+              var anyChanged = boxes.some(function (b) { return b.checked !== b.defaultChecked; });
+              if (anyChanged) {
+                fields[nm] = boxes.filter(function (b) { return b.checked; }).map(function (b) { return b.value; });
+              }
+            } else if (el.checked !== el.defaultChecked) {
+              fields[nm] = !!el.checked;
+            }
+          } else if (t === 'radio') {
+            if (handledMulti[nm]) return;
+            handledMulti[nm] = true;
+            var radios = Array.prototype.slice.call(form.querySelectorAll('input[type="radio"]')).filter(function (r) { return r.name === nm && !r.disabled; });
+            var anyRChanged = radios.some(function (r) { return r.checked !== r.defaultChecked; });
+            if (anyRChanged) {
+              var checked = radios.find(function (r) { return r.checked; });
+              if (checked) fields[nm] = checked.value;
+            }
+          } else if (el.tagName === 'SELECT' && el.multiple) {
+            if (isControlModifiedFromDefault(el)) {
+              fields[nm] = Array.prototype.slice.call(el.options).filter(function (o) { return o.selected; }).map(function (o) { return o.value; });
+            }
+          } else if (isControlModifiedFromDefault(el)) {
+            fields[nm] = el.value;
+          }
+        });
+        if (Object.keys(fields).length > 0) {
+          formsMap[fKey] = fields;
+        }
+      });
+      return formsMap;
+    }
+
+    function collectStandaloneData() {
+      var out = {};
+      var idx = 0;
+      document.querySelectorAll('input, select, textarea, [contenteditable="true"]').forEach(function (el) {
+        if (el.disabled || isFieldSensitive(el)) return;
+        var parentForm = el.closest('form');
+        if (parentForm && isTrackableForm(parentForm)) return;
+        if (parentForm && (parentForm.getAttribute('method') || 'GET').toUpperCase() === 'GET') return;
+        var key = getStandaloneKey(el, idx++);
+        if (!isControlModifiedFromDefault(el)) return;
+        var t = (el.type || '').toLowerCase();
+        if (t === 'checkbox') {
+          out[key] = !!el.checked;
+        } else if (t === 'radio') {
+          if (el.checked) out[key] = el.value;
+        } else if (el.isContentEditable) {
+          out[key] = el.textContent || '';
+        } else {
+          out[key] = el.value;
+        }
+      });
+      return out;
+    }
+
+    function collectWidgetsData() {
+      var widgets = {};
+      // Capture active attendance buttons (Admin student, Teacher student, Admin faculty)
+      var att = {};
+      document.querySelectorAll('.as-att-btn.is-active[data-att-sid]').forEach(function (b) {
+        att['adm_stu:' + b.getAttribute('data-att-sid')] = b.getAttribute('data-att-st') || '';
+      });
+      document.querySelectorAll('.as-att-btn.is-active[data-tsid]').forEach(function (b) {
+        att['tchr_stu:' + b.getAttribute('data-tsid')] = b.getAttribute('data-tst') || '';
+      });
+      document.querySelectorAll('.as-att-btn.is-active[data-fac-mark-id]').forEach(function (b) {
+        att['adm_fac:' + b.getAttribute('data-fac-mark-id')] = b.getAttribute('data-fac-mark-status') || '';
+      });
+      if (Object.keys(att).length > 0) widgets.attendance = att;
+
+      var openDetails = [];
+      document.querySelectorAll('details').forEach(function (d, i) {
+        if (d.open) openDetails.push(d.id || ('d:' + i));
+      });
+      if (openDetails.length > 0) widgets.open_details = openDetails;
+      return widgets;
+    }
+
+    function buildSnapshot(autoLogoutFlag) {
+      var forms = collectFormsData();
+      var standalone = collectStandaloneData();
+      var widgets = collectWidgetsData();
+      return {
+        url: fullUrl,
+        path: pageKey,
+        role: activeRole,
+        scroll_y: Math.max(0, Math.round(window.scrollY || document.documentElement.scrollTop || 0)),
+        auto_logout: !!autoLogoutFlag,
+        saved_at: Date.now() / 1000,
+        forms: forms,
+        standalone: standalone,
+        widgets: widgets
+      };
+    }
+
+    function hasDraftEdits(snap) {
+      if (!snap || typeof snap !== 'object') return false;
+      var hasForms = snap.forms && Object.keys(snap.forms).length > 0;
+      var hasStandalone = snap.standalone && Object.keys(snap.standalone).length > 0;
+      return !!(hasForms || hasStandalone);
+    }
+
+    function saveLocalSnapshot(snap) {
+      try {
+        if (hasDraftEdits(snap) || snap.auto_logout) {
+          localStorage.setItem(lsKey, JSON.stringify(snap));
+        } else {
+          localStorage.removeItem(lsKey);
         }
       } catch (e) {}
-      form.addEventListener('input', saveDraft);
-      form.addEventListener('change', saveDraft);
-      form.addEventListener('submit', function () {
-        try { localStorage.removeItem(key); } catch (e) {}
-      });
+    }
+
+    function syncServerSnapshot(opts) {
+      opts = opts || {};
+      var snap = buildSnapshot(!!opts.autoLogout);
+      saveLocalSnapshot(snap);
+      if (!hasDraftEdits(snap) && !opts.autoLogout) {
+        return Promise.resolve();
+      }
+      var headers = { 'Content-Type': 'application/json' };
+      var csrf = getCsrfToken();
+      if (csrf) headers['X-CSRFToken'] = csrf;
+      dirty = false;
+      return fetch(saveUrl, {
+        method: 'POST',
+        headers: headers,
+        credentials: 'same-origin',
+        keepalive: !!opts.keepalive,
+        body: JSON.stringify(snap)
+      }).catch(function () {});
+    }
+
+    _savePageStateFn = syncServerSnapshot;
+
+    function clearDraftState(keepalive) {
+      dirty = false;
+      try { localStorage.removeItem(lsKey); } catch (e) {}
+      var headers = { 'Content-Type': 'application/json' };
+      var csrf = getCsrfToken();
+      if (csrf) headers['X-CSRFToken'] = csrf;
+      return fetch(clearUrl, {
+        method: 'POST',
+        headers: headers,
+        credentials: 'same-origin',
+        keepalive: !!keepalive,
+        body: JSON.stringify({ path: pageKey, role: activeRole })
+      }).catch(function () {});
+    }
+
+    function scheduleSave() {
+      if (isRestoring) return;
+      dirty = true;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(function () {
+        saveLocalSnapshot(buildSnapshot(false));
+      }, 600);
+    }
+
+    // Track edits on ALL forms, standalone inputs, contenteditable, and attendance buttons
+    document.addEventListener('input', function (ev) {
+      var t = ev.target;
+      if (!t || isFieldSensitive(t)) return;
+      scheduleSave();
+    }, true);
+
+    document.addEventListener('change', function (ev) {
+      var t = ev.target;
+      if (!t || isFieldSensitive(t)) return;
+      scheduleSave();
+    }, true);
+
+    document.addEventListener('click', function (ev) {
+      var attBtn = ev.target && ev.target.closest ? ev.target.closest('.as-att-btn') : null;
+      if (attBtn) {
+        setTimeout(scheduleSave, 120);
+      }
+    }, true);
+
+    // Clear saved draft automatically when user submits a tracked POST form
+    document.addEventListener('submit', function (ev) {
+      var form = ev.target;
+      if (form && form.tagName === 'FORM' && isTrackableForm(form)) {
+        clearDraftState(true);
+      }
+    }, true);
+
+    // Periodic server sync if dirty (does NOT extend 10-min inactivity timer)
+    setInterval(function () {
+      if (dirty) syncServerSnapshot({ autoLogout: false, keepalive: false });
+    }, 25000);
+
+    // Save state cleanly on tab hide / unload if dirty
+    window.addEventListener('pagehide', function () {
+      if (dirty) syncServerSnapshot({ autoLogout: false, keepalive: true });
     });
+
+    function showRestoreBanner(restoredCount) {
+      if (document.getElementById('cmpDraftRestoreBanner')) return;
+      var host = document.querySelector('main, .cmp-main, .as-main, .cmp-content') || document.body;
+      if (!host) return;
+      var bar = document.createElement('div');
+      bar.id = 'cmpDraftRestoreBanner';
+      bar.className = 'as-alert as-alert-info';
+      bar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:0 0 14px;padding:10px 14px;border-radius:10px;';
+      bar.innerHTML =
+        '<span>💾 <strong>Unsaved work restored</strong> (' + escapeHtml(String(restoredCount)) + ' field' + (restoredCount === 1 ? '' : 's') + ' recovered automatically). Review and save when ready.</span>' +
+        '<span style="display:flex;gap:8px;flex-wrap:wrap;">' +
+          '<button type="button" class="as-btn as-btn-primary as-btn-sm" data-cmp-keep-draft="1">Keep Editing</button>' +
+          '<button type="button" class="as-btn as-btn-outline as-btn-sm" data-cmp-discard-draft="1">Discard Draft</button>' +
+        '</span>';
+      host.insertBefore(bar, host.firstChild);
+      var keepBtn = bar.querySelector('[data-cmp-keep-draft]');
+      var discBtn = bar.querySelector('[data-cmp-discard-draft]');
+      if (keepBtn) keepBtn.addEventListener('click', function () { bar.remove(); });
+      if (discBtn) {
+        discBtn.addEventListener('click', function () {
+          clearDraftState(false).finally(function () { window.location.reload(); });
+        });
+      }
+    }
+
+    function applySnapshot(snap) {
+      if (!snap || typeof snap !== 'object') return;
+      // Ignore drafts older than 24 hours
+      if (snap.saved_at && ((Date.now() / 1000) - Number(snap.saved_at)) > 86400) return;
+
+      isRestoring = true;
+      var restoredCount = 0;
+      try {
+        // 1. Restore forms (marks sheets, fee updates, admissions, etc.)
+        if (snap.forms && typeof snap.forms === 'object') {
+          var allForms = Array.prototype.slice.call(document.querySelectorAll('form'));
+          allForms.forEach(function (form, idx) {
+            if (!isTrackableForm(form)) return;
+            var fKey = getFormKey(form, idx);
+            var fields = snap.forms[fKey];
+            if (!fields || typeof fields !== 'object') return;
+            Object.keys(fields).forEach(function (nm) {
+              if (SENSITIVE_RE.test(nm)) return;
+              var val = fields[nm];
+              var matches = Array.prototype.slice.call(form.querySelectorAll('input, select, textarea')).filter(function (el) {
+                return el.name === nm && !el.disabled && !isFieldSensitive(el);
+              });
+              if (!matches.length) return;
+              var first = matches[0];
+              var t = (first.type || '').toLowerCase();
+              if (t === 'checkbox') {
+                if (Array.isArray(val)) {
+                  var setMap = {};
+                  val.forEach(function (v) { setMap[String(v)] = true; });
+                  matches.forEach(function (b) {
+                    var should = !!setMap[String(b.value)];
+                    if (b.checked !== should) {
+                      b.checked = should;
+                      b.dispatchEvent(new Event('change', { bubbles: true }));
+                      restoredCount++;
+                    }
+                  });
+                } else {
+                  var wantBool = !!val;
+                  if (first.checked !== wantBool) {
+                    first.checked = wantBool;
+                    first.dispatchEvent(new Event('change', { bubbles: true }));
+                    restoredCount++;
+                  }
+                }
+              } else if (t === 'radio') {
+                matches.forEach(function (r) {
+                  if (String(r.value) === String(val) && !r.checked) {
+                    r.checked = true;
+                    r.dispatchEvent(new Event('change', { bubbles: true }));
+                    restoredCount++;
+                  }
+                });
+              } else if (first.tagName === 'SELECT' && first.multiple && Array.isArray(val)) {
+                var sMap = {};
+                val.forEach(function (v) { sMap[String(v)] = true; });
+                Array.prototype.slice.call(first.options).forEach(function (o) { o.selected = !!sMap[String(o.value)]; });
+                first.dispatchEvent(new Event('change', { bubbles: true }));
+                restoredCount++;
+              } else {
+                var strVal = String(val);
+                if (String(first.value) !== strVal) {
+                  first.value = strVal;
+                  first.dispatchEvent(new Event('input', { bubbles: true }));
+                  first.dispatchEvent(new Event('change', { bubbles: true }));
+                  restoredCount++;
+                }
+              }
+            });
+          });
+        }
+
+        // 2. Restore standalone controls (attendance remarks, inline editors, contenteditable)
+        if (snap.standalone && typeof snap.standalone === 'object') {
+          var sIdx = 0;
+          document.querySelectorAll('input, select, textarea, [contenteditable="true"]').forEach(function (el) {
+            if (el.disabled || isFieldSensitive(el)) return;
+            var parentForm = el.closest('form');
+            if (parentForm && isTrackableForm(parentForm)) return;
+            if (parentForm && (parentForm.getAttribute('method') || 'GET').toUpperCase() === 'GET') return;
+            var key = getStandaloneKey(el, sIdx++);
+            if (!Object.prototype.hasOwnProperty.call(snap.standalone, key)) return;
+            var val = snap.standalone[key];
+            var t = (el.type || '').toLowerCase();
+            if (t === 'checkbox') {
+              if (el.checked !== !!val) {
+                el.checked = !!val;
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+                restoredCount++;
+              }
+            } else if (el.isContentEditable) {
+              if ((el.textContent || '') !== String(val)) {
+                el.textContent = String(val);
+                restoredCount++;
+              }
+            } else if (String(el.value) !== String(val)) {
+              el.value = String(val);
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              restoredCount++;
+            }
+          });
+        }
+
+        // 3. Restore attendance button states if any row came back unmarked on reload
+        if (snap.widgets && snap.widgets.attendance && typeof snap.widgets.attendance === 'object') {
+          var attMap = snap.widgets.attendance;
+          Object.keys(attMap).forEach(function (k) {
+            var st = String(attMap[k] || '');
+            if (!st) return;
+            var parts = k.split(':');
+            if (parts.length !== 2) return;
+            var kind = parts[0];
+            var idVal = parts[1].replace(/[^0-9]/g, '');
+            if (!idVal) return;
+            var grp = null;
+            var targetBtn = null;
+            if (kind === 'adm_stu') {
+              grp = document.querySelector('[data-row-sid="' + idVal + '"]');
+              targetBtn = grp && grp.querySelector('.as-att-btn[data-att-st="' + st + '"]');
+            } else if (kind === 'tchr_stu') {
+              grp = document.querySelector('[data-t-row="' + idVal + '"]');
+              targetBtn = grp && grp.querySelector('.as-att-btn[data-tst="' + st + '"]');
+            } else if (kind === 'adm_fac') {
+              grp = document.querySelector('[data-f-row="' + idVal + '"]');
+              targetBtn = grp && grp.querySelector('.as-att-btn[data-fac-mark-status="' + st + '"]');
+            }
+            if (grp && targetBtn && !grp.querySelector('.as-att-btn.is-active')) {
+              targetBtn.click();
+              restoredCount++;
+            }
+          });
+        }
+
+        // 4. Restore open <details> & scroll offset
+        if (snap.widgets && Array.isArray(snap.widgets.open_details)) {
+          var dSet = {};
+          snap.widgets.open_details.forEach(function (x) { dSet[String(x)] = true; });
+          document.querySelectorAll('details').forEach(function (d, i) {
+            if (dSet[d.id || ('d:' + i)]) d.open = true;
+          });
+        }
+        if (snap.auto_logout && typeof snap.scroll_y === 'number' && snap.scroll_y > 40) {
+          setTimeout(function () { window.scrollTo({ top: snap.scroll_y, behavior: 'auto' }); }, 80);
+        }
+      } finally {
+        isRestoring = false;
+      }
+
+      if (restoredCount > 0) {
+        dirty = true;
+        showRestoreBanner(restoredCount);
+      }
+    }
+
+    // Load freshest draft from localStorage + backend /api/session/restore-state
+    var localSnap = null;
+    try {
+      var rawLs = localStorage.getItem(lsKey);
+      if (rawLs) localSnap = JSON.parse(rawLs);
+    } catch (e) { localSnap = null; }
+
+    fetch(restoreUrl + '?path=' + encodeURIComponent(pageKey) + '&role=' + encodeURIComponent(activeRole), {
+      method: 'GET',
+      credentials: 'same-origin'
+    })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        var srvSnap = (d && d.ok && d.state && typeof d.state === 'object' && Object.keys(d.state).length > 0) ? d.state : null;
+        var chosen = null;
+        var lsTs = localSnap && Number(localSnap.saved_at || 0) || 0;
+        var srvTs = srvSnap && Number(srvSnap.saved_at || 0) || 0;
+        if (srvSnap && (!localSnap || srvTs >= lsTs)) chosen = srvSnap;
+        else if (localSnap) chosen = localSnap;
+        if (chosen) applySnapshot(chosen);
+      })
+      .catch(function () {
+        if (localSnap) applySnapshot(localSnap);
+      });
   }
 
   /* ---- 10. Global Ctrl+K / Cmd+K Quick Command Palette ---- */

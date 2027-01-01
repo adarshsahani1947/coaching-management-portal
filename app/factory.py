@@ -251,26 +251,43 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
         except (TypeError, ValueError):
             last_f = now_ts
 
+        _non_sliding_eps = {
+            "public.session_clock",
+            "public.session_heartbeat",
+            "public.session_save_state",
+            "public.session_restore_state",
+            "public.session_clear_state",
+        }
         if (now_ts - last_f) > timeout_sec:
             if uid and tbl:
                 clear_web_db_token(tbl, uid)
             clear_web_role_session(role)
-            msg = f"Signed out automatically after {timeout_sec // 60} minutes of browser inactivity."
+            if request.method == "GET" and not is_api_request():
+                resume_path = request.full_path.rstrip("?") if request.query_string else request.path
+                if is_safe_redirect(resume_path) and not resume_path.startswith(("/login", "/logout", "/developer/login")):
+                    session["post_login_resume_url"] = resume_path
+            msg = f"Signed out automatically after {timeout_sec // 60} minutes of browser inactivity. Your saved state will be restored on sign-in."
             if is_api_request():
                 return jsonify({"ok": False, "session_expired": True, "error": msg}), 401
             flash(msg, "warning")
-            return redirect(url_for("public.portal_home"))
+            if role == "developer":
+                return redirect(url_for("developer.developer_login"))
+            return redirect(url_for("public.portal_home", role=role))
 
         # Authoritative server-side session lifecycle check (never relies on browser close)
         sid = str(session.get(f"{role}_sid") or "")
         if sid and uid and tbl:
             from app.core.sessions import validate_and_touch_server_session
-            slide = request.endpoint not in ("public.session_clock", "public.session_heartbeat")
+            slide = request.endpoint not in _non_sliding_eps
             s_ok, s_reason, _s_rem = validate_and_touch_server_session(
                 sid, role, int(uid), idle_timeout_sec=timeout_sec, slide=slide, now_ts=now_ts
             )
             if not s_ok:
                 clear_web_role_session(role)
+                if request.method == "GET" and not is_api_request() and s_reason == "expired":
+                    resume_path = request.full_path.rstrip("?") if request.query_string else request.path
+                    if is_safe_redirect(resume_path) and not resume_path.startswith(("/login", "/logout", "/developer/login")):
+                        session["post_login_resume_url"] = resume_path
                 msg = (
                     "Your account has been disabled. Please contact Administration."
                     if s_reason == "account_disabled"
@@ -279,7 +296,9 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                 if is_api_request():
                     return jsonify({"ok": False, "session_expired": True, "reason": s_reason, "error": msg}), 401
                 flash(msg, "warning")
-                return redirect(url_for("public.portal_home"))
+                if role == "developer":
+                    return redirect(url_for("developer.developer_login"))
+                return redirect(url_for("public.portal_home", role=role))
 
         # Enforce time-limited, revocable Developer Principal Bridge grants on every request
         if role == "admin" and session.get("emergency_grant_uid"):
@@ -330,7 +349,9 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                     if is_api_request():
                         return jsonify({"ok": False, "kicked_out": True, "error": msg}), 401
                     flash(msg, "warning")
-                    return redirect(url_for("public.portal_home"))
+                    if role == "developer":
+                        return redirect(url_for("developer.developer_login"))
+                    return redirect(url_for("public.portal_home", role=role))
                 if row and int(row["must_change_password"] or 0) == 1:
                     pw_target_map = {
                         "admin": "admin.admin_profile",
@@ -345,6 +366,9 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                         "developer.developer_logout",
                         "public.session_clock",
                         "public.session_heartbeat",
+                        "public.session_save_state",
+                        "public.session_restore_state",
+                        "public.session_clear_state",
                         "public.health_check",
                         "healthz",
                         "readyz",
@@ -365,8 +389,11 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                 flash(msg, "warning")
                 return redirect(url_for("public.portal_home"))
 
-        if request.endpoint not in ("public.session_clock", "public.session_heartbeat"):
+        if request.endpoint not in _non_sliding_eps:
             session[act_key] = now_ts
+            if uid and tbl and (now_ts - last_f) >= 20.0:
+                from app.core.security import touch_web_session_activity
+                touch_web_session_activity(tbl, uid, now_ts)
 
         # Enforce mandatory first-login Admin Profile & Institute Setup (Name, Logo & Details)
         if role == "admin" and uid:
@@ -377,6 +404,9 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                 "public.logout",
                 "public.session_clock",
                 "public.session_heartbeat",
+                "public.session_save_state",
+                "public.session_restore_state",
+                "public.session_clear_state",
                 "public.serve_private_media",
                 "public.serve_exam_media",
                 "switch_language",
@@ -709,6 +739,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
             "server_time_str": now.strftime("%I:%M:%S %p"),
             "is_logged_in": bool(role),
             "active_role": role or "",
+            "active_user_id": int(uid or 0),
             "teacher_is_class_teacher": _is_teacher_class_teacher(uid) if role == "teacher" and uid else False,
             "inactivity_timeout_sec": timeout_sec,
             "session_remaining_sec": rem_sec,
