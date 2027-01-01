@@ -13,7 +13,7 @@ from __future__ import annotations
 import hmac
 import os
 import time
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 
 from flask import Flask, Response, flash, g, jsonify, redirect, request, send_from_directory, session, url_for
 from werkzeug.exceptions import HTTPException

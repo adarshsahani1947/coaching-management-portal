@@ -618,7 +618,6 @@ def live_gk_search(query: str, lang: str = "hi") -> Dict[str, Any]:
     ddg_res: Optional[Dict[str, Any]] = None
     dict_res: Optional[Dict[str, Any]] = None
 
-    has_devanagari = _is_hindi_text(query)
     deadline = time.monotonic() + 4.5
 
     def _safe_call(fn: Any, *args: Any, **kwargs: Any) -> Any:
