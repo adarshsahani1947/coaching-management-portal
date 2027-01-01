@@ -1479,6 +1479,100 @@ def get_fee_row_with_student(conn: Any, fee_id: int) -> Optional[Dict[str, Any]]
     return d
 
 
+_RECEIPT_STOP_WORDS = {"of", "and", "the", "for", "in", "at", "by", "to", "a", "an"}
+_RECEIPT_GENERIC_SUFFIXES = {
+    "campus", "institute", "institution", "academy", "classes", "class",
+    "coaching", "school", "college", "centre", "center", "portal", "hub",
+    "tutorials", "tutorial", "study", "point", "public", "high", "senior",
+    "secondary", "group", "education", "educational", "learning",
+}
+
+
+def derive_institute_receipt_prefix(institute_name: str) -> str:
+    """
+    Derive an informative uppercase acronym prefix from an institute name:
+      - 'KM Campus' / 'KM Campus, Banwaripur' -> 'KM'
+      - 'Gyan Sanchar Sansthan' -> 'GSS'
+      - 'A.S. Coaching Classes' -> 'AS'
+      - 'Bright Future Academy' -> 'BFA'
+    """
+    raw = str(institute_name or "").strip()
+    if not raw:
+        return "RCP"
+    # Strip trailing city/location after comma or separator dash
+    primary = re.split(r"[,|—–\-]", raw, maxsplit=1)[0].strip() or raw
+    # Merge dotted initials like 'A.S.' or 'K.M.' into 'AS' / 'KM' without swallowing the next word
+    normalized = re.sub(
+        r"\b(?:[A-Za-z]\.\s*){2,}",
+        lambda m: re.sub(r"[^A-Za-z]", "", m.group(0)) + " ",
+        primary,
+    ).replace(".", " ")
+    words = [w for w in re.findall(r"[A-Za-z0-9]+", normalized) if w]
+    if not words:
+        return "RCP"
+
+    # Case 1: Single word (e.g. 'KM' or 'Vidya')
+    if len(words) == 1:
+        return words[0].upper()[:4]
+
+    # Case 2: Short initialism followed solely by generic institution suffix words
+    # e.g. 'KM Campus' -> 'KM', 'AS Coaching Classes' -> 'AS', 'DPS Public School' -> 'DPS'
+    first = words[0]
+    rest = words[1:]
+    if 2 <= len(first) <= 4 and all(w.lower() in _RECEIPT_GENERIC_SUFFIXES for w in rest):
+        if first.isupper() or len(first) <= 3 or not re.search(r"[aeiouAEIOU]", first):
+            return first.upper()
+
+    # Case 3: Multi-word institute name -> initials of significant words (e.g. 'Gyan Sanchar Sansthan' -> 'GSS')
+    sig = [w for w in words if w.lower() not in _RECEIPT_STOP_WORDS] or words
+    initials = "".join(w[0].upper() for w in sig if w)
+    if len(initials) >= 2:
+        return initials[:4]
+    return words[0].upper()[:4]
+
+
+def generate_next_receipt_number(
+    conn: Any,
+    cfg: Dict[str, Any],
+    *,
+    pay_dt: str = "",
+    now: Optional[datetime] = None,
+) -> str:
+    """
+    Generate a clean, sequential daily receipt number in `<PREFIX>-<YYMMDD>-<NNN>` format
+    (e.g. `KM-270101-001`, `GSS-270101-001`), incrementing sequentially per day without collisions.
+    """
+    inst_name = str(cfg.get("INSTITUTE_NAME") or cfg.get("INSTITUTE_FULL_NAME") or "AS").strip()
+    prefix = derive_institute_receipt_prefix(inst_name)
+
+    dt_clean = str(pay_dt or "").strip()[:10]
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", dt_clean):
+        yymmdd = dt_clean[2:4] + dt_clean[5:7] + dt_clean[8:10]
+    else:
+        ref_now = now or now_in_timezone()
+        yymmdd = ref_now.strftime("%y%m%d")
+
+    base_tag = f"{prefix}-{yymmdd}-"
+    rows = conn.execute(
+        "SELECT DISTINCT receipt_no FROM fees WHERE receipt_no LIKE ?",
+        (f"{base_tag}%",),
+    ).fetchall()
+    max_seq = 0
+    for r in rows:
+        rcpt = str(r["receipt_no"] or "")
+        tail = rcpt[len(base_tag):]
+        if tail.isdigit():
+            max_seq = max(max_seq, int(tail))
+
+    seq = max_seq + 1
+    while True:
+        cand = f"{base_tag}{seq:03d}"
+        exists = conn.execute("SELECT 1 FROM fees WHERE receipt_no = ? LIMIT 1", (cand,)).fetchone()
+        if not exists:
+            return cand
+        seq += 1
+
+
 def collect_fee_payment(
     conn: Any,
     *,
@@ -1535,7 +1629,6 @@ def collect_fee_payment(
         return False, "Student not found.", []
 
     cfg = get_institute_config()
-    prefix = "".join(ch.upper() for ch in (cfg.get("INSTITUTE_NAME") or "AS") if ch.isalnum())[:4] or "AS"
     custom_rcpt = (receipt_no or "").strip()
     if custom_rcpt:
         clash = conn.execute(
@@ -1546,8 +1639,7 @@ def collect_fee_payment(
             return False, f"Receipt number '{custom_rcpt}' is already assigned to another student.", []
         single_rcpt = custom_rcpt
     else:
-        import secrets as _rcpt_sec
-        single_rcpt = f"{prefix}-{now.strftime('%Y%m%d%H%M%S')}-{student_id}-{_rcpt_sec.token_hex(2).upper()}"
+        single_rcpt = generate_next_receipt_number(conn, cfg, pay_dt=pay_dt, now=now)
     group_id = f"GRP-{single_rcpt}"
     covered_str = ", ".join(periods)
     is_lumpsum_flag = 1 if (combined_mode and n_months > 1) else 0

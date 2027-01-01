@@ -326,15 +326,33 @@ def test_multiline_lumpsum_fee_receipt_pdf_and_public_whatsapp_pdf_route(client,
     finally:
         conn.close()
 
-    # Verify lumpsum PDF splits months onto separate lines and marks Combined Lumpsum on the right
+    # Verify lumpsum PDF splits months onto separate lines with clean right total and NO '(Combined Lumpsum)' text
     pdf_lump = build_candidate_receipts_pdf([rec], ["https://example.test/verify/receipt/tok"], layout="1up")
     txt_lump = pdf_lump.decode("latin-1", errors="ignore")
     assert r"Jan - Mar 2027 \(3 Mos\)" in txt_lump
     assert "- January 2027" in txt_lump
     assert "- February 2027" in txt_lump
     assert "- March 2027" in txt_lump
-    assert "Combined Lumpsum" in txt_lump
     assert r"\(3 Months Total\)" in txt_lump
+    assert "Lumpsum" not in txt_lump
+    assert "LUMPSUM" not in txt_lump
+
+    # Verify informative receipt numbering: PREFIX-YYMMDD-NNN (KM Campus -> KM, Gyan Sanchar Sansthan -> GSS)
+    import re as _re
+    from app.services.portal_helpers import derive_institute_receipt_prefix
+
+    assert derive_institute_receipt_prefix("KM Campus") == "KM"
+    assert derive_institute_receipt_prefix("KM Campus, Banwaripur") == "KM"
+    assert derive_institute_receipt_prefix("km campus") == "KM"
+    assert derive_institute_receipt_prefix("Gyan Sanchar Sansthan") == "GSS"
+    assert derive_institute_receipt_prefix("Gyan Sanchar Sanstahan") == "GSS"
+    assert derive_institute_receipt_prefix("A.S. Coaching Classes") == "AS"
+    assert derive_institute_receipt_prefix("Bright Future Academy") == "BFA"
+
+    assert _re.fullmatch(r"[A-Z0-9]{2,4}-\d{6}-\d{3,}", rec["receipt_no"])
+    assert _re.fullmatch(r"[A-Z0-9]{2,4}-\d{6}-\d{3,}", rec_std["receipt_no"])
+    assert rec["receipt_no"].endswith("-001")
+    assert rec_std["receipt_no"].endswith("-002")
 
     # Verify combined Both (Student + Office on single A4 page) works cleanly
     pdf_both = build_combined_student_and_office_pdf(rec, "https://example.test/verify/receipt/tok")

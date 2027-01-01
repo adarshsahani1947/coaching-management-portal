@@ -323,28 +323,22 @@ def _build_particular_rows(
             rows.append((f"{item_num}. Transport / Bus Fee ({m_lbl})", f"{cur} {bus_amt:,.2f}", False, False))
             item_num += 1
     elif is_lumpsum:
-        rows.append((f"{item_num}. Tuition / Academic Fee (Combined Lumpsum)", f"{cur} {tuition_amt:,.2f}", False, False))
+        rows.append((f"{item_num}. Tuition / Academic Fee", f"{cur} {tuition_amt:,.2f}", False, False))
         item_num += 1
         max_single = 3 if is_3up else 5
         if len(months) <= max_single:
             for idx, m in enumerate(months):
-                right_tag = ""
-                if idx == 0:
-                    right_tag = "Combined Lumpsum"
-                elif idx == 1:
-                    right_tag = f"({len(months)} Months Total)"
+                right_tag = f"({len(months)} Months Total)" if idx == 0 else ""
                 rows.append((f"     - {m}", right_tag, True, True))
         else:
             # 6..12 months: neat 2-months-per-line layout so every single month is visible without clipping
-            pair_idx = 0
             for i in range(0, len(months), 2):
                 pair = months[i : i + 2]
                 pair_lbl = "  |  ".join(_short_month_label(x) for x in pair)
-                right_tag = "Combined Lumpsum" if pair_idx == 0 else (f"({len(months)} Months Total)" if pair_idx == 1 else "")
+                right_tag = f"({len(months)} Months Total)" if i == 0 else ""
                 rows.append((f"     - {pair_lbl}", right_tag, True, True))
-                pair_idx += 1
         if bus_amt > 0:
-            rows.append((f"{item_num}. Transport / Bus Fee (Combined - {len(months)} Mos)", f"{cur} {bus_amt:,.2f}", False, False))
+            rows.append((f"{item_num}. Transport / Bus Fee ({len(months)} Mos)", f"{cur} {bus_amt:,.2f}", False, False))
             item_num += 1
     else:
         month_items = fee_row.get("month_items")
@@ -442,8 +436,6 @@ def _draw_receipt_card(
 
     rec_no = str(fee_row.get("receipt_no") or f"FEE-{fee_row.get('id', '')}")
     period_summary, particular_rows = _build_particular_rows(fee_row, cur, is_3up=is_3up)
-    months = _parse_receipt_months(fee_row)
-    is_lumpsum = _detect_is_lumpsum(fee_row, months)
     pay_dt = str(fee_row.get("payment_date") or generated_at.strftime("%Y-%m-%d"))[:10]
     stu_name = str(fee_row.get("name") or fee_row.get("student_name") or "-")
     father = str(fee_row.get("father_name") or "-")
@@ -603,8 +595,8 @@ def _draw_receipt_card(
     # Total Paid strip
     tot_y = box_y - gap_tot - tot_h
     tot_f = 8.4 if is_3up else 9.2
-    paid_badge = f"[PAID | {_trunc(mode_str, 10)} | LUMPSUM]" if is_lumpsum else f"[PAID | {_trunc(mode_str, 12)}]"
-    badge_x = amt_col_x - (44.0 if is_lumpsum else 20.0)
+    paid_badge = f"[PAID | {_trunc(mode_str, 12)}]"
+    badge_x = amt_col_x - 20.0
     ops.extend([
         f"{_GREEN_BG} rg {tbl_x:.1f} {tot_y:.1f} {tbl_w:.1f} {tot_h:.1f} re f",
         f"0.8 w {_GREEN_BORDER} RG {tbl_x:.1f} {tot_y:.1f} {tbl_w:.1f} {tot_h:.1f} re S",

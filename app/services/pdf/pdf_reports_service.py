@@ -216,7 +216,7 @@ def build_fee_receipt_pdf(fee: Dict[str, Any], cfg: Dict[str, Any], *, office_co
     if len(months) <= 1:
         comp_rows.append([f"Tuition / Course Fee ({months[0]})", format_inr(tuition)])
     elif is_lumpsum:
-        comp_rows.append(["Tuition / Course Fee (Combined Lumpsum)\n" + "\n".join(f"  - {m}" for m in months), f"{format_inr(tuition)}\n(Combined Lumpsum — {len(months)} Mos)"])
+        comp_rows.append(["Tuition / Course Fee\n" + "\n".join(f"  - {m}" for m in months), f"{format_inr(tuition)}\n({len(months)} Months Total)"])
     else:
         month_items = fee.get("month_items")
         if isinstance(month_items, list) and len(month_items) == len(months):
@@ -225,8 +225,8 @@ def build_fee_receipt_pdf(fee: Dict[str, Any], cfg: Dict[str, Any], *, office_co
         else:
             comp_rows.append(["Tuition / Course Fee\n" + "\n".join(f"  - {m}" for m in months), format_inr(tuition)])
     if bus > 0:
-        comp_rows.append(["Transport / Bus Fee" + (" (Combined Lumpsum)" if is_lumpsum else ""), format_inr(bus)])
-    comp_rows.append(["Total Received" + (" (Combined Lumpsum)" if is_lumpsum else ""), format_inr(total)])
+        comp_rows.append(["Transport / Bus Fee", format_inr(bus)])
+    comp_rows.append(["Total Received", format_inr(total)])
 
     story = [
         Paragraph(copy_label, st["ASDocType"]),
