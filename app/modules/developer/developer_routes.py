@@ -348,7 +348,12 @@ def _run_safe_readonly_sql(
         except sqlite3.Error:
             pass
         try:
-            raw_conn.set_authorizer(None)
+            # CPython 3.10 does not clear the authorizer on set_authorizer(None)
+            # (it registers None and triggers SQLITE_DENY on subsequent queries).
+            if sys.version_info >= (3, 11):
+                raw_conn.set_authorizer(None)
+            else:
+                raw_conn.set_authorizer(lambda *_a: sqlite3.SQLITE_OK)
         except sqlite3.Error:
             pass
 
