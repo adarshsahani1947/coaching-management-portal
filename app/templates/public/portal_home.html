@@ -75,6 +75,11 @@
         <a class="cmp-btn lp-btn-primary-inv" href="{{ url_for('mocktest.guest_exam_entry') }}">
           📝 {% if lang == 'hi' %}मॉक टेस्ट पोर्टल खोलें →{% else %}Enter Exam Portal →{% endif %}
         </a>
+        {% if modules.module_exams %}
+          <a class="cmp-btn lp-btn-glass" href="{{ url_for('public.public_result_lookup') }}">
+            📊 {% if lang == 'hi' %}परीक्षा परिणाम देखें{% else %}Check Exam Result{% endif %}
+          </a>
+        {% endif %}
         {% if modules.module_admissions and settings.student_registration_open %}
           <a class="cmp-btn lp-btn-glass" href="{{ url_for('public.student_register_step1') }}">
             🎓 {% if lang == 'hi' %}नया छात्र प्रवेश{% else %}Student Admission{% endif %}

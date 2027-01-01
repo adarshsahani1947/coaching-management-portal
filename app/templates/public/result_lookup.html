@@ -1,0 +1,283 @@
+{% extends "layout/base.html" %}
+{% block title %}Exam Results — {{ cfg.INSTITUTE_NAME }}{% endblock %}
+{% block extra_head %}
+<style nonce="{{ csp_nonce }}">
+  .res-shell { max-width: 780px; margin: 0 auto; }
+  .res-hero {
+    background: linear-gradient(135deg, #0c4a6e, #0284c7);
+    color: #fff;
+    border-radius: 14px;
+    padding: 18px 22px;
+    margin-bottom: 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .res-hero h1 { margin: 0; font-size: 1.32rem; color: #fff; }
+  .res-hero p { margin: 4px 0 0; font-size: 0.84rem; color: #e0f2fe; }
+  .res-sheet {
+    background: var(--bg-surface, #fff);
+    border: 1.6px solid #0284c7;
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .res-sheet-hdr {
+    background: linear-gradient(135deg, #0c4a6e, #0284c7);
+    color: #fff;
+    padding: 14px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .res-bio-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 5px 18px;
+    padding: 12px 18px;
+    background: #f0f9ff;
+    border-bottom: 1px solid #bae6fd;
+    color: #0f172a;
+    font-size: 0.86rem;
+  }
+  .res-kpi-row {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 8px;
+    padding: 12px 18px;
+    background: #f8fafc;
+    border-top: 1px solid #e2e8f0;
+  }
+  .res-kpi-box {
+    background: #fff;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 8px 10px;
+    text-align: center;
+  }
+  .res-kpi-lbl { font-size: 0.68rem; font-weight: 700; color: #64748b; text-transform: uppercase; }
+  .res-kpi-val { font-size: 1.05rem; font-weight: 900; color: #0c4a6e; margin-top: 2px; }
+  .res-kpi-val.is-pass { color: #15803d; }
+  .res-kpi-val.is-fail { color: #b91c1c; }
+  @media (max-width: 600px) {
+    .res-bio-grid { grid-template-columns: 1fr !important; }
+    .res-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  }
+  @media print {
+    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    @page { size: A4 portrait; margin: 8mm; }
+    .as-no-print { display: none !important; }
+    .res-shell { max-width: none !important; width: 100% !important; }
+    .res-bio-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; font-size: 8.5pt; padding: 8px 12px; }
+    .res-kpi-row { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; padding: 8px 12px; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="res-shell">
+  {% if not result_data %}
+  <div class="res-hero as-no-print">
+    <div style="display:flex;align-items:center;gap:12px;">
+      {% if cfg.LOGO_PATH %}
+      <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:46px;height:46px;border-radius:10px;background:#fff;padding:3px;object-fit:cover;" onerror="this.style.display='none'" />
+      {% endif %}
+      <div>
+        <h1>📊 Exam Results Portal</h1>
+        <p>{{ cfg.INSTITUTE_FULL_NAME }} &bull; Check your published exam marks without logging in</p>
+      </div>
+    </div>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('public.portal_home') }}" style="background:rgba(255,255,255,0.16);color:#fff;border-color:rgba(255,255,255,0.35);">&larr; Portal Home</a>
+  </div>
+
+  {% if error_msg %}
+  <div class="as-alert as-alert-danger" style="margin-bottom:14px;">{{ error_msg }}</div>
+  {% endif %}
+
+  {% if challenge_fields and challenge_token %}
+  <!-- Neutral Step 2: Additional Identity Verification (never reveals whether DOB is absent) -->
+  <form method="POST" action="{{ url_for('public.public_result_lookup') }}" class="as-card">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="step" value="alt_verify" />
+    <input type="hidden" name="challenge_token" value="{{ challenge_token }}" />
+    <input type="hidden" name="exam_roll_number" value="{{ prefill_roll }}" />
+    <input type="hidden" name="exam_id" value="{{ prefill_exam_id }}" />
+
+    <h2 style="margin-top:0;">🛡️ Additional Identity Verification</h2>
+    <p class="as-page-sub" style="margin-bottom:14px;">
+      Additional verification is required to view the result for Exam Roll No <strong>{{ prefill_roll }}</strong>. Please confirm the details below to continue.
+    </p>
+
+    <div class="as-form-grid">
+      {% for fld in challenge_fields %}
+      <div class="as-field">
+        <label for="alt_{{ fld.key }}">{{ fld.label }} *</label>
+        <input
+          id="alt_{{ fld.key }}"
+          name="alt_{{ fld.key }}"
+          type="{{ fld.type or 'text' }}"
+          required
+          autocomplete="off"
+          {% if fld.pattern %}pattern="{{ fld.pattern }}"{% endif %}
+          {% if fld.maxlength %}maxlength="{{ fld.maxlength }}"{% endif %}
+          placeholder="{{ fld.placeholder or '' }}"
+        />
+      </div>
+      {% endfor %}
+    </div>
+
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;">
+      <button type="submit" class="as-btn as-btn-primary">✅ Verify &amp; View Result</button>
+      <a class="as-btn as-btn-outline" href="{{ url_for('public.public_result_lookup') }}">Start Over</a>
+    </div>
+  </form>
+
+  {% else %}
+  <!-- Step 1: Exam Roll Number + Date of Birth Lookup -->
+  <form method="POST" action="{{ url_for('public.public_result_lookup') }}" class="as-card">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="step" value="primary" />
+
+    <h2 style="margin-top:0;">🔍 Check Your Published Result</h2>
+    <p class="as-page-sub" style="margin-bottom:14px;">
+      Enter the numeric <strong>Exam Roll Number</strong> printed on your Admit Card along with your <strong>Date of Birth</strong>.
+    </p>
+
+    {% if not published_exams %}
+    <div class="as-alert as-alert-info" style="margin-bottom:14px;">
+      No exam results are currently published. Results appear here automatically once Admit Cards are released, marks are entered, and results are published by Administration.
+    </div>
+    {% endif %}
+
+    <div class="as-form-grid">
+      {% if published_exams %}
+      <div class="as-field" style="grid-column:1 / -1;">
+        <label for="resExamId">Examination (Optional — auto-detected from Exam Roll Number)</label>
+        <select id="resExamId" name="exam_id">
+          <option value="0">-- Auto-Detect Published Exam --</option>
+          {% for pe in published_exams %}
+          <option value="{{ pe.id }}" {{ 'selected' if prefill_exam_id == pe.id else '' }}>
+            {{ pe.name }} ({{ pe.academic_session }}){% if pe.exam_date %} &bull; {{ pe.exam_date }}{% endif %}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endif %}
+      <div class="as-field">
+        <label for="resRollNo">Exam Roll Number *</label>
+        <input id="resRollNo" name="exam_roll_number" value="{{ prefill_roll }}" required autocomplete="off" inputmode="numeric" placeholder="e.g. 270303054" />
+      </div>
+      <div class="as-field">
+        <label for="resDob">Date of Birth (DOB)</label>
+        <input id="resDob" name="dob" type="date" autocomplete="bday" />
+      </div>
+    </div>
+
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;align-items:center;">
+      <button type="submit" class="as-btn as-btn-primary">📊 View My Result</button>
+      <a class="as-btn as-btn-outline" href="{{ url_for('public.portal_home') }}">Student Login Instead</a>
+    </div>
+  </form>
+  {% endif %}
+
+  {% else %}
+  <!-- Verified Official Result Statement -->
+  <div class="as-no-print" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+    <strong>✅ Identity Verified &mdash; Official Published Result</strong>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="window.print()">🖨️ Print Marksheet</button>
+      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('public.public_result_lookup') }}">&larr; Check Another Result</a>
+    </div>
+  </div>
+
+  <div class="res-sheet">
+    <div class="res-sheet-hdr">
+      <div style="display:flex;align-items:center;gap:10px;">
+        {% if cfg.LOGO_PATH %}
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:42px;height:42px;border-radius:8px;background:#fff;padding:2px;object-fit:cover;" onerror="this.style.display='none'" />
+        {% endif %}
+        <div>
+          <div style="font-size:1.14rem;font-weight:900;">{{ cfg.INSTITUTE_FULL_NAME }}</div>
+          {% if cfg.INSTITUTE_ADDRESS %}<div style="font-size:0.76rem;opacity:0.92;">{{ cfg.INSTITUTE_ADDRESS }}</div>{% endif %}
+          <div style="font-size:0.84rem;font-weight:800;color:#e0f2fe;margin-top:2px;">STATEMENT OF MARKS &mdash; {{ result_data.exam.name }} ({{ result_data.exam.academic_session }})</div>
+        </div>
+      </div>
+      <div style="text-align:right;">
+        <div style="font-size:0.7rem;text-transform:uppercase;opacity:0.9;">Exam Roll No</div>
+        <div style="font-size:1.15rem;font-weight:900;font-family:monospace;">{{ result_data.exam_roll_number }}</div>
+      </div>
+    </div>
+
+    <div class="res-bio-grid">
+      <div><strong>Candidate Name:</strong> {{ result_data.student.name }}</div>
+      <div><strong>Admission No:</strong> {{ result_data.student.admission_number }}</div>
+      <div><strong>Father / Guardian:</strong> {{ result_data.student.father_name }}</div>
+      <div><strong>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}:</strong> {{ result_data.student.school_class }} ({{ result_data.student.batch }})</div>
+      <div><strong>Gender:</strong> {{ result_data.student.gender }}</div>
+      <div><strong>Room / Seat:</strong> {{ result_data.room_no or '-' }} / {{ result_data.seat_no or '-' }}</div>
+    </div>
+
+    <div style="padding:14px 18px;">
+      <table class="as-table">
+        <thead>
+          <tr>
+            <th>Subject</th>
+            <th style="text-align:right;">Max Marks</th>
+            <th style="text-align:right;">Pass Marks</th>
+            <th style="text-align:right;">Marks Obtained</th>
+            <th style="text-align:center;">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in result_data.subjects %}
+          <tr>
+            <td><strong>{{ s.subject_name }}</strong></td>
+            <td style="text-align:right;" class="tabular-nums">{{ "%.0f"|format(s.max_marks or 0) }}</td>
+            <td style="text-align:right;" class="tabular-nums">{{ "%.0f"|format(s.pass_marks or 0) }}</td>
+            <td style="text-align:right;font-weight:800;" class="tabular-nums">
+              {% if s.is_absent %}AB{% elif s.marks_obtained is none %}&mdash;{% else %}{{ "%.1f"|format(s.marks_obtained) if (s.marks_obtained % 1) else "%.0f"|format(s.marks_obtained) }}{% endif %}
+            </td>
+            <td style="text-align:center;">
+              <span class="as-badge {{ 'as-badge-success' if s.status == 'Pass' else ('as-badge-danger' if s.status in ('Fail', 'Absent') else 'as-badge-muted') }}">{{ s.status }}</span>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% set sm = result_data.summary %}
+    <div class="res-kpi-row">
+      <div class="res-kpi-box">
+        <div class="res-kpi-lbl">Total Marks</div>
+        <div class="res-kpi-val tabular-nums">{{ "%.0f"|format(sm.total_obtained or 0) }} / {{ "%.0f"|format(sm.total_max or 0) }}</div>
+      </div>
+      <div class="res-kpi-box">
+        <div class="res-kpi-lbl">Percentage</div>
+        <div class="res-kpi-val tabular-nums">{{ "%.2f"|format(sm.percentage or 0) }}%</div>
+      </div>
+      <div class="res-kpi-box">
+        <div class="res-kpi-lbl">Grade / Rank</div>
+        <div class="res-kpi-val">{{ sm.grade or '-' }} &bull; #{{ result_data.rank }}</div>
+      </div>
+      <div class="res-kpi-box">
+        <div class="res-kpi-lbl">Final Result</div>
+        <div class="res-kpi-val {{ 'is-pass' if sm.result_status == 'Pass' else 'is-fail' }}">{{ (sm.result_status or 'Pending')|upper }}</div>
+      </div>
+    </div>
+
+    <div style="padding:10px 18px;border-top:1px dashed #cbd5e1;display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:8px;font-size:0.74rem;color:#64748b;">
+      <span>* Provisional online marksheet generated from {{ cfg.INSTITUTE_FULL_NAME }}. Contact office for signed original certificate.</span>
+      <div style="text-align:center;">
+        {% if principal_signature_path %}
+        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" style="max-height:30px;display:block;margin:0 auto 2px;" />
+        {% endif %}
+        <strong style="color:#0c4a6e;">Controller of Examinations</strong>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

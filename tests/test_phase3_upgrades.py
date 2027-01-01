@@ -719,5 +719,225 @@ def test_seating_plan_side_by_side_and_new_randomization_modes(app, login_as):
     assert "size: A4 landscape" in html_p
 
 
+def test_public_result_lookup_and_admit_card_print_layout(app, client, login_as):
+    """Public /results works without login (DOB + silent alt verification), Admit Card has 2-col print & no mobile, Fee Receipt keeps mobile."""
+    from app.core.security import hash_password
+    from app.services.pdf.pdf_receipt_and_marksheet_generator import build_candidate_receipts_pdf
+    from app.services.portal_helpers import generate_exam_seating_plan
+
+    with app.app_context():
+        conn = get_db_connection()
+        try:
+            pw = hash_password("Pass!2026")
+            # Student A: HAS registered DOB
+            c1 = conn.execute(
+                """
+                INSERT INTO students (
+                    admission_number, username, password_hash, name, father_name, dob,
+                    phone, school_class, batch, roll_number, gender, status
+                ) VALUES ('27801', 'res_dob_stu', ?, 'Aarav DOB', 'Ramesh Kumar', '2010-05-14',
+                          '9876543210', 'Class 8', 'Morning', '1', 'Male', 'Active')
+                """,
+                (pw,),
+            )
+            stu_dob_id = int(c1.lastrowid)
+            # Student B: NO registered DOB
+            c2 = conn.execute(
+                """
+                INSERT INTO students (
+                    admission_number, username, password_hash, name, father_name, dob,
+                    phone, school_class, batch, roll_number, gender, status
+                ) VALUES ('27802', 'res_nodob_stu', ?, 'Roshni NoDob', 'Rajendra Verma', '',
+                          '9988774563', 'Class 8', 'Morning', '2', 'Female', 'Active')
+                """,
+                (pw,),
+            )
+            stu_nodob_id = int(c2.lastrowid)
+
+            ex_cur = conn.execute(
+                """
+                INSERT INTO exams (
+                    name, academic_session, target_class, target_classes, exam_date,
+                    admit_cards_released, results_published, created_at
+                ) VALUES ('Public Result Test Exam', '2026-27', 'Class 8', 'Class 8', '2027-02-20',
+                          0, 0, '2027-01-01 10:00:00')
+                """
+            )
+            exam_id = int(ex_cur.lastrowid)
+            conn.execute(
+                """
+                INSERT INTO exam_rooms (exam_id, room_no, room_name, bench_rows, bench_cols, seats_per_bench, capacity, gender_rule, include_in_shuffle, sort_order)
+                VALUES (?, 'R8', 'Hall 8', 2, 2, 2, 8, 'mixed', 1, 1)
+                """,
+                (exam_id,),
+            )
+            sub_cur = conn.execute(
+                """
+                INSERT INTO exam_subjects (exam_id, subject_name, exam_date, start_time, end_time, max_marks, pass_marks)
+                VALUES (?, 'Mathematics', '2027-02-20', '10:00', '12:00', 100, 33)
+                """,
+                (exam_id,),
+            )
+            sub_id = int(sub_cur.lastrowid)
+            conn.commit()
+
+            ok, msg, _ = generate_exam_seating_plan(conn, exam_id, shuffle_seed="pubres_seed")
+            assert ok, msg
+            ac_a = conn.execute(
+                "SELECT exam_roll_number FROM exam_admit_cards WHERE exam_id=? AND student_id=?",
+                (exam_id, stu_dob_id),
+            ).fetchone()
+            ac_b = conn.execute(
+                "SELECT exam_roll_number FROM exam_admit_cards WHERE exam_id=? AND student_id=?",
+                (exam_id, stu_nodob_id),
+            ).fetchone()
+            roll_a = str(ac_a["exam_roll_number"])
+            roll_b = str(ac_b["exam_roll_number"])
+        finally:
+            conn.close()
+
+    # Helper to grab fresh CSRF token on anonymous client
+    def _anon_csrf() -> str:
+        client.get("/results")
+        with client.session_transaction() as sess:
+            return str(sess.get("_csrf_token") or "")
+
+    # 1) Before admit release / result publish / marks entry -> blocked
+    r_pre = client.post(
+        "/results",
+        data={"csrf_token": _anon_csrf(), "step": "primary", "exam_roll_number": roll_a, "dob": "2010-05-14"},
+    )
+    assert r_pre.status_code == 200
+    assert b"STATEMENT OF MARKS" not in r_pre.data
+
+    # 2) Release admit cards, enter teacher marks, and publish results
+    with app.app_context():
+        conn = get_db_connection()
+        try:
+            conn.execute("UPDATE exams SET admit_cards_released=1, results_published=1 WHERE id=?", (exam_id,))
+            conn.execute(
+                "INSERT INTO student_marks (exam_id, student_id, subject_id, marks_obtained, is_absent, updated_by_name, updated_at) VALUES (?, ?, ?, 88, 0, 'Teacher', '2027-02-22 10:00:00')",
+                (exam_id, stu_dob_id, sub_id),
+            )
+            conn.execute(
+                "INSERT INTO student_marks (exam_id, student_id, subject_id, marks_obtained, is_absent, updated_by_name, updated_at) VALUES (?, ?, ?, 94, 0, 'Teacher', '2027-02-22 10:00:00')",
+                (exam_id, stu_nodob_id, sub_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    # 3) Student A (DOB registered): wrong DOB fails, right DOB reveals marks without login!
+    r_bad_dob = client.post(
+        "/results",
+        data={"csrf_token": _anon_csrf(), "step": "primary", "exam_roll_number": roll_a, "dob": "2010-01-01"},
+    )
+    assert r_bad_dob.status_code == 200
+    assert b"STATEMENT OF MARKS" not in r_bad_dob.data
+
+    r_ok_dob = client.post(
+        "/results",
+        data={"csrf_token": _anon_csrf(), "step": "primary", "exam_roll_number": roll_a, "dob": "2010-05-14"},
+    )
+    assert r_ok_dob.status_code == 200
+    h_ok_a = r_ok_dob.data.decode("utf-8")
+    assert "STATEMENT OF MARKS" in h_ok_a
+    assert "Aarav DOB" in h_ok_a
+    assert "88" in h_ok_a
+    assert "9876543210" not in h_ok_a  # never leak mobile on public result
+
+    # 4) Student B (DOB NOT registered): asks for alternate identity fields WITHOUT disclosing DOB is missing!
+    r_step1_b = client.post(
+        "/results",
+        data={"csrf_token": _anon_csrf(), "step": "primary", "exam_roll_number": roll_b, "dob": "2011-03-03"},
+    )
+    assert r_step1_b.status_code == 200
+    h_s1_b = r_step1_b.data.decode("utf-8")
+    assert "Additional Identity Verification" in h_s1_b
+    assert "not registered" not in h_s1_b.lower()
+    assert "missing" not in h_s1_b.lower()
+    assert "Father / Guardian Name" in h_s1_b
+    assert "Last 4 Digits of Registered Mobile" in h_s1_b
+    with client.session_transaction() as sess:
+        ch_tok = str((sess.get("_pub_res_challenge") or {}).get("token") or "")
+        csrf_b = str(sess.get("_csrf_token") or "")
+    assert ch_tok
+
+    # Wrong alt details -> denied
+    r_bad_alt = client.post(
+        "/results",
+        data={
+            "csrf_token": csrf_b,
+            "step": "alt_verify",
+            "challenge_token": ch_tok,
+            "exam_roll_number": roll_b,
+            "alt_father_name": "Wrong Name",
+            "alt_phone_last4": "0000",
+        },
+    )
+    assert r_bad_alt.status_code == 200
+    assert b"STATEMENT OF MARKS" not in r_bad_alt.data
+
+    # Correct alt details -> reveals marks!
+    r_ok_alt = client.post(
+        "/results",
+        data={
+            "csrf_token": csrf_b,
+            "step": "alt_verify",
+            "challenge_token": ch_tok,
+            "exam_roll_number": roll_b,
+            "alt_father_name": "rajendra verma",
+            "alt_phone_last4": "4563",
+        },
+    )
+    assert r_ok_alt.status_code == 200
+    h_ok_b = r_ok_alt.data.decode("utf-8")
+    assert "STATEMENT OF MARKS" in h_ok_b
+    assert "Roshni NoDob" in h_ok_b
+    assert "94" in h_ok_b
+    assert "9988774563" not in h_ok_b
+
+    # 5) Admit Card Print: 2-column details grid (.ac-details-grid) and NO Mobile printed!
+    admin_c = login_as("admin", "testadmin", "AdminPass!2026")
+    r_ac = admin_c.get(f"/admin/admit-cards/print?exam_id={exam_id}&per_page=2")
+    assert r_ac.status_code == 200
+    h_ac = r_ac.data.decode("utf-8")
+    assert "ac-details-grid" in h_ac
+    assert "grid-template-columns: repeat(2, minmax(0, 1fr)) !important;" in h_ac
+    assert "Mobile:" not in h_ac
+    assert "9876543210" not in h_ac
+    assert "4563" not in h_ac
+
+    # 6) Fee Receipt PDF still prints privacy-safe mobile number!
+    pdf_rcpt = build_candidate_receipts_pdf(
+        [
+            {
+                "id": 1,
+                "receipt_no": "KM-270101-001",
+                "month_year": "January 2027",
+                "amount": 500.0,
+                "tuition_fee": 500.0,
+                "bus_fee": 0.0,
+                "payment_date": "2027-01-01",
+                "payment_mode": "Cash",
+                "updated_by": "Admin",
+                "name": "Aarav DOB",
+                "father_name": "Ramesh Kumar",
+                "school_class": "Class 8",
+                "batch": "Morning",
+                "admission_number": "27801",
+                "roll_number": "1",
+                "phone": "9876543210",
+                "gender": "Male",
+            }
+        ],
+        ["https://example.test/verify/receipt/abc"],
+        layout="1up",
+    )
+    txt_rcpt = pdf_rcpt.decode("latin-1", errors="ignore")
+    assert "Mob: 9876543210" in txt_rcpt
+
+
+
 
 

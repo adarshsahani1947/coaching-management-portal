@@ -1447,7 +1447,8 @@ def verify_admit(token: str) -> Any:
         row = conn.execute(
             """
             SELECT ac.exam_roll_number, ac.seat_no, ac.room_no, ac.issued_at,
-                   e.id AS exam_id, e.name AS exam_name, e.academic_session, e.admit_cards_released,
+                   e.id AS exam_id, e.name AS exam_name, e.academic_session,
+                   e.admit_cards_released, COALESCE(e.results_published, 0) AS results_published,
                    s.name AS student_name, s.school_class, s.batch, s.admission_number
             FROM exam_admit_cards ac
             JOIN exams e ON e.id = ac.exam_id
@@ -1470,6 +1471,304 @@ def verify_admit(token: str) -> Any:
     finally:
         conn.close()
     return render_template("public/verify_admit.html", admit=dict(row) if row else None, subjects=subjects, token=tok)
+
+
+def _normalize_dob_iso(raw: Any) -> str:
+    """Normalize YYYY-MM-DD / DD-MM-YYYY / DD/MM/YYYY date strings into canonical YYYY-MM-DD."""
+    from datetime import datetime as _dt
+
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    s10 = s[:10]
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d"):
+        try:
+            return _dt.strptime(s10, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return ""
+
+
+def _normalize_id_text(raw: Any) -> str:
+    return re.sub(r"\s+", " ", str(raw or "").strip().lower())
+
+
+def _select_alt_verification_fields(student_row: Dict[str, Any]) -> List[Dict[str, str]]:
+    """
+    Pick up to 2 populated identity fields from the student record when DOB is not on file.
+    Never discloses that DOB is missing. Prefers fields not shown on public notice boards.
+    """
+    candidates: List[Dict[str, str]] = []
+    if _normalize_id_text(student_row.get("father_name")):
+        candidates.append({
+            "key": "father_name",
+            "label": "Father / Guardian Name",
+            "type": "text",
+            "placeholder": "Enter Father / Guardian Name",
+        })
+    phone_digits = re.sub(r"\D+", "", str(student_row.get("phone") or ""))
+    if len(phone_digits) >= 4:
+        candidates.append({
+            "key": "phone_last4",
+            "label": "Last 4 Digits of Registered Mobile",
+            "type": "text",
+            "pattern": "[0-9]{4}",
+            "maxlength": "4",
+            "placeholder": "e.g. 4563",
+        })
+    if _normalize_id_text(student_row.get("admission_number")):
+        candidates.append({
+            "key": "admission_number",
+            "label": "Admission Number",
+            "type": "text",
+            "placeholder": "e.g. 26010",
+        })
+    if _normalize_id_text(student_row.get("mother_name")):
+        candidates.append({
+            "key": "mother_name",
+            "label": "Mother's Name",
+            "type": "text",
+            "placeholder": "Enter Mother's Name",
+        })
+    if len(candidates) < 2 and _normalize_id_text(student_row.get("name")):
+        candidates.append({
+            "key": "name",
+            "label": "Candidate Full Name",
+            "type": "text",
+            "placeholder": "Enter Candidate Full Name",
+        })
+    return candidates[:2]
+
+
+def _verify_alt_identity_field(student_row: Dict[str, Any], field_key: str, submitted: Any) -> bool:
+    """Constant-time verification of an alternate identity field against the student DB record."""
+    if field_key == "phone_last4":
+        sub_d = re.sub(r"\D+", "", str(submitted or ""))
+        st_d = re.sub(r"\D+", "", str(student_row.get("phone") or ""))
+        if len(sub_d) != 4 or len(st_d) < 4:
+            return False
+        return hmac.compare_digest(sub_d, st_d[-4:])
+    if field_key in ("father_name", "mother_name", "admission_number", "name"):
+        sub_n = _normalize_id_text(submitted)
+        st_n = _normalize_id_text(student_row.get(field_key))
+        if not sub_n or not st_n:
+            return False
+        return hmac.compare_digest(sub_n, st_n)
+    return False
+
+
+_ALT_FIELD_CATALOG: Dict[str, Dict[str, str]] = {
+    "father_name": {"key": "father_name", "label": "Father / Guardian Name", "type": "text", "placeholder": "Enter Father / Guardian Name"},
+    "phone_last4": {"key": "phone_last4", "label": "Last 4 Digits of Registered Mobile", "type": "text", "pattern": "[0-9]{4}", "maxlength": "4", "placeholder": "e.g. 4563"},
+    "admission_number": {"key": "admission_number", "label": "Admission Number", "type": "text", "placeholder": "e.g. 26010"},
+    "mother_name": {"key": "mother_name", "label": "Mother's Name", "type": "text", "placeholder": "Enter Mother's Name"},
+    "name": {"key": "name", "label": "Candidate Full Name", "type": "text", "placeholder": "Enter Candidate Full Name"},
+}
+
+
+@public_bp.route("/results", methods=["GET", "POST"])
+@require_module("module_exams")
+def public_result_lookup() -> Any:
+    """
+    Public No-Login Exam Result Portal.
+    Requires:
+      1) Admit card released (`admit_cards_released = 1`),
+      2) Results published (`results_published = 1`), AND
+      3) Subject marks actually entered for the student.
+    Verifies identity via Exam Roll Number + DOB; if DOB is not stored on the student
+    record, silently transitions to alternate identity verification without disclosing
+    that DOB is absent.
+    """
+    from app.services.portal_helpers import build_report_card_dataset
+
+    conn = get_db_connection()
+    try:
+        published_exams = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT id, name, academic_session, exam_date, target_class, target_classes
+                FROM exams
+                WHERE COALESCE(admit_cards_released, 0) = 1
+                  AND COALESCE(results_published, 0) = 1
+                ORDER BY academic_session DESC, id DESC
+                """
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
+
+    prefill_roll = re.sub(r"\s+", "", (request.args.get("roll") or request.form.get("exam_roll_number") or "").strip())
+    prefill_exam_id = request.args.get("exam_id", type=int) or request.form.get("exam_id", type=int) or 0
+    error_msg: Optional[str] = None
+    challenge_fields: List[Dict[str, str]] = []
+    challenge_token = ""
+    result_data: Optional[Dict[str, Any]] = None
+
+    generic_err = "We could not verify your details or this result is not published yet. Please check your Exam Roll Number and details and try again."
+
+    if request.method == "POST":
+        if is_rate_limited("public_result_lookup", max_attempts=15, window_sec=300):
+            return (
+                render_template(
+                    "public/result_lookup.html",
+                    published_exams=published_exams,
+                    prefill_roll=prefill_roll,
+                    prefill_exam_id=prefill_exam_id,
+                    error_msg="Too many result verification attempts. Please wait a few minutes and try again.",
+                    challenge_fields=[],
+                    challenge_token="",
+                    result_data=None,
+                ),
+                429,
+            )
+
+        step = (request.form.get("step") or "primary").strip().lower()
+
+        def _fetch_eligible_candidate(c_conn: Any, roll_val: str, ex_id_filter: int) -> Optional[Dict[str, Any]]:
+            sql = """
+                SELECT ac.exam_id, ac.student_id, ac.exam_roll_number, ac.room_no, ac.seat_no,
+                       e.name AS exam_name, e.academic_session,
+                       s.name, s.father_name, s.mother_name, s.dob, s.phone, s.admission_number,
+                       s.roll_number, s.school_class, s.batch, s.gender
+                FROM exam_admit_cards ac
+                JOIN exams e ON e.id = ac.exam_id
+                JOIN students s ON s.id = ac.student_id
+                WHERE TRIM(COALESCE(ac.exam_roll_number, '')) = ?
+                  AND COALESCE(e.admit_cards_released, 0) = 1
+                  AND COALESCE(e.results_published, 0) = 1
+            """
+            params: List[Any] = [roll_val]
+            if ex_id_filter > 0:
+                sql += " AND e.id = ?"
+                params.append(ex_id_filter)
+            sql += " ORDER BY e.id DESC LIMIT 1"
+            row = c_conn.execute(sql, tuple(params)).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            entered_cnt = int(
+                c_conn.execute(
+                    """
+                    SELECT COUNT(*) FROM student_marks
+                    WHERE exam_id = ? AND student_id = ?
+                      AND (marks_obtained IS NOT NULL OR COALESCE(is_absent, 0) = 1)
+                    """,
+                    (int(d["exam_id"]), int(d["student_id"])),
+                ).fetchone()[0]
+            )
+            if entered_cnt <= 0:
+                return None
+            return d
+
+        def _load_public_result(c_conn: Any, cand: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            ds = build_report_card_dataset(c_conn, int(cand["exam_id"]), student_id=int(cand["student_id"]))
+            if not ds or not ds.get("entries"):
+                return None
+            entry = ds["entries"][0]
+            # Strip sensitive student fields before rendering publicly
+            stu_pub = {
+                "name": entry["student"].get("name") or cand.get("name") or "-",
+                "father_name": entry["student"].get("father_name") or cand.get("father_name") or "-",
+                "school_class": entry["student"].get("school_class") or cand.get("school_class") or "-",
+                "batch": entry["student"].get("batch") or cand.get("batch") or "-",
+                "admission_number": entry["student"].get("admission_number") or cand.get("admission_number") or "-",
+                "roll_number": entry["student"].get("roll_number") or cand.get("roll_number") or "-",
+                "gender": entry["student"].get("gender") or cand.get("gender") or "-",
+            }
+            return {
+                "exam": ds["exam"],
+                "student": stu_pub,
+                "exam_roll_number": cand["exam_roll_number"],
+                "room_no": cand.get("room_no") or "",
+                "seat_no": cand.get("seat_no") or "",
+                "subjects": entry["subjects"],
+                "summary": entry["summary"],
+                "rank": entry["rank"],
+            }
+
+        if step == "alt_verify":
+            submitted_tok = (request.form.get("challenge_token") or "").strip()
+            ch = session.get("_pub_res_challenge")
+            if (
+                not isinstance(ch, dict)
+                or not submitted_tok
+                or not hmac.compare_digest(submitted_tok, str(ch.get("token") or ""))
+                or time.time() > float(ch.get("exp") or 0)
+            ):
+                session.pop("_pub_res_challenge", None)
+                error_msg = "Your verification session expired. Please enter your Exam Roll Number again."
+            else:
+                roll_val = str(ch.get("roll") or "")
+                ex_id_val = int(ch.get("exam_id") or 0)
+                req_keys = [k for k in (ch.get("fields") or []) if k in _ALT_FIELD_CATALOG]
+                prefill_roll = roll_val
+                prefill_exam_id = ex_id_val
+                conn = get_db_connection()
+                try:
+                    cand = _fetch_eligible_candidate(conn, roll_val, ex_id_val)
+                    if cand and req_keys and all(
+                        _verify_alt_identity_field(cand, fk, request.form.get(f"alt_{fk}"))
+                        for fk in req_keys
+                    ):
+                        result_data = _load_public_result(conn, cand)
+                        session.pop("_pub_res_challenge", None)
+                    else:
+                        error_msg = "Verification details did not match our records. Please check and try again."
+                        challenge_fields = [_ALT_FIELD_CATALOG[k] for k in req_keys]
+                        challenge_token = submitted_tok
+                finally:
+                    conn.close()
+        else:
+            session.pop("_pub_res_challenge", None)
+            if not prefill_roll:
+                error_msg = "Please enter your Exam Roll Number."
+            else:
+                sub_dob = _normalize_dob_iso(request.form.get("dob") or "")
+                conn = get_db_connection()
+                try:
+                    cand = _fetch_eligible_candidate(conn, prefill_roll, prefill_exam_id)
+                    if not cand:
+                        error_msg = generic_err
+                    else:
+                        stored_dob = _normalize_dob_iso(cand.get("dob"))
+                        if stored_dob:
+                            if sub_dob and hmac.compare_digest(sub_dob, stored_dob):
+                                result_data = _load_public_result(conn, cand)
+                                if not result_data:
+                                    error_msg = generic_err
+                            else:
+                                error_msg = generic_err
+                        else:
+                            # DOB is not registered — do NOT tell the user! Smoothly ask for alternate identity fields.
+                            alt_fields = _select_alt_verification_fields(cand)
+                            if alt_fields:
+                                tok = py_secrets.token_hex(16)
+                                session["_pub_res_challenge"] = {
+                                    "token": tok,
+                                    "roll": cand["exam_roll_number"],
+                                    "exam_id": int(cand["exam_id"]),
+                                    "fields": [f["key"] for f in alt_fields],
+                                    "exp": time.time() + 300.0,
+                                }
+                                challenge_fields = alt_fields
+                                challenge_token = tok
+                                prefill_exam_id = int(cand["exam_id"])
+                            else:
+                                error_msg = "Additional identity verification is required at the institute office to access this result."
+                finally:
+                    conn.close()
+
+    return render_template(
+        "public/result_lookup.html",
+        published_exams=published_exams,
+        prefill_roll=prefill_roll,
+        prefill_exam_id=prefill_exam_id,
+        error_msg=error_msg,
+        challenge_fields=challenge_fields,
+        challenge_token=challenge_token,
+        result_data=result_data,
+    )
 
 
 # ------------------------------------------------------------------------------

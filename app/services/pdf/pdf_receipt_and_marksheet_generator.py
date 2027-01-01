@@ -529,9 +529,16 @@ def _draw_receipt_card(
         f"{_TEXT_DARK} rg BT /F1 {f_sz} Tf {col2_val:.1f} {ry:.1f} Td (: {_pdf_escape(_trunc(cls_str, 12))} / {_pdf_escape(_trunc(batch_str, 10))}) Tj ET",
     ])
     ry -= row_step
+    raw_phone = str(fee_row.get("phone") or "").strip()
+    if raw_phone:
+        from app.services.portal_helpers import mask_phone_value
+        safe_mob = mask_phone_value(raw_phone, str(fee_row.get("gender") or ""))
+        mode_mob_str = f"{mode_str} | Mob: {safe_mob}" if safe_mob else mode_str
+    else:
+        mode_mob_str = mode_str
     ops.extend([
-        f"{_TEXT_MUTED} rg BT /F2 {f_sz} Tf {col1_lbl:.1f} {ry:.1f} Td (Pay Mode) Tj ET",
-        f"{_TEXT_DARK} rg BT /F1 {f_sz} Tf {col1_val:.1f} {ry:.1f} Td (: {_pdf_escape(_trunc(mode_str, 22))}) Tj ET",
+        f"{_TEXT_MUTED} rg BT /F2 {f_sz} Tf {col1_lbl:.1f} {ry:.1f} Td (Pay / Mob) Tj ET",
+        f"{_TEXT_DARK} rg BT /F1 {f_sz} Tf {col1_val:.1f} {ry:.1f} Td (: {_pdf_escape(_trunc(mode_mob_str, 30))}) Tj ET",
         f"{_TEXT_MUTED} rg BT /F2 {f_sz} Tf {col2_lbl:.1f} {ry:.1f} Td (Received By) Tj ET",
         f"{_TEXT_DARK} rg BT /F1 {f_sz} Tf {col2_val:.1f} {ry:.1f} Td (: {_pdf_escape(_trunc(rec_by, 20))}) Tj ET",
     ])
