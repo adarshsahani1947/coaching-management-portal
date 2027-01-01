@@ -2993,6 +2993,7 @@ def admin_exams() -> Any:
                 exam_id = request.form.get("exam_id", type=int) or 0
                 g_pol = (request.form.get("gender_policy") or "mixed_gender").strip()
                 c_mix = (request.form.get("class_mixing") or "mix_classes_interleaved").strip()
+                r_ord = (request.form.get("roll_order") or "col_line_serial").strip()
                 seed_in = (request.form.get("shuffle_seed") or "").strip()
                 raw_sel_rooms = [int(x) for x in request.form.getlist("room_ids[]") if x.isdigit()]
                 sel_rooms = raw_sel_rooms if "room_ids_submitted" in request.form else None
@@ -3005,6 +3006,7 @@ def admin_exams() -> Any:
                     exam_id,
                     gender_policy=g_pol,
                     class_mixing=c_mix,
+                    roll_order=r_ord,
                     shuffle_seed=seed_in,
                     selected_room_ids=sel_rooms,
                     class_line_order=line_order or None,

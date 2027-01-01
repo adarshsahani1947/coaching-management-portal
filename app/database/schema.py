@@ -425,6 +425,7 @@ def build_schema_tables() -> Dict[str, Dict[str, Any]]:
                 ("target_classes", "TEXT DEFAULT ''"),
                 ("target_batch", "TEXT DEFAULT ''"),
                 ("seating_mode", "TEXT DEFAULT ''"),
+                ("roll_order", "TEXT DEFAULT 'col_line_serial'"),
                 ("gender_policy", "TEXT DEFAULT 'mixed_gender'"),
                 ("shuffle_seed", "TEXT DEFAULT ''"),
                 ("seating_locked", "INTEGER NOT NULL DEFAULT 0"),

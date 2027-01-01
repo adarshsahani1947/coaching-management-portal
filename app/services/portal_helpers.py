@@ -1922,6 +1922,12 @@ GENDER_POLICY_LABELS: Dict[str, str] = {
     "female_separate_rooms": "Separate Female Room(s)",
 }
 
+ROLL_ORDER_LABELS: Dict[str, str] = {
+    "col_line_serial": "Front-to-Back Seat-Line Serial (Left Line -> Right Line -> Next Column)",
+    "class_wise_col_serial": "Class-Wise Continuous Serial (Front-to-Back Per Class)",
+    "row_bench_serial": "Row-by-Row Horizontal Serial (Left -> Right Across Benches)",
+}
+
 
 def _parse_seat_slot_index(seat_no: Any) -> int:
     """Extract numeric bench slot (1, 2, 3...) from seat labels like 'R1C2-S2'."""
@@ -1991,6 +1997,7 @@ def generate_exam_seating_plan(
     *,
     gender_policy: str = "mixed_gender",
     class_mixing: str = "mix_classes_interleaved",
+    roll_order: str = "col_line_serial",
     shuffle_seed: str = "",
     selected_room_ids: Optional[List[int]] = None,
     class_line_order: Optional[List[str]] = None,
@@ -2001,8 +2008,9 @@ def generate_exam_seating_plan(
     Models real exam benches where S1, S2, S3 sit SIDE BY SIDE horizontally facing the board.
     Supports 10 randomization modes (including 2D Checkerboard, Anti-Friends Batch/Roll
     Separation, Zig-Zag Serpentine, Spaced Staggered, Vertical Class Lines, Row Bands,
-    Anti-Adjacent Side-by-Side, and Pure Cryptographic Random) and 5 gender policies
-    (Mixed, Same-Gender Benches, Separate Left/Right Columns, Separate Rows, Separate Rooms).
+    Anti-Adjacent Side-by-Side, and Pure Cryptographic Random), 5 gender policies
+    (Mixed, Same-Gender Benches, Separate Left/Right Columns, Separate Rows, Separate Rooms),
+    and 3 roll numbering sequences (`col_line_serial`, `class_wise_col_serial`, `row_bench_serial`).
     Assigns every eligible student a Room + Bench (Row, Col, Side-by-Side Seat Slot) and a
     UNIQUE PURE-NUMERIC Exam Roll Number (`YY + ExamID(2) + RoomSeq(2) + SeatSeq(3)`).
     """
@@ -2055,6 +2063,9 @@ def generate_exam_seating_plan(
     rng = random.Random(seed_str)
     g_pol = (gender_policy or "mixed_gender").strip().lower()
     c_pol = (class_mixing or "mix_classes_interleaved").strip().lower()
+    r_ord = (roll_order or "col_line_serial").strip().lower()
+    if r_ord not in ROLL_ORDER_LABELS:
+        r_ord = "col_line_serial"
 
     def _is_female(st: Dict[str, Any]) -> bool:
         return str(st.get("gender") or "").strip().lower() in ("female", "f", "girl", "woman")
@@ -2569,10 +2580,36 @@ def generate_exam_seating_plan(
                 continue
             rem_pool = _fill_room_smart(rs, rem_pool, c_pol)
 
-    # For row/bench-based modes, keep roll numbers ordered cleanly left-to-right across each bench (R1C1-S1, R1C1-S2, R1C2-S1...)
-    if c_pol not in ("class_seat_line_same_col", "class_bench_col_line"):
+    # Order seats before issuing serial roll numbers (`s_idx` -> `exam_roll_number`):
+    # - `col_line_serial` (default): Front-to-back down C1-S1 (R1..Rmax), then C1-S2 (R1..Rmax),
+    #   then C2-S1 (R1..Rmax), then C2-S2 (R1..Rmax)... so every student behind R1C1-S1 gets serial,
+    #   and where that ends, R1C1-S2 gets the next serial and behind them gets the next serial!
+    # - `class_wise_col_serial`: Every student of each class gets one unbroken serial roll range
+    #   (e.g. Class 10: 001..100, Class 12: 101..200), still running front-to-back down that class's lines!
+    # - `row_bench_serial`: Horizontal left-to-right row-by-row `(bench_row, bench_col, seat_slot)`.
+    if r_ord == "row_bench_serial":
         for rs in room_slots:
             rs["seats"].sort(key=lambda item: (item[0], item[1], item[2]))
+    elif r_ord == "class_wise_col_serial":
+        req_cls_idx = {
+            str(c or "").strip().lower(): i
+            for i, c in enumerate(class_line_order or [])
+            if str(c or "").strip()
+        }
+
+        def _cls_roll_rank(stu_d: Dict[str, Any]) -> Tuple[int, int, int, str]:
+            ck = _cls_key(stu_d)
+            ck_l = ck.lower()
+            if ck_l in req_cls_idx:
+                return (0, 0, req_cls_idx[ck_l], ck_l)
+            g_ord, nat_num, nat_s = _natural_class_sort_key(ck)
+            return (1, g_ord, nat_num, nat_s)
+
+        for rs in room_slots:
+            rs["seats"].sort(key=lambda item: (_cls_roll_rank(item[3]), item[1], item[2], item[0]))
+    else:
+        for rs in room_slots:
+            rs["seats"].sort(key=lambda item: (item[1], item[2], item[0]))
 
     existing_tokens = {
         int(r["student_id"]): str(r["verify_token"])
@@ -2629,16 +2666,20 @@ def generate_exam_seating_plan(
             "roll_end": rolls_in_room[-1] if rolls_in_room else "-",
         })
 
+    # Ensure backward-compatible live DBs without roll_order column upgrade seamlessly
+    ex_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(exams)").fetchall()}
+    if "roll_order" not in ex_cols:
+        conn.execute("ALTER TABLE exams ADD COLUMN roll_order TEXT DEFAULT 'col_line_serial'")
     conn.execute(
-        "UPDATE exams SET seating_mode = ?, gender_policy = ?, shuffle_seed = ? WHERE id = ?",
-        (c_pol, g_pol, seed_str, int(exam_id)),
+        "UPDATE exams SET seating_mode = ?, roll_order = ?, gender_policy = ?, shuffle_seed = ? WHERE id = ?",
+        (c_pol, r_ord, g_pol, seed_str, int(exam_id)),
     )
     conn.commit()
     mode_lbl = SEATING_MODE_LABELS.get(c_pol, c_pol.replace("_", " ").title())
     return (
         True,
         f"Seating plan generated for {assigned_total} student(s) across {len(room_slots)} room(s) using {mode_lbl}.",
-        {"assigned": assigned_total, "rooms": room_summaries, "shuffle_seed": seed_str},
+        {"assigned": assigned_total, "rooms": room_summaries, "shuffle_seed": seed_str, "roll_order": r_ord},
     )
 
 
@@ -2714,6 +2755,7 @@ def build_seating_plan_views(conn: Any, exam_id: int) -> Optional[Dict[str, Any]
         ]
         grid: List[List[Optional[Dict[str, Any]]]] = [[None for _ in range(max_c)] for _ in range(max_r)]
         class_counts: Dict[str, int] = {}
+        class_rolls: Dict[str, List[str]] = {}
         f_cnt = m_cnt = o_cnt = 0
         for idx, c in enumerate(roster):
             br = int(c.get("bench_row") or 0)
@@ -2746,6 +2788,8 @@ def build_seating_plan_views(conn: Any, exam_id: int) -> Optional[Dict[str, Any]
                         bench_slots_grid[rr_i][cc_i].append(c)
             cls_lbl = c.get("class_snapshot") or c.get("school_class") or "General"
             class_counts[cls_lbl] = class_counts.get(cls_lbl, 0) + 1
+            if c.get("exam_roll_number"):
+                class_rolls.setdefault(cls_lbl, []).append(str(c["exam_roll_number"]))
             g_low = str(c.get("gender_snapshot") or c.get("gender") or "").strip().lower()
             if g_low in ("female", "f"):
                 f_cnt += 1
@@ -2762,6 +2806,11 @@ def build_seating_plan_views(conn: Any, exam_id: int) -> Optional[Dict[str, Any]
                         key=lambda item: (int(item.get("seat_slot") or 1), int(item.get("seat_index") or 0))
                     )
 
+        class_roll_ranges = {
+            ck: (f"{rl[0]}-{rl[-1]}" if len(rl) > 1 else rl[0])
+            for ck, rl in class_rolls.items()
+            if rl
+        }
         rolls = [str(c.get("exam_roll_number") or "") for c in roster if c.get("exam_roll_number")]
         room_views.append({
             "room": rv["room"],
@@ -2780,10 +2829,12 @@ def build_seating_plan_views(conn: Any, exam_id: int) -> Optional[Dict[str, Any]
             "male_count": m_cnt,
             "other_count": o_cnt,
             "class_counts": class_counts,
+            "class_roll_ranges": class_roll_ranges,
         })
 
     raw_mode = str(exam_d.get("seating_mode") or "").strip().lower()
     raw_gpol = str(exam_d.get("gender_policy") or "mixed_gender").strip().lower()
+    raw_rord = str(exam_d.get("roll_order") or "col_line_serial").strip().lower()
     return {
         "exam": exam_d,
         "rooms": room_views,
@@ -2791,6 +2842,7 @@ def build_seating_plan_views(conn: Any, exam_id: int) -> Optional[Dict[str, Any]
         "target_classes": parse_exam_target_classes(exam_d),
         "seating_mode_label": SEATING_MODE_LABELS.get(raw_mode, raw_mode.replace("_", " ").title() or "Shuffled"),
         "gender_policy_label": GENDER_POLICY_LABELS.get(raw_gpol, raw_gpol.replace("_", " ").title()),
+        "roll_order_label": ROLL_ORDER_LABELS.get(raw_rord, ROLL_ORDER_LABELS["col_line_serial"]),
     }
 
 

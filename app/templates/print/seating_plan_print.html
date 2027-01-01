@@ -201,7 +201,7 @@
 
     <div class="nb-roll-banner">
       <span>Classes: {{ plan.target_classes|join(', ') if plan.target_classes else 'All Classes' }}</span>
-      <span>Policy: {{ plan.gender_policy_label or ((plan.exam.gender_policy or 'mixed_gender').replace('_', ' ')|title) }} &bull; {{ plan.seating_mode_label or ((plan.exam.seating_mode or 'shuffled').replace('_', ' ')|title) }}</span>
+      <span>Policy: {{ plan.gender_policy_label or ((plan.exam.gender_policy or 'mixed_gender').replace('_', ' ')|title) }} &bull; {{ plan.seating_mode_label or ((plan.exam.seating_mode or 'shuffled').replace('_', ' ')|title) }}{% if plan.roll_order_label %} &bull; {{ plan.roll_order_label }}{% endif %}</span>
       <span>Total Seated: {{ plan.total_assigned }}</span>
     </div>
 
@@ -258,7 +258,7 @@
 
     <div class="nb-roll-banner">
       <span>📌 Room Roll Range: {{ rv.roll_start }} &rarr; {{ rv.roll_end }}</span>
-      <span>Classes: {% for ck, cv in rv.class_counts.items() %}{{ ck }} ({{ cv }}){% if not loop.last %}, {% endif %}{% endfor %}</span>
+      <span>Classes: {% for ck, cv in rv.class_counts.items() %}{{ ck }} ({{ cv }}{% if rv.class_roll_ranges is defined and rv.class_roll_ranges.get(ck) and plan.exam.roll_order == 'class_wise_col_serial' %}: {{ rv.class_roll_ranges[ck] }}{% endif %}){% if not loop.last %}, {% endif %}{% endfor %}</span>
     </div>
 
     <div style="text-align:center;font-weight:800;font-size:0.78rem;color:#0369a1;background:#e0f2fe;padding:5px;border-radius:6px;margin-bottom:8px;">

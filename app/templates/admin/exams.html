@@ -441,6 +441,15 @@ function asToggleEditSub(sid) {
         </optgroup>
       </select>
     </div>
+    <div class="as-field">
+      <label>Roll Numbering Sequence (How Numeric Roll Numbers Flow in Each Room)</label>
+      {% set cur_rord = ex.roll_order or 'col_line_serial' %}
+      <select name="roll_order">
+        <option value="col_line_serial" {{ 'selected' if cur_rord == 'col_line_serial' else '' }}>Front-to-Back Seat-Line Serial (R1C1 Left &rarr; Behind &rarr; R1C1 Right &rarr; Behind &rarr; Next Col — Recommended)</option>
+        <option value="class_wise_col_serial" {{ 'selected' if cur_rord == 'class_wise_col_serial' else '' }}>Class-Wise Continuous Serial (Every Student of Each Class Gets Unbroken Serial Rolls, Front-to-Back)</option>
+        <option value="row_bench_serial" {{ 'selected' if cur_rord == 'row_bench_serial' else '' }}>Horizontal Row-by-Row Serial (Left &rarr; Right Across Each Row)</option>
+      </select>
+    </div>
     <div class="as-field" id="asClassLineOrderBox" style="{{ '' if ex.seating_mode in ('class_seat_line_same_col', 'class_bench_col_line', 'class_row_bands') else 'display:none;' }}">
       <label>Class Order (e.g., Class 9, Class 10 — applies to vertical line or row-band order)</label>
       <div style="display:flex;flex-wrap:wrap;gap:7px;padding:9px 10px;background:var(--primary-soft);border:1px solid var(--border-strong);border-radius:10px;margin-bottom:6px;">
@@ -532,7 +541,7 @@ function asToggleEditSub(sid) {
     <div>
       <h2 style="margin:0;">🪑 Generated Room-Wise Seating Plan ({{ seating_views.total_assigned }} Candidates)</h2>
       <div style="font-size:0.8rem;color:var(--text-secondary);margin-top:2px;">
-        Mode: <strong>{{ seating_views.seating_mode_label }}</strong> &bull; Gender: <strong>{{ seating_views.gender_policy_label }}</strong>
+        Mode: <strong>{{ seating_views.seating_mode_label }}</strong> &bull; Rolls: <strong>{{ seating_views.roll_order_label }}</strong> &bull; Gender: <strong>{{ seating_views.gender_policy_label }}</strong>
       </div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
@@ -542,6 +551,7 @@ function asToggleEditSub(sid) {
         <input type="hidden" name="exam_id" value="{{ ex.id }}" />
         <input type="hidden" name="gender_policy" value="{{ ex.gender_policy or 'mixed_gender' }}" />
         <input type="hidden" name="class_mixing" value="{{ ex.seating_mode or 'mix_classes_interleaved' }}" />
+        <input type="hidden" name="roll_order" value="{{ ex.roll_order or 'col_line_serial' }}" />
         <button type="submit" class="as-btn as-btn-outline as-btn-sm">🔀 Re-Shuffle Again</button>
       </form>
       <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_exam_seating_plan_print', exam_id=ex.id) }}" target="_blank">🖨️ Master + Room Notice Charts</a>

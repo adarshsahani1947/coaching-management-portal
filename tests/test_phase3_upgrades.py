@@ -611,7 +611,9 @@ def test_seating_plan_side_by_side_and_new_randomization_modes(app, login_as):
             )
             assert expected_total >= 16
 
-            # 1) 2D Checkerboard: no same class side-by-side AND no same class front-to-back
+            # 1) 2D Checkerboard + Default col_line_serial:
+            #    - No same class side-by-side AND no same class front-to-back
+            #    - Roll numbers flow front-to-back down C1-S1, then C1-S2, then C2-S1...
             ok, msg, info = generate_exam_seating_plan(
                 conn, exam_id, gender_policy="mixed_gender", class_mixing="checkerboard_2d", shuffle_seed="seed_cb"
             )
@@ -629,6 +631,32 @@ def test_seating_plan_side_by_side_and_new_randomization_modes(app, login_as):
                     if r > 0 and len(occ) == 2 and len(rv["bench_grid"][r - 1][c]) == 2:
                         assert occ[0]["school_class"] != rv["bench_grid"][r - 1][c][0]["school_class"]
                         assert occ[1]["school_class"] != rv["bench_grid"][r - 1][c][1]["school_class"]
+            # Check col_line_serial: C1-S1 (R1..R4) = 001..004, then C1-S2 (R1..R4) = 005..008!
+            c1_s1_rolls = [int(rv["bench_slots_grid"][r][0][0]["exam_roll_number"]) for r in range(4) if rv["bench_slots_grid"][r][0][0]]
+            c1_s2_rolls = [int(rv["bench_slots_grid"][r][0][1]["exam_roll_number"]) for r in range(4) if rv["bench_slots_grid"][r][0][1]]
+            assert len(c1_s1_rolls) >= 2 and len(c1_s2_rolls) >= 2
+            assert c1_s1_rolls == list(range(c1_s1_rolls[0], c1_s1_rolls[0] + len(c1_s1_rolls)))
+            assert c1_s2_rolls[0] == c1_s1_rolls[-1] + 1
+            assert c1_s2_rolls == list(range(c1_s2_rolls[0], c1_s2_rolls[0] + len(c1_s2_rolls)))
+
+            # 1b) Class-Wise Continuous Serial (front-to-back per class):
+            #     All Class 11 get unbroken serial rolls, followed by all Class 12 unbroken serial rolls!
+            ok, msg, _ = generate_exam_seating_plan(
+                conn,
+                exam_id,
+                gender_policy="mixed_gender",
+                class_mixing="class_seat_line_same_col",
+                roll_order="class_wise_col_serial",
+                shuffle_seed="seed_cw",
+            )
+            assert ok, msg
+            plan_cw = build_seating_plan_views(conn, exam_id)
+            rv_cw = plan_cw["rooms"][0]
+            c11_rolls = sorted(int(s["exam_roll_number"]) for s in rv_cw["roster"] if s["school_class"] == "Class 11")
+            c12_rolls = sorted(int(s["exam_roll_number"]) for s in rv_cw["roster"] if s["school_class"] == "Class 12")
+            assert c11_rolls == list(range(c11_rolls[0], c11_rolls[0] + len(c11_rolls)))
+            assert c12_rolls[0] == c11_rolls[-1] + 1
+            assert c12_rolls == list(range(c12_rolls[0], c12_rolls[0] + len(c12_rolls)))
 
             # 2) Same-Gender Benches: ZERO benches have mixed Female + Male
             ok, msg, _ = generate_exam_seating_plan(
