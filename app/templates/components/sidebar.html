@@ -224,28 +224,23 @@
     {% endif %}
   </nav>
 
-  {# Contextual Bottom Quick Card (translucent card + pill CTA) #}
+  {# Contextual Bottom Quick Action Bar (compact single-row to maximize menu space) #}
   <div class="cmp-sidebar-cta">
     {% if effective_nav_role == 'admin' %}
-      <div class="cmp-sidebar-cta-title">Quick Backup</div>
-      <div class="cmp-sidebar-cta-sub">Download a verified archive of portal records &amp; config.</div>
-      <a class="cmp-sidebar-cta-btn" href="{{ url_for('admin.admin_backup') }}">Download ZIP</a>
+      <span class="cmp-sidebar-cta-title" title="Download a verified archive of portal records &amp; config.">💾 Quick Backup</span>
+      <a class="cmp-sidebar-cta-btn" href="{{ url_for('admin.admin_backup') }}" title="Download a verified ZIP backup of portal records &amp; config">Download ZIP</a>
     {% elif effective_nav_role == 'student' %}
-      <div class="cmp-sidebar-cta-title">Exam Center</div>
-      <div class="cmp-sidebar-cta-sub">Ready for practice? Open bilingual CBT mock tests.</div>
-      <a class="cmp-sidebar-cta-btn" href="{{ url_for('mocktest.student_dashboard') }}">Start Practice</a>
+      <span class="cmp-sidebar-cta-title" title="Open bilingual CBT mock tests.">🎯 Exam Center</span>
+      <a class="cmp-sidebar-cta-btn" href="{{ url_for('mocktest.student_dashboard') }}">Practice</a>
     {% elif effective_nav_role == 'teacher' %}
-      <div class="cmp-sidebar-cta-title">Question Bank</div>
-      <div class="cmp-sidebar-cta-sub">Manage bilingual questions &amp; online assessments.</div>
-      <a class="cmp-sidebar-cta-btn" href="{{ url_for('mocktest.question_bank_view') }}">Open Bank</a>
+      <span class="cmp-sidebar-cta-title" title="Manage bilingual questions &amp; online assessments.">📚 Question Bank</span>
+      <a class="cmp-sidebar-cta-btn" href="{{ url_for('mocktest.question_bank_view') }}">Open</a>
     {% elif effective_nav_role == 'pending_student' %}
-      <div class="cmp-sidebar-cta-title">Admission Status</div>
-      <div class="cmp-sidebar-cta-sub">Your application is under review by Administration.</div>
-      <a class="cmp-sidebar-cta-btn" href="{{ url_for('student.application_status') }}">View Status</a>
+      <span class="cmp-sidebar-cta-title" title="Your application is under review by Administration.">🕒 Admission</span>
+      <a class="cmp-sidebar-cta-btn" href="{{ url_for('student.application_status') }}">Status</a>
     {% elif effective_nav_role == 'developer' %}
-      <div class="cmp-sidebar-cta-title">System Health</div>
-      <div class="cmp-sidebar-cta-sub">Inspect database diagnostics &amp; runtime telemetry.</div>
-      <a class="cmp-sidebar-cta-btn" href="/readyz" target="_blank">Check /readyz</a>
+      <span class="cmp-sidebar-cta-title" title="Inspect database diagnostics &amp; runtime telemetry.">🩺 Health</span>
+      <a class="cmp-sidebar-cta-btn" href="/readyz" target="_blank">/readyz</a>
     {% endif %}
   </div>
 

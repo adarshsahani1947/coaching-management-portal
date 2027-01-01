@@ -202,39 +202,45 @@
 }
 
 .cmp-sidebar-cta {
-  margin: 8px 12px 12px;
-  padding: 14px;
-  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 10px 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
   background: var(--sidebar-card);
   border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .cmp-sidebar-cta-title {
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 800;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  letter-spacing: 0.03em;
   color: #fff;
-  margin-bottom: 4px;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cmp-sidebar-cta-sub {
-  font-size: 0.75rem;
-  color: rgba(255, 255, 255, 0.78);
-  margin-bottom: 10px;
-  line-height: 1.35;
+  display: none;
 }
 
 .cmp-sidebar-cta-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 7px 14px;
+  padding: 4px 10px;
   border-radius: var(--radius-pill);
   background: var(--yellow);
   color: #1f2441;
-  font-size: 0.76rem;
+  font-size: 0.7rem;
   font-weight: 800;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex-shrink: 0;
   border: 0;
   cursor: pointer;
   transition: transform var(--transition-fast), filter var(--transition-fast);
@@ -247,12 +253,12 @@
 }
 
 .cmp-sidebar-foot {
-  padding: 10px 14px;
+  padding: 7px 12px;
   border-top: 1px solid var(--sidebar-divider);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   color: var(--sidebar-muted);
 }
 
@@ -320,15 +326,15 @@
   html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-sidebar-search,
   html.cmp-sidebar-collapsed .cmp-sidebar:hover .cmp-nav-label,
   html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-nav-label,
-  html.cmp-sidebar-collapsed .cmp-sidebar:hover .cmp-sidebar-cta,
-  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-sidebar-cta,
   html.cmp-sidebar-collapsed .cmp-sidebar:hover .cmp-sidebar-ver,
   html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-sidebar-ver {
     display: block;
   }
 
   html.cmp-sidebar-collapsed .cmp-sidebar:hover .cmp-nav-section-head,
-  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-nav-section-head {
+  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-nav-section-head,
+  html.cmp-sidebar-collapsed .cmp-sidebar:hover .cmp-sidebar-cta,
+  html.cmp-sidebar-collapsed .cmp-sidebar:focus-within .cmp-sidebar-cta {
     display: flex;
   }
 
@@ -620,11 +626,11 @@
   .cmp-sidebar .cmp-brand-box,
   .cmp-sidebar .cmp-sidebar-search,
   .cmp-sidebar .cmp-nav-label,
-  .cmp-sidebar .cmp-sidebar-cta,
   .cmp-sidebar .cmp-sidebar-ver {
     display: block !important;
   }
-  .cmp-sidebar .cmp-nav-section-head {
+  .cmp-sidebar .cmp-nav-section-head,
+  .cmp-sidebar .cmp-sidebar-cta {
     display: flex !important;
   }
   .cmp-sidebar #cmpOpenCustomizeNav {
