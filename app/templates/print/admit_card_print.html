@@ -87,8 +87,8 @@
     <a class="as-btn as-btn-sm {{ 'as-btn-primary' if pp == opt else 'as-btn-outline' }}" href="{{ url_for(request.endpoint, **args_d) }}">{{ opt }}/Page</a>
     {% endfor %}
     {% endif %}
-    <button type="button" class="as-btn as-btn-secondary" onclick="window.print()">🖨️ Print A4 Admit Cards</button>
-    <button type="button" class="as-btn as-btn-outline" onclick="window.history.back()">&larr; Back</button>
+    <button type="button" class="as-btn as-btn-secondary" data-print-page="1">🖨️ Print A4 Admit Cards</button>
+    <button type="button" class="as-btn as-btn-outline" data-history-back="1">&larr; Back</button>
   </div>
 </div>
 
@@ -98,7 +98,7 @@
   <div class="as-ac-card">
     <div class="ac-hdr" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
       <div style="display:flex;align-items:center;gap:10px;">
-        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:{{ '40px' if pp == 1 else '28px' }};height:{{ '40px' if pp == 1 else '28px' }};border-radius:6px;background:#fff;padding:2px;object-fit:cover;" onerror="this.style.display='none'" />
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:{{ '40px' if pp == 1 else '28px' }};height:{{ '40px' if pp == 1 else '28px' }};border-radius:6px;background:#fff;padding:2px;object-fit:cover;" data-hide-on-error="1" />
         <div>
           <div class="ac-hdr-title" style="font-size:1.1rem;font-weight:900;letter-spacing:0.2px;">{{ cfg.INSTITUTE_FULL_NAME }}</div>
           {% if cfg.INSTITUTE_ADDRESS and pp == 1 %}<div style="font-size:0.78rem;opacity:0.92;">{{ cfg.INSTITUTE_ADDRESS }}</div>{% endif %}

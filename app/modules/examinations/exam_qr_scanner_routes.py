@@ -11,19 +11,23 @@ Supports:
 
 from __future__ import annotations
 
+import re
+import sqlite3
 from typing import Any, Dict, List, Optional
 
 from flask import Blueprint, flash, jsonify, redirect, render_template, request, session, url_for
 
 from app.config.settings import now_in_timezone
+from app.core.audit.service import record_audit_event
 from app.database.schema import get_db_connection
 from app.core.security import get_actor_label, require_module
 
 scanner_bp = Blueprint("scanner", __name__)
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
-def _check_scanner_auth() -> tuple[bool, bool, bool]:
-    """Return (is_admin, is_active_teacher, ok)."""
+def _check_scanner_auth(exam_id: Optional[int] = None) -> tuple[bool, bool, bool]:
+    """Return (is_admin, is_authorized_teacher, ok). Teachers need `can_manage_exams` or assignment on the exam."""
     is_admin = bool(session.get("admin_logged_in") and session.get("admin_id"))
     if is_admin:
         return True, False, True
@@ -32,11 +36,29 @@ def _check_scanner_auth() -> tuple[bool, bool, bool]:
         return False, False, False
     conn = get_db_connection()
     try:
-        tr = conn.execute("SELECT status FROM teachers WHERE id = ?", (int(tid),)).fetchone()
+        tr = conn.execute(
+            "SELECT status, COALESCE(can_manage_exams, 0) AS can_manage_exams FROM teachers WHERE id = ?",
+            (int(tid),),
+        ).fetchone()
+        if not tr or str(tr["status"] or "") != "Active":
+            return False, False, False
+        if int(tr["can_manage_exams"] or 0) == 1:
+            return False, True, True
+        if exam_id:
+            assigned = conn.execute(
+                "SELECT 1 FROM exam_subjects WHERE exam_id = ? AND assigned_teacher_id = ? LIMIT 1",
+                (int(exam_id), int(tid)),
+            ).fetchone()
+            if assigned:
+                return False, True, True
+            return False, False, False
+        any_assigned = conn.execute(
+            "SELECT 1 FROM exam_subjects WHERE assigned_teacher_id = ? LIMIT 1",
+            (int(tid),),
+        ).fetchone()
+        return False, bool(any_assigned), bool(any_assigned)
     finally:
         conn.close()
-    is_active = bool(tr and str(tr["status"] or "") == "Active")
-    return False, is_active, is_active
 
 
 def _resolve_student_subject_for_date(
@@ -85,6 +107,7 @@ def _record_single_scan(
     actor_name: str,
     teacher_id: Optional[int] = None,
     expected_room: str = "",
+    expected_exam_id: Optional[int] = None,
     scanned_at_override: Optional[str] = None,
 ) -> Dict[str, Any]:
     code = (raw_code or "").strip()
@@ -92,11 +115,19 @@ def _record_single_scan(
         code = code.rsplit("/verify/admit/", 1)[-1].strip()
     if not code:
         return {"ok": False, "status": 400, "error": "Scan a QR code or enter an Exam Roll Number."}
+    if not _ISO_DATE_RE.match(scan_date or ""):
+        return {"ok": False, "status": 400, "error": "Invalid exam date format (expected YYYY-MM-DD)."}
 
-    ac = conn.execute(
-        "SELECT * FROM exam_admit_cards WHERE verify_token = ? OR exam_roll_number = ?",
-        (code, code),
-    ).fetchone()
+    if expected_exam_id:
+        ac = conn.execute(
+            "SELECT * FROM exam_admit_cards WHERE exam_id = ? AND (verify_token = ? OR exam_roll_number = ?)",
+            (int(expected_exam_id), code, code),
+        ).fetchone()
+    else:
+        ac = conn.execute(
+            "SELECT * FROM exam_admit_cards WHERE verify_token = ? OR exam_roll_number = ?",
+            (code, code),
+        ).fetchone()
     if not ac:
         return {"ok": False, "status": 404, "error": f"Unknown Admit Card / Exam Roll Number: {code}"}
 
@@ -104,6 +135,10 @@ def _record_single_scan(
     ex = conn.execute("SELECT * FROM exams WHERE id = ?", (ac["exam_id"],)).fetchone()
     if not stu or not ex:
         return {"ok": False, "status": 404, "error": "Student or exam not found."}
+    if str(ex["status"] or "") != "Active":
+        return {"ok": False, "status": 409, "error": f"Exam '{ex['name']}' is not Active."}
+    if str(stu["status"] or "Active") != "Active":
+        return {"ok": False, "status": 409, "error": "Student account is not Active."}
 
     subject_name = _resolve_student_subject_for_date(conn, int(ac["exam_id"]), stu, scan_date, str(ex["name"]))
     assigned_room = str(ac["room_no"] or "").strip()
@@ -118,21 +153,20 @@ def _record_single_scan(
     room_mismatch = bool(exp_rm and assigned_room and exp_rm.lower() != assigned_room.lower())
     eff_room = assigned_room or exp_rm
 
-    existing = conn.execute(
-        "SELECT * FROM exam_attendance WHERE exam_id = ? AND student_id = ? AND exam_date = ?",
-        (ac["exam_id"], stu["id"], scan_date),
-    ).fetchone()
-    already = bool(existing)
     now_str = (scanned_at_override or now_in_timezone().strftime("%Y-%m-%d %H:%M:%S"))[:19]
-    if not existing:
-        conn.execute(
+    already = False
+    try:
+        cur = conn.execute(
             """
-            INSERT INTO exam_attendance
+            INSERT OR IGNORE INTO exam_attendance
                 (exam_id, student_id, exam_date, subject_name, admit_code, status, room_no, scanned_by_role, scanned_by_name, scanned_by_teacher_id, scanned_at)
             VALUES (?, ?, ?, ?, ?, 'Present', ?, ?, ?, ?, ?)
             """,
             (ac["exam_id"], stu["id"], scan_date, subject_name, ac["exam_roll_number"], eff_room, actor_role, actor_name, teacher_id, now_str),
         )
+        already = (cur.rowcount == 0)
+    except sqlite3.IntegrityError:
+        already = True
 
     msg = (
         f"Already checked in ({stu['name']} — Roll {ac['exam_roll_number']})."
@@ -270,13 +304,18 @@ def exam_scan_admin_mark() -> Any:
     if not (session.get("admin_logged_in") and session.get("admin_id")):
         return jsonify({"ok": False, "error": "Administrator login required."}), 403
     body = request.get_json(silent=True) or request.form
-    exam_id = int(body.get("exam_id") or 0)
-    student_id = int(body.get("student_id") or 0)
+    try:
+        exam_id = int(body.get("exam_id") or 0)
+        student_id = int(body.get("student_id") or 0)
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Invalid exam_id or student_id."}), 400
     scan_date = str(body.get("date") or body.get("exam_date") or now_in_timezone().strftime("%Y-%m-%d")).strip()[:10]
     mode = str(body.get("mode") or "present").strip().lower()
     actor_name, actor_role = get_actor_label("admin")
     if not exam_id or not student_id:
         return jsonify({"ok": False, "error": "Missing exam_id or student_id."}), 400
+    if not _ISO_DATE_RE.match(scan_date):
+        return jsonify({"ok": False, "error": "Invalid exam date format."}), 400
 
     conn = get_db_connection()
     try:
@@ -286,6 +325,13 @@ def exam_scan_admin_mark() -> Any:
                 (exam_id, student_id, scan_date),
             )
             conn.commit()
+            record_audit_event(
+                "exam_attendance_unmark",
+                actor_role="admin",
+                actor_id=int(session.get("admin_id") or 0),
+                actor_name=actor_name,
+                summary=f"Unmarked exam attendance exam_id={exam_id} student_id={student_id} date={scan_date}",
+            )
             return jsonify({"ok": True, "mode": "unmark", "message": "Candidate moved back to Not Marked."})
 
         ac = conn.execute(
@@ -302,9 +348,17 @@ def exam_scan_admin_mark() -> Any:
             actor_name=actor_name,
             teacher_id=None,
             expected_room=ac["room_no"] or "",
+            expected_exam_id=exam_id,
         )
         if res.get("ok"):
             conn.commit()
+            record_audit_event(
+                "exam_attendance_admin_mark",
+                actor_role="admin",
+                actor_id=int(session.get("admin_id") or 0),
+                actor_name=actor_name,
+                summary=f"Marked exam attendance exam_id={exam_id} student_id={student_id} date={scan_date}",
+            )
         status = int(res.pop("status", 200))
         return jsonify(res), status
     finally:
@@ -315,11 +369,19 @@ def exam_scan_admin_mark() -> Any:
 @require_module("module_qr_scan")
 @require_module("module_exams")
 def exam_scan_checkin() -> Any:
-    is_admin, is_teacher, _auth_ok = _check_scanner_auth()
-    if not _auth_ok:
-        return jsonify({"ok": False, "error": "Authentication required."}), 401
+    from app.core.security import is_rate_limited
+    if is_rate_limited("exam_scan_checkin", max_attempts=120, window_sec=60):
+        return jsonify({"ok": False, "error": "Too many check-in attempts. Please slow down."}), 429
 
     body = request.get_json(silent=True) or request.form
+    try:
+        expected_exam_id = int(body.get("exam_id") or 0) or None
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Invalid exam_id."}), 400
+    is_admin, is_teacher, _auth_ok = _check_scanner_auth(exam_id=expected_exam_id)
+    if not _auth_ok:
+        return jsonify({"ok": False, "error": "Authorized invigilator or administrator login required."}), 403
+
     raw_code = (body.get("code") or body.get("token") or "").strip()
     scan_date = (body.get("exam_date") or body.get("date") or now_in_timezone().strftime("%Y-%m-%d")).strip()[:10]
     expected_room = (body.get("room_no") or body.get("selected_room") or "").strip()
@@ -336,6 +398,7 @@ def exam_scan_checkin() -> Any:
             actor_name=actor_name,
             teacher_id=t_tid,
             expected_room=expected_room,
+            expected_exam_id=expected_exam_id,
         )
         if res.get("ok"):
             conn.commit()
@@ -351,16 +414,18 @@ def exam_scan_checkin() -> Any:
 @require_module("module_exams")
 def exam_scan_offline_pack() -> Any:
     """Download shuffled admit-card roster for true offline exam-day QR attendance scanning."""
-    is_admin, is_teacher, _auth_ok = _check_scanner_auth()
+    exam_id = request.args.get("exam_id", type=int)
+    is_admin, is_teacher, _auth_ok = _check_scanner_auth(exam_id=exam_id)
     if not _auth_ok:
-        return jsonify({"ok": False, "error": "Authentication required."}), 401
+        return jsonify({"ok": False, "error": "Authorized invigilator or administrator login required."}), 403
     from app.core.security import is_rate_limited
     if is_rate_limited("exam_scan_offline_pack", max_attempts=20, window_sec=60):
         return jsonify({"ok": False, "error": "Too many offline pack downloads. Please wait."}), 429
 
-    exam_id = request.args.get("exam_id", type=int)
     scan_date = (request.args.get("date") or now_in_timezone().strftime("%Y-%m-%d")).strip()[:10]
     room_filter = (request.args.get("room") or "").strip()
+    if not _ISO_DATE_RE.match(scan_date):
+        return jsonify({"ok": False, "error": "Invalid exam date format."}), 400
 
     conn = get_db_connection()
     try:
@@ -397,7 +462,13 @@ def exam_scan_offline_pack() -> Any:
         }
         for c in cards:
             c["already_marked"] = int(c["student_id"]) in marked_ids
-            c["subject"] = _resolve_student_subject_for_date(conn, eid, str(c.get("school_class") or ""), scan_date, str(ex["name"]))
+            c["subject"] = _resolve_student_subject_for_date(
+                conn,
+                eid,
+                {**c, "id": c["student_id"]},
+                scan_date,
+                str(ex["name"]),
+            )
 
         rooms = [
             dict(r)

@@ -27,9 +27,11 @@ from app.core.policies import (
     admin_has_permission,
     can_view_student_record,
 )
+from app.core.decorators import admin_permission_required
 from app.core.security import (
     admin_required,
     get_active_web_session,
+    require_module,
     student_required,
     teacher_required,
 )
@@ -68,11 +70,22 @@ def _teacher_assigned_pairs(conn: Any, teacher_id: int) -> set[tuple[str, str]]:
     return {(str(r["school_class"]), str(r["batch"] or "").strip().lower()) for r in rows}
 
 
+def _pair_allowed(allowed_pairs: set[tuple[str, str]], school_class: Any, batch: Any) -> bool:
+    if not allowed_pairs:
+        return False
+    norm = {(str(c or "").strip().lower(), str(b or "").strip().lower()) for c, b in allowed_pairs}
+    sc = str(school_class or "").strip().lower()
+    sb = str(batch or "").strip().lower()
+    return (sc, "") in norm or (sc, sb) in norm
+
+
 # ==============================================================================
 # 1. ADMIN UPGRADES
 # ==============================================================================
 @upgrades_bp.route("/admin/fees/<int:fee_id>/reverse", methods=["POST"])
 @admin_required
+@admin_permission_required("reverse_fees")
+@require_module("module_fees")
 def admin_reverse_fee(fee_id: int) -> Any:
     aid = int(session["admin_id"])
     aname = str(session.get("admin_name") or session.get("admin_username") or "Admin")
@@ -95,6 +108,8 @@ def admin_reverse_fee(fee_id: int) -> Any:
 
 @upgrades_bp.route("/admin/finance/cash-register/lock", methods=["POST"])
 @admin_required
+@admin_permission_required("lock_cash_register")
+@require_module("module_fees")
 def admin_lock_cash_register() -> Any:
     aid = int(session["admin_id"])
     aname = str(session.get("admin_name") or session.get("admin_username") or "Admin")
@@ -137,6 +152,7 @@ def payment_gateway_webhook() -> Any:
 
 @upgrades_bp.route("/admin/security/mfa-compliance")
 @admin_required
+@admin_permission_required("manage_admins")
 def admin_mfa_compliance() -> Any:
     """Mandatory MFA compliance dashboard + privileged Developer event alerts."""
     conn = get_db_connection()
@@ -177,6 +193,7 @@ def admin_mfa_compliance() -> Any:
 
 @upgrades_bp.route("/admin/sub-admins/role", methods=["POST"])
 @admin_required
+@admin_permission_required("manage_admins")
 def admin_update_sub_admin_role() -> Any:
     aid = int(session["admin_id"])
     conn = get_db_connection()
@@ -203,6 +220,7 @@ def admin_update_sub_admin_role() -> Any:
 
 @upgrades_bp.route("/admin/substitutes", methods=["POST"])
 @admin_required
+@admin_permission_required("manage_academics")
 def admin_assign_substitute() -> Any:
     sc = (request.form.get("school_class") or "").strip()
     sb = (request.form.get("batch") or "").strip()
@@ -233,6 +251,7 @@ def admin_assign_substitute() -> Any:
 
 @upgrades_bp.route("/admin/timetable", methods=["POST"])
 @admin_required
+@admin_permission_required("manage_academics")
 def admin_add_timetable_slot() -> Any:
     sc = (request.form.get("school_class") or "").strip()
     sb = (request.form.get("batch") or "").strip()
@@ -267,6 +286,7 @@ def admin_add_timetable_slot() -> Any:
 # ==============================================================================
 @upgrades_bp.route("/teacher/attendance/one-tap", methods=["POST"])
 @teacher_required
+@require_module("module_attendance")
 def teacher_one_tap_attendance() -> Any:
     """One-tap mobile batch attendance: marks everyone Present except tapped Absent/Leave IDs."""
     tid = int(session["teacher_id"])
@@ -322,12 +342,20 @@ def teacher_homework() -> Any:
                 sub_id = request.form.get("submission_id", type=int) or 0
                 grade_note = (request.form.get("grade_note") or "").strip()[:200]
                 status = (request.form.get("status") or "Checked").strip()[:32]
-                conn.execute(
-                    "UPDATE homework_submissions SET status = ?, grade_note = ?, reviewed_at = ? WHERE id = ?",
-                    (status, grade_note, now_in_timezone().strftime("%Y-%m-%d %H:%M:%S"), sub_id),
+                cur_g = conn.execute(
+                    """
+                    UPDATE homework_submissions
+                    SET status = ?, grade_note = ?, reviewed_at = ?
+                    WHERE id = ?
+                      AND assignment_id IN (SELECT id FROM homework_assignments WHERE teacher_id = ?)
+                    """,
+                    (status, grade_note, now_in_timezone().strftime("%Y-%m-%d %H:%M:%S"), sub_id, tid),
                 )
                 conn.commit()
-                flash("Homework submission reviewed.", "success")
+                if cur_g.rowcount == 0:
+                    flash("Submission not found or not owned by you.", "danger")
+                else:
+                    flash("Homework submission reviewed.", "success")
                 return redirect(url_for("upgrades.teacher_homework"))
 
             title = (request.form.get("title") or "").strip()[:160]
@@ -336,6 +364,10 @@ def teacher_homework() -> Any:
             sc = (request.form.get("school_class") or "").strip()
             sb = (request.form.get("batch") or "").strip()
             due_date = (request.form.get("due_date") or "").strip()[:10]
+            allowed_pairs = _teacher_assigned_pairs(conn, tid)
+            if not _pair_allowed(allowed_pairs, sc, sb):
+                flash("You can only publish homework for your assigned classes/batches.", "danger")
+                return redirect(url_for("upgrades.teacher_homework"))
             att_file, att_err = save_validated_upload(
                 request.files.get("attachment"), f"hw_{tid}", ALLOWED_DOC_EXTS, MAX_DOC_BYTES, "Homework Attachment", PRIVATE_DOCS_DIR
             )
@@ -383,13 +415,22 @@ def teacher_homework() -> Any:
 @upgrades_bp.route("/teacher/doubts", methods=["GET", "POST"])
 @teacher_required
 def teacher_doubts() -> Any:
+    tid = int(session["teacher_id"])
     tname = str(session.get("teacher_name") or session.get("teacher_username") or "Teacher")
     conn = get_db_connection()
     try:
+        allowed_pairs = _teacher_assigned_pairs(conn, tid)
         if request.method == "POST":
             did = request.form.get("doubt_id", type=int) or 0
             reply = (request.form.get("reply_text") or "").strip()[:1000]
             if did and reply:
+                d_row = conn.execute(
+                    "SELECT s.school_class, s.batch FROM student_doubts d JOIN students s ON s.id = d.student_id WHERE d.id = ?",
+                    (did,),
+                ).fetchone()
+                if not d_row or not _pair_allowed(allowed_pairs, d_row["school_class"], d_row["batch"]):
+                    flash("You can only answer doubts from your assigned classes/batches.", "danger")
+                    return redirect(url_for("upgrades.teacher_doubts"))
                 conn.execute(
                     """
                     UPDATE student_doubts
@@ -402,18 +443,22 @@ def teacher_doubts() -> Any:
                 flash("Doubt reply posted.", "success")
             return redirect(url_for("upgrades.teacher_doubts"))
 
-        doubts = [
+        all_doubts = [
             dict(r)
             for r in conn.execute(
                 """
-                SELECT d.*, s.name AS student_name, s.admission_number
+                SELECT d.*, s.name AS student_name, s.admission_number, s.school_class, s.batch
                 FROM student_doubts d
                 JOIN students s ON s.id = d.student_id
                 ORDER BY CASE WHEN d.status = 'Open' THEN 0 ELSE 1 END, d.id DESC
-                LIMIT 60
+                LIMIT 100
                 """
             ).fetchall()
         ]
+        doubts = [
+            d for d in all_doubts
+            if _pair_allowed(allowed_pairs, d.get("school_class"), d.get("batch"))
+        ][:60]
     finally:
         conn.close()
     return render_template("upgrades/doubts.html", portal_role="teacher", doubts=doubts)
@@ -455,10 +500,19 @@ def ptm_student_summary(student_id: int) -> Any:
 
 
 @upgrades_bp.route("/teacher/exams/blueprint-preview", methods=["POST"])
+@require_module("module_exams")
 def exam_blueprint_preview() -> Any:
-    role, _, _, _, _ = get_active_web_session()
+    role, uid, _, _, _ = get_active_web_session()
     if role not in ("admin", "teacher"):
         return jsonify({"ok": False, "error": "Forbidden"}), 403
+    if role == "teacher":
+        conn = get_db_connection()
+        try:
+            tr = conn.execute("SELECT COALESCE(can_manage_mock_tests, 0) AS cm FROM teachers WHERE id = ?", (int(uid or 0),)).fetchone()
+        finally:
+            conn.close()
+        if not tr or int(tr["cm"] or 0) != 1:
+            return jsonify({"ok": False, "error": "Forbidden"}), 403
     payload = request.get_json(silent=True) or {}
     blueprint = payload.get("blueprint") or []
     qids = generate_blueprint_questions(blueprint)
@@ -468,17 +522,35 @@ def exam_blueprint_preview() -> Any:
 
 
 @upgrades_bp.route("/teacher/exams/<int:test_id>/item-analysis")
+@require_module("module_exams")
 def exam_item_analysis(test_id: int) -> Any:
-    role, _, _, _, _ = get_active_web_session()
+    role, uid, _, _, _ = get_active_web_session()
     if role not in ("admin", "teacher"):
         return jsonify({"ok": False, "error": "Forbidden"}), 403
+    if role == "teacher":
+        conn = get_db_connection()
+        try:
+            tr = conn.execute("SELECT COALESCE(can_manage_mock_tests, 0) AS cm FROM teachers WHERE id = ?", (int(uid or 0),)).fetchone()
+        finally:
+            conn.close()
+        if not tr or int(tr["cm"] or 0) != 1:
+            return jsonify({"ok": False, "error": "Forbidden"}), 403
+        from exam_system.database.connection import get_exam_db_connection
+        from app.modules.examinations.engine import can_manage_resource
+        ec = get_exam_db_connection()
+        try:
+            trow = ec.execute("SELECT created_by_role, created_by_id FROM mock_tests WHERE id = ?", (int(test_id),)).fetchone()
+        finally:
+            ec.close()
+        if not trow or not can_manage_resource("teacher", int(uid or 0), trow["created_by_role"], trow["created_by_id"]):
+            return jsonify({"ok": False, "error": "Forbidden"}), 403
     items = analyze_test_items(test_id)
     return jsonify({"ok": True, "test_id": test_id, "items": items}), 200
 
 
 @upgrades_bp.route("/teacher/leave-requests/<int:req_id>/review", methods=["POST"])
 def review_student_leave(req_id: int) -> Any:
-    role, _, _, _, _ = get_active_web_session()
+    role, uid, _, _, _ = get_active_web_session()
     if role not in ("admin", "teacher"):
         return jsonify({"ok": False, "error": "Forbidden"}), 403
     decision = (request.form.get("decision") or "Approved").strip()
@@ -487,6 +559,14 @@ def review_student_leave(req_id: int) -> Any:
     actor = str(session.get(f"{role}_name") or session.get(f"{role}_username") or role)
     conn = get_db_connection()
     try:
+        if role == "teacher":
+            lr = conn.execute(
+                "SELECT s.school_class, s.batch FROM student_leave_requests l JOIN students s ON s.id = l.student_id WHERE l.id = ?",
+                (int(req_id),),
+            ).fetchone()
+            allowed_pairs = _teacher_assigned_pairs(conn, int(uid or 0))
+            if not lr or not _pair_allowed(allowed_pairs, lr["school_class"], lr["batch"]):
+                return jsonify({"ok": False, "error": "Forbidden: student is outside your assigned classes/batches."}), 403
         conn.execute(
             "UPDATE student_leave_requests SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?",
             (decision, actor, now_in_timezone().strftime("%Y-%m-%d %H:%M:%S"), int(req_id)),
@@ -506,10 +586,21 @@ def student_homework() -> Any:
     sid = int(session["student_id"])
     conn = get_db_connection()
     try:
-        stu = dict(conn.execute("SELECT * FROM students WHERE id = ?", (sid,)).fetchone())
+        srow = conn.execute("SELECT * FROM students WHERE id = ?", (sid,)).fetchone()
+        if not srow:
+            return redirect(url_for("public.logout"))
+        stu = dict(srow)
         if request.method == "POST":
             aid = request.form.get("assignment_id", type=int) or 0
             remarks = (request.form.get("remarks") or "").strip()[:400]
+            sc_chk = str(stu.get("school_class") or "")
+            sb_chk = str(stu.get("batch") or "")
+            if not aid or not conn.execute(
+                "SELECT 1 FROM homework_assignments WHERE id = ? AND LOWER(school_class) = LOWER(?) AND (TRIM(COALESCE(batch,'')) = '' OR LOWER(batch) = LOWER(?))",
+                (aid, sc_chk, sb_chk),
+            ).fetchone():
+                flash("Assignment not found for your class/batch.", "danger")
+                return redirect(url_for("upgrades.student_homework"))
             sub_file, sub_err = save_validated_upload(
                 request.files.get("submission_file"), f"hwsub_{sid}", ALLOWED_DOC_EXTS, MAX_DOC_BYTES, "Homework Submission", PRIVATE_DOCS_DIR
             )
@@ -643,6 +734,7 @@ def student_timetable() -> Any:
 
 @upgrades_bp.route("/api/student/cbt-insights/<int:test_id>")
 @student_required
+@require_module("module_exams")
 def student_cbt_peer_insights(test_id: int) -> Any:
     """Anonymous peer percentile & pacing insight for an approved student's latest attempt."""
     sid = int(session["student_id"])
@@ -650,6 +742,20 @@ def student_cbt_peer_insights(test_id: int) -> Any:
 
     econn = get_exam_db_connection()
     try:
+        trow = econn.execute(
+            "SELECT result_visibility, ends_at_utc, results_released_at_utc FROM mock_tests WHERE id = ?",
+            (int(test_id),),
+        ).fetchone()
+        if not trow:
+            return jsonify({"ok": False, "error": "Test not found."}), 404
+        from app.modules.examinations.engine.analytics import _visibility_allows
+        if not _visibility_allows(
+            str(trow["result_visibility"] or "immediate"),
+            str(trow["ends_at_utc"] or ""),
+            False,
+            str(trow["results_released_at_utc"] or ""),
+        ):
+            return jsonify({"ok": False, "error": "Results for this test are not released yet."}), 403
         res = econn.execute(
             """
             SELECT total_score, max_marks, percentage, avg_time_per_question_sec

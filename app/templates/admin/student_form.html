@@ -14,13 +14,13 @@
   <h2>1. Identity &amp; Account</h2>
   <div class="as-form-grid">
     <div class="as-field"><label for="admStuNameEn">Full Name (English) *</label><input id="admStuNameEn" name="name" required value="{{ student.get('name', '') }}" data-auto-hi-target="admStuNameHi" /></div>
-    <div class="as-field"><label for="admStuNameHi">पूरा नाम (हिन्दी — Auto, Editable) <button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;" data-auto-hi-refresh="admStuNameEn:admStuNameHi">↻</button></label><input id="admStuNameHi" name="name_hi" value="{{ student.get('name_hi', '') }}" placeholder="हिन्दी में नाम" /></div>
+    <div class="as-field"><label for="admStuNameHi">पूरा नाम (हिन्दी — Auto, Editable) <button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;" data-auto-hi-refresh="admStuNameEn:admStuNameHi" aria-label="Auto-transliterate to Hindi">↻</button></label><input id="admStuNameHi" name="name_hi" value="{{ student.get('name_hi', '') }}" placeholder="हिन्दी में नाम" /></div>
     <div class="as-field"><label>Username *</label><input name="username" required value="{{ student.get('username', '') }}" /></div>
     <div class="as-field">
       <label>Password {{ '(leave blank to keep)' if is_edit else '*' }}</label>
       <div class="as-pw-wrap">
         <input id="asAdmStuPw" name="password" type="password" {{ '' if is_edit else 'required' }} placeholder="{{ 'Leave blank to keep existing' if is_edit else 'Min 6 chars' }}" />
-        <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asAdmStuPw', this)" title="Show/Hide">👁️</button>
+        <button type="button" class="as-pw-eye" data-toggle-pw="asAdmStuPw" aria-label="Toggle password visibility" title="Show/Hide">👁️</button>
       </div>
     </div>
     <div class="as-field"><label for="admStuFatherEn">Father's / Guardian's Name (English)</label><input id="admStuFatherEn" name="father_name" value="{{ student.get('father_name', '') }}" data-auto-hi-target="admStuFatherHi" /></div>

@@ -82,7 +82,7 @@
   <div class="res-hero as-no-print">
     <div style="display:flex;align-items:center;gap:12px;">
       {% if cfg.LOGO_PATH %}
-      <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:46px;height:46px;border-radius:10px;background:#fff;padding:3px;object-fit:cover;" onerror="this.style.display='none'" />
+      <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:46px;height:46px;border-radius:10px;background:#fff;padding:3px;object-fit:cover;" data-hide-on-error="1" />
       {% endif %}
       <div>
         <h1>📊 Exam Results Portal</h1>
@@ -187,7 +187,7 @@
   <div class="as-no-print" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
     <strong>✅ Identity Verified &mdash; Official Published Result</strong>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="window.print()">🖨️ Print Marksheet</button>
+      <button type="button" class="as-btn as-btn-primary as-btn-sm" data-print-page="1">🖨️ Print Marksheet</button>
       <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('public.public_result_lookup') }}">&larr; Check Another Result</a>
     </div>
   </div>
@@ -196,7 +196,7 @@
     <div class="res-sheet-hdr">
       <div style="display:flex;align-items:center;gap:10px;">
         {% if cfg.LOGO_PATH %}
-        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:42px;height:42px;border-radius:8px;background:#fff;padding:2px;object-fit:cover;" onerror="this.style.display='none'" />
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:42px;height:42px;border-radius:8px;background:#fff;padding:2px;object-fit:cover;" data-hide-on-error="1" />
         {% endif %}
         <div>
           <div style="font-size:1.14rem;font-weight:900;">{{ cfg.INSTITUTE_FULL_NAME }}</div>

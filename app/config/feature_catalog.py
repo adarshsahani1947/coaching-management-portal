@@ -36,6 +36,9 @@ FEATURE_FLAG_CATALOG: List[Dict[str, Any]] = [
     # Attendance
     {"key": "qr_attendance", "title": "QR Attendance & Exam Scanner", "category": "Attendance", "description": "Enable exam-day and campus QR scanning for instant attendance check-in.", "default_enabled": True, "allowed_roles": ["admin", "teacher"], "legacy_key": "module_qr_scan"},
     {"key": "manual_attendance", "title": "Manual Attendance Registers", "category": "Attendance", "description": "Enable manual daily student and faculty attendance registers.", "default_enabled": True, "allowed_roles": ["admin", "teacher"], "legacy_key": "module_attendance"},
+    {"key": "teacher_attendance", "title": "Faculty Attendance & Payouts", "category": "Attendance", "description": "Enable faculty attendance registers and salary payout tracking.", "default_enabled": True, "allowed_roles": ["admin", "teacher"], "legacy_key": "module_teacher_attendance"},
+    # Operations
+    {"key": "transport", "title": "Bus & Transport Routes", "category": "Operations", "description": "Enable bus routes, driver details, and student transport assignments.", "default_enabled": True, "allowed_roles": ["admin", "student"], "legacy_key": "module_transport"},
     # Communications
     {"key": "notifications", "title": "Notices & Announcements", "category": "Communication", "description": "Enable institute announcements and email/SMS notification alerts.", "default_enabled": True, "allowed_roles": ["admin", "teacher", "student"], "legacy_key": "module_announcements"},
     {"key": "student_messaging", "title": "Student Notices & Messaging", "category": "Communication", "description": "Allow student-targeted notices and communication updates.", "default_enabled": True, "allowed_roles": ["admin", "teacher", "student"]},
@@ -46,6 +49,7 @@ FEATURE_FLAG_CATALOG: List[Dict[str, Any]] = [
     {"key": "analytics", "title": "Academic & Revenue Analytics", "category": "Documents & Data", "description": "Enable dashboard charts, subject/topic breakdowns, and admission analytics.", "default_enabled": True, "allowed_roles": ["admin", "teacher", "student"]},
     {"key": "data_exports", "title": "CSV / Excel / Privacy Exports", "category": "Documents & Data", "description": "Allow authorized CSV/Excel exports and personal-data export packages.", "default_enabled": True, "allowed_roles": ["admin", "teacher", "student"]},
     # System
+    {"key": "multi_centre_switching", "title": "Multi-Centre / Branch Switching", "category": "Platform", "description": "Enable multi-centre and branch workspace switching (keep disabled for single-institute deployments).", "default_enabled": False, "allowed_roles": ["admin"]},
     {"key": "maintenance_mode", "title": "Maintenance Mode Banner", "category": "Platform", "description": "Display a global maintenance notice and restrict non-admin write operations when enabled.", "default_enabled": False, "allowed_roles": ["admin", "developer"], "legacy_key": "maintenance_mode"},
 ]
 

@@ -43,7 +43,7 @@
   {% endif %}
   {% if modules.module_fees %}
     <a href="{{ url_for('student.student_fees') }}" style="text-decoration:none;">
-      {{ kpi_card('Paid Fee Receipts', fees_paid_count, 'View ledger & receipts →', '💳', 'yellow') }}
+      {{ kpi_card('Paid Fee Receipts', fees_receipt_count if fees_receipt_count is defined else fees_paid_count, ((fees_months_covered ~ ' months covered • ') if (fees_months_covered is defined and fees_months_covered > 0) else '') ~ 'View ledger →', '💳', 'yellow') }}
     </a>
   {% endif %}
   {% if modules.module_exams %}
@@ -62,7 +62,7 @@
     <div class="cmp-card-title"><h2>Academic Profile Overview</h2></div>
     <div class="cmp-table-wrap">
       <table class="cmp-table">
-        <tr><th style="text-align:left;width:36%;">Name</th><td><strong>{{ student.name }}</strong> <span style="color:var(--text-muted);">(@{{ student.username }})</span></td></tr>
+        <tr><th style="text-align:left;width:36%;">Name</th><td data-no-translate><strong>{{ student.name }}</strong> <span style="color:var(--text-muted);">(@{{ student.username }})</span></td></tr>
         <tr><th style="text-align:left;">Admission No / Roll</th><td class="tabular-nums">{{ student.admission_number or 'Pending' }} / {{ student.roll_number or '—' }}</td></tr>
         <tr><th style="text-align:left;">{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</th><td>{{ student.school_class or '—' }} / {{ student.batch or '—' }}</td></tr>
         <tr><th style="text-align:left;">Session</th><td>{{ student.academic_session or default_academic_session }}</td></tr>

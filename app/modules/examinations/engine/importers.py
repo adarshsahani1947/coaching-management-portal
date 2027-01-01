@@ -765,6 +765,28 @@ def _normalize_sections_meta(
     return out
 
 
+def _validate_xlsx_archive(raw_b: bytes) -> Optional[str]:
+    """Validate an .xlsx ZIP archive against zip-bombs before opening with openpyxl."""
+    import zipfile
+    if not raw_b.startswith(b"PK\x03\x04"):
+        return "Invalid Excel (.xlsx) signature."
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw_b)) as zf:
+            infos = zf.infolist()
+            if len(infos) > 500:
+                return "Excel archive contains too many entries."
+            total_uncompressed = 0
+            for zi in infos:
+                total_uncompressed += zi.file_size
+                if zi.compress_size > 0 and (zi.file_size / zi.compress_size) > 100:
+                    return "Excel archive rejected (suspicious compression ratio)."
+                if total_uncompressed > 50 * 1024 * 1024:
+                    return "Excel archive exceeds safe uncompressed size limit (50 MB)."
+    except Exception:
+        return "Invalid or corrupted Excel (.xlsx) archive."
+    return None
+
+
 def parse_paper_for_preview(
     raw_bytes_or_text: Union[bytes, str],
     filename: str = "",
@@ -787,8 +809,9 @@ def parse_paper_for_preview(
     # 1. Dispatch by format/extension
     if (isinstance(raw_bytes_or_text, (bytes, bytearray)) and (fname_lc.endswith(".xlsx") or fmt_lc == "xlsx")):
         raw_b = bytes(raw_bytes_or_text)
-        if not raw_b.startswith(b"PK\x03\x04"):
-            return {"ok": False, "error": "Invalid Excel (.xlsx) signature.", "paper_meta": {}, "questions": [], "warnings": []}
+        zip_err = _validate_xlsx_archive(raw_b)
+        if zip_err:
+            return {"ok": False, "error": zip_err, "paper_meta": {}, "questions": [], "warnings": []}
         try:
             import openpyxl
         except ImportError:
@@ -801,6 +824,9 @@ def parse_paper_for_preview(
             for vals in rows_iter:
                 if not vals or not any(v is not None and str(v).strip() for v in vals):
                     continue
+                if len(raw_rows) >= 2000:
+                    warnings.append("Row limit reached: only the first 2,000 rows were parsed.")
+                    break
                 raw_rows.append({headers[i]: ("" if vals[i] is None else vals[i]) for i in range(min(len(headers), len(vals)))})
             wb.close()
         except Exception as exc:
@@ -1453,7 +1479,7 @@ def export_questions_csv(filters: Dict[str, Any]) -> str:
             "table_en_json": _csv_safe(q.get("table_en_json", "")),
             "table_hi_json": _csv_safe(q.get("table_hi_json", "")),
             "math_enabled": q.get("math_enabled", 0),
-            "tags": ",".join(q.get("tags") or []),
+            "tags": _csv_safe(",".join(q.get("tags") or [])),
             "status": q["status"],
         })
     return buf.getvalue()

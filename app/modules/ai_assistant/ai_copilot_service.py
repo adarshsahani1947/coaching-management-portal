@@ -600,9 +600,12 @@ def _cache_set(key: str, payload: Dict[str, Any]) -> None:
 
 def live_gk_search(query: str, lang: str = "hi") -> Dict[str, Any]:
     """
-    5-Source Zero-Key Public Knowledge Aggregator:
+    5-Source Zero-Key Public Knowledge Aggregator (parallelized with a 4.5s wall-clock cap
+    so PythonAnywhere WSGI workers are never starved by slow upstream APIs):
       Hindi Wikipedia, English Wikipedia (+ langlink bridge), Wikidata, DuckDuckGo, Dictionary API.
     """
+    from concurrent.futures import ThreadPoolExecutor, wait as _futures_wait
+
     norm_lang = lang if lang in ("hi", "en", "both") else "hi"
     cache_key = f"v2:{norm_lang}:{(query or '').strip().lower()}"
     cached = _cache_get(cache_key)
@@ -616,25 +619,47 @@ def live_gk_search(query: str, lang: str = "hi") -> Dict[str, Any]:
     dict_res: Optional[Dict[str, Any]] = None
 
     has_devanagari = _is_hindi_text(query)
+    deadline = time.monotonic() + 4.5
 
-    # 1. Dictionary lookup if vocabulary/meaning query
-    dict_res = _dictionary_lookup(query)
+    def _safe_call(fn: Any, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except Exception:
+            return None
 
-    # 2. Wikipedia (Hindi + English with langlink bridge)
-    if norm_lang in ("hi", "both") and has_devanagari:
-        hi_res = _wiki_search_and_summary("hi", query)
-    if norm_lang in ("en", "both") or not hi_res:
-        en_res = _wiki_search_and_summary("en", query, include_hi_langlink=(norm_lang in ("hi", "both") and not hi_res))
+    pool = ThreadPoolExecutor(max_workers=5)
+    try:
+        futures: Dict[str, Any] = {
+            "dict": pool.submit(_safe_call, _dictionary_lookup, query),
+            "wikidata": pool.submit(_safe_call, _wikidata_lookup, query, "hi" if norm_lang == "hi" else "en"),
+            "ddg": pool.submit(_safe_call, _ddg_instant_answer, query),
+            "en": pool.submit(_safe_call, _wiki_search_and_summary, "en", query, norm_lang in ("hi", "both")),
+        }
+        if norm_lang in ("hi", "both"):
+            futures["hi"] = pool.submit(_safe_call, _wiki_search_and_summary, "hi", query)
+        rem = max(0.2, deadline - time.monotonic())
+        done, _ = _futures_wait(list(futures.values()), timeout=rem)
+        if futures["dict"] in done:
+            dict_res = futures["dict"].result()
+        if futures["wikidata"] in done:
+            wd_res = futures["wikidata"].result()
+        if futures["ddg"] in done:
+            ddg_res = futures["ddg"].result()
+        if futures["en"] in done:
+            en_res = futures["en"].result()
+        if "hi" in futures and futures["hi"] in done:
+            hi_res = futures["hi"].result()
+
+        # Optional Hindi langlink bridge only if time budget remains
         if norm_lang in ("hi", "both") and not hi_res and en_res and en_res.get("hi_langlink"):
-            hi_res = _wiki_summary_by_title("hi", en_res["hi_langlink"])
-    if norm_lang in ("hi", "both") and not hi_res and not has_devanagari:
-        hi_res = _wiki_search_and_summary("hi", query)
-
-    # 3. Wikidata structured knowledge graph
-    wd_res = _wikidata_lookup(query, lang="hi" if norm_lang == "hi" else "en")
-
-    # 4. DuckDuckGo Instant Answer
-    ddg_res = _ddg_instant_answer(query)
+            rem2 = deadline - time.monotonic()
+            if rem2 >= 0.8:
+                f_bridge = pool.submit(_safe_call, _wiki_summary_by_title, "hi", en_res["hi_langlink"])
+                done2, _ = _futures_wait([f_bridge], timeout=rem2)
+                if f_bridge in done2:
+                    hi_res = f_bridge.result()
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
     sources: List[Dict[str, str]] = []
     seen_urls = set()
@@ -1339,6 +1364,7 @@ def answer_query(
     lang: str = "hi",
     ctx: Optional[Dict[str, Any]] = None,
     history: Optional[List[Dict[str, Any]]] = None,
+    allow_paid_llm: bool = True,
 ) -> Dict[str, Any]:
     """Unified Multi-Source AI Copilot router."""
     q = (query or "").strip()[:1000]
@@ -1412,8 +1438,8 @@ def answer_query(
         elif role == "teacher":
             ctx_note = f"Role=teacher, AssignedClasses={len(ctx.get('assigned_classes') or [])}"
 
-    # 5. Free / Configured Open-Model LLM Synthesis (Gemini Search Grounding -> Groq/OpenRouter/GitHub -> Open fallback)
-    llm_res = _call_optional_llm(q, norm_lang, web_result, ctx_note=ctx_note, history=history)
+    # 5. Free / Configured Open-Model LLM Synthesis (skip paid keyed LLM for guest-only sessions)
+    llm_res = _call_optional_llm(q, norm_lang, web_result, ctx_note=ctx_note, history=history) if allow_paid_llm else None
     if llm_res:
         merged_sources = list(web_result.get("sources") or [])
         seen = {s.get("url") for s in merged_sources}

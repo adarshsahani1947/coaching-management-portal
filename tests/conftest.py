@@ -58,10 +58,20 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Dict[str, P
         if hasattr(mod, "EXAM_MEDIA_DIR"):
             monkeypatch.setattr(mod, "EXAM_MEDIA_DIR", str(exam_media_dir))
 
-    # Reset rate buckets between tests
+    # Reset rate buckets and in-memory TTL/feature/config caches between tests
     import app.core.security as sec_mod
+    import app.core.cache as cache_mod
+    import app.core.features as feat_mod
     if hasattr(sec_mod, "_RATE_BUCKETS"):
         sec_mod._RATE_BUCKETS.clear()
+    if hasattr(cache_mod, "ttl_clear"):
+        cache_mod.ttl_clear()
+    if hasattr(feat_mod, "invalidate_feature_cache"):
+        feat_mod.invalidate_feature_cache()
+    if hasattr(settings_mod, "_CFG_CACHE"):
+        monkeypatch.setattr(settings_mod, "_CFG_CACHE", None)
+    if hasattr(settings_mod, "_CFG_MTIME"):
+        monkeypatch.setattr(settings_mod, "_CFG_MTIME", None)
 
     return {
         "root": tmp_path,

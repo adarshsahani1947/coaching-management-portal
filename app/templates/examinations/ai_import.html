@@ -29,7 +29,7 @@
   <div class="as-card">
     <h2 style="margin-top:0;font-size:1.05rem;">2. Reusable AI Prompt (PDF → JSON)</h2>
     <textarea id="aiPromptBox" class="as-input" rows="12" readonly style="width:100%;box-sizing:border-box;font-family:monospace;font-size:0.78rem;">{{ ai_prompt }}</textarea>
-    <button type="button" class="as-btn as-btn-outline as-btn-sm" style="margin-top:8px;" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('aiPromptBox').value)">📋 Copy Prompt</button>
+    <button type="button" class="as-btn as-btn-outline as-btn-sm" style="margin-top:8px;" data-copy-target="aiPromptBox">📋 Copy Prompt</button>
   </div>
 </div>
 

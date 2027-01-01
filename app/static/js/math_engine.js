@@ -93,10 +93,10 @@
     }
 
     function parsePower() {
-      let base = parseUnary();
+      let base = parsePostfix();
       if (peek() && peek().type === 'op' && peek().value === '^') {
         consume();
-        const exp = parsePower();
+        const exp = parseUnary();
         const res = Math.pow(base, exp);
         steps.push(`${roundSmart(base)} ^ ${roundSmart(exp)} = ${roundSmart(res)}`);
         base = res;

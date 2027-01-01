@@ -206,7 +206,7 @@ def _process_login(expected_role: str = "any") -> Any:
     if expected_role in ("admin", "teacher", "student"):
         role = expected_role
     identifier = (request.form.get("username") or request.form.get("identifier") or "").strip()
-    password = (request.form.get("password") or "").strip()
+    password = request.form.get("password") or ""
     confirm_takeover = (request.form.get("confirm_takeover") or "").strip() == "1"
 
     if not identifier or not password:
@@ -233,6 +233,9 @@ def _process_login(expected_role: str = "any") -> Any:
             if not adm or not verify_password(adm["password_hash"], password):
                 record_bruteforce_failure(bf_scope, identifier)
                 flash("Invalid Administrator credentials.", "danger")
+                return redirect(url_for("public.portal_home", role="admin"))
+            if str(adm["status"] if "status" in adm.keys() and adm["status"] is not None else "Active") != "Active":
+                flash("This Administrator account is disabled or suspended.", "danger")
                 return redirect(url_for("public.portal_home", role="admin"))
             clear_bruteforce_failures(bf_scope, identifier)
             if is_mfa_enabled("admin", int(adm["id"]), conn=conn):
@@ -884,8 +887,8 @@ def reset_password_verify_otp() -> Any:
 @public_bp.route("/auth/reset-password/confirm", methods=["POST"])
 def reset_password_confirm() -> Any:
     body = request.get_json(silent=True) or request.form
-    new_pw = (body.get("new_password") or "").strip()
-    confirm_pw = (body.get("confirm_password") or new_pw).strip()
+    new_pw = body.get("new_password") or ""
+    confirm_pw = body.get("confirm_password") if "confirm_password" in body else new_pw
     ctx = session.get("reset_pw_ctx")
     if not isinstance(ctx, dict) or not ctx.get("verified") or float(ctx.get("exp") or 0) < time.time():
         return jsonify({"ok": False, "error": "Please complete OTP verification first."}), 400
@@ -978,14 +981,22 @@ def api_cached_student_search() -> Any:
     is_teacher = bool(session.get("teacher_id") and not session.get("teacher_pending"))
     if not (is_admin or is_teacher):
         return jsonify({"ok": False, "error": "Authentication required."}), 401
+    teacher_can_fees = is_admin
+    teacher_allowed_pairs: Optional[set[tuple[str, str]]] = None
     if is_teacher and not is_admin:
         _tc = get_db_connection()
         try:
-            _tr = _tc.execute("SELECT status FROM teachers WHERE id = ?", (int(session["teacher_id"]),)).fetchone()
+            _tr = _tc.execute(
+                "SELECT status, COALESCE(can_update_fees, 0) AS can_update_fees FROM teachers WHERE id = ?",
+                (int(session["teacher_id"]),),
+            ).fetchone()
+            if not _tr or str(_tr["status"] or "") != "Active":
+                return jsonify({"ok": False, "error": "Active faculty account required."}), 403
+            teacher_can_fees = int(_tr["can_update_fees"] or 0) == 1
+            from app.modules.upgrades.portal_upgrades_routes import _teacher_assigned_pairs
+            teacher_allowed_pairs = _teacher_assigned_pairs(_tc, int(session["teacher_id"]))
         finally:
             _tc.close()
-        if not _tr or str(_tr["status"] or "") != "Active":
-            return jsonify({"ok": False, "error": "Active faculty account required."}), 403
 
     q = (request.args.get("q") or "").strip()
     cls = (request.args.get("school_class") or "").strip()
@@ -1034,8 +1045,16 @@ def api_cached_student_search() -> Any:
     finally:
         conn.close()
 
-    items = [
-        {
+    raw_items = pager["items"]
+    if is_teacher and not is_admin:
+        from app.modules.upgrades.portal_upgrades_routes import _pair_allowed
+        raw_items = [
+            r for r in raw_items
+            if _pair_allowed(teacher_allowed_pairs or set(), r.get("school_class"), r.get("batch"))
+        ]
+    items = []
+    for r in raw_items:
+        item = {
             "id": int(r["id"]),
             "name": r.get("name") or "",
             "username": r.get("username") or "",
@@ -1046,12 +1065,12 @@ def api_cached_student_search() -> Any:
             "admission_number": r.get("admission_number") or "",
             "phone": mask_phone_value(r.get("phone") or "", r.get("gender") or ""),
             "gender": r.get("gender") or "",
-            "monthly_fee": float(r.get("monthly_fee") or 0.0),
-            "bus_monthly_fee": float(r.get("bus_monthly_fee") or 0.0),
             "status": r.get("status") or "Active",
         }
-        for r in pager["items"]
-    ]
+        if teacher_can_fees:
+            item["monthly_fee"] = float(r.get("monthly_fee") or 0.0)
+            item["bus_monthly_fee"] = float(r.get("bus_monthly_fee") or 0.0)
+        items.append(item)
     return jsonify({
         "ok": True,
         "items": items,
@@ -1137,7 +1156,11 @@ def student_register_step1() -> Any:
         mother_name = (request.form.get("mother_name") or "").strip().upper()
         mother_name_hi = (request.form.get("mother_name_hi") or "").strip()[:120]
         username = (request.form.get("username") or "").strip()
-        password = (request.form.get("password") or "").strip()
+        password = request.form.get("password") or ""
+        confirm_password = request.form.get("confirm_password")
+        if confirm_password is not None and confirm_password != password:
+            flash("Password and confirm password do not match.", "danger")
+            return render_template("student/register_step1.html", form_data=request.form), 400
         email = (request.form.get("email") or "").strip().lower()
         phone, p_err = validate_phone(request.form.get("phone"), required=True)
         raw_dob = (request.form.get("dob") or "").strip()
@@ -1316,7 +1339,11 @@ def teacher_self_register() -> Any:
         full_name = (request.form.get("full_name") or "").strip().upper()
         full_name_hi = (request.form.get("full_name_hi") or "").strip()[:120]
         username = (request.form.get("username") or "").strip()
-        password = (request.form.get("password") or "").strip()
+        password = request.form.get("password") or ""
+        confirm_password = request.form.get("confirm_password")
+        if confirm_password is not None and confirm_password != password:
+            flash("Password and confirm password do not match.", "danger")
+            return render_template("teacher/self_register.html", form_data=request.form), 400
         email = (request.form.get("email") or "").strip().lower()
         phone, p_err = validate_phone(request.form.get("phone"), required=True)
         nat_id, nid_err = validate_aadhaar_12(request.form.get("national_id"), required=False)
@@ -2234,7 +2261,7 @@ def pwa_service_worker() -> Any:
     js = (
         f"const CACHE='cmp-v{APP_VERSION}';"
         "const PRECACHE=['/static/css/core/tokens.css','/static/css/core/base.css','/static/css/core/layout.css','/static/css/components/ui.css','/static/js/core/app.js'];"
-        "const OFFLINE_PAGES=['/','/exam/scan','/student/timetable','/student/admit-cards','/student/study-materials','/student/homework'];"
+        "const OFFLINE_PAGES=['/','/exam/scan'];"
         "self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(PRECACHE)).catch(()=>{}));self.skipWaiting();});"
         "self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))));self.clients.claim();});"
         "self.addEventListener('fetch',e=>{"

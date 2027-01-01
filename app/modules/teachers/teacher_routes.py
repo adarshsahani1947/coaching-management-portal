@@ -860,19 +860,23 @@ def teacher_student_enroll() -> Any:
                     flash(roll_msg, "danger")
                     return render_template("teacher/student_form.html", form_data=request.form)
                 roll_no = generate_next_roll_number(conn, school_class, batch)
+            from app.core.encryption_service import encrypt_sensitive
+            nid_enc = encrypt_sensitive(national_id, purpose="pii") if national_id else ""
+            nid_masked = (f"**** **** {national_id[-4:]}" if len(national_id) >= 4 else "") if national_id else ""
+            id_type_val = "aadhaar" if national_id else "none"
             now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
             cur_stu = conn.execute(
                 """
                 INSERT INTO students (
-                    username, password_hash, name, name_hi, father_name, father_name_hi, gender, phone, email, national_id, school_class, batch,
+                    username, password_hash, name, name_hi, father_name, father_name_hi, gender, phone, email, national_id, id_type, national_id_masked, school_class, batch,
                     academic_session, admission_number, roll_number, admission_date,
                     address_line, address_line_hi, post_office, police_station, city_block, subdivision, district, state, country, postal_code,
                     id_doc, status, registered_by_teacher, registered_by_teacher_id, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, ?, ?, ?)
                 """,
                 (
                     username, hash_password(password), name, name_hi, father_name, father_name_hi, gender, phone,
-                    (request.form.get("email") or "").strip().lower(), national_id, school_class, batch,
+                    (request.form.get("email") or "").strip().lower(), nid_enc, id_type_val, nid_masked, school_class, batch,
                     acad_sess, adm_no, roll_no, now_str[:10],
                     addr["address_line"], address_line_hi, addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
                     addr["district"], addr["state"], addr["country"], addr["postal_code"],
@@ -909,6 +913,12 @@ def teacher_student_detail(student_id: int) -> Any:
         if not stu:
             flash("Student not found.", "warning")
             return redirect(url_for("teacher.teacher_dashboard"))
+        if not (perms.get("can_edit_student") or perms.get("can_update_fees") or perms.get("can_approve_admissions")):
+            from app.modules.upgrades.portal_upgrades_routes import _pair_allowed, _teacher_assigned_pairs
+            allowed_pairs = _teacher_assigned_pairs(conn, tid)
+            if not _pair_allowed(allowed_pairs, stu["school_class"], stu["batch"]):
+                flash("You can only view students in your assigned classes/batches.", "danger")
+                return redirect(url_for("teacher.teacher_dashboard"))
 
         if request.method == "POST":
             action = (request.form.get("action") or "").strip()
@@ -1385,6 +1395,10 @@ def teacher_exam_report_cards(exam_id: int) -> Any:
         per_page = 1
     conn = get_db_connection()
     try:
+        perms = get_teacher_permissions(conn, int(session["teacher_id"]))
+        if not perms.get("can_manage_exams"):
+            flash("You do not have permission to print exam report cards.", "danger")
+            return redirect(url_for("teacher.teacher_dashboard"))
         ds = build_report_card_dataset(conn, exam_id, student_id=student_id, school_class=school_class, batch=batch)
     finally:
         conn.close()
@@ -1400,6 +1414,9 @@ def teacher_exam_report_cards(exam_id: int) -> Any:
 def teacher_seating_plan_print(exam_id: int) -> Any:
     conn = get_db_connection()
     try:
+        if not get_teacher_permissions(conn, int(session["teacher_id"])).get("can_manage_exams"):
+            flash("You do not have permission to print seating plans.", "danger")
+            return redirect(url_for("teacher.teacher_dashboard"))
         plan = build_seating_plan_views(conn, exam_id)
     finally:
         conn.close()
@@ -1421,6 +1438,9 @@ def teacher_exam_offline_roster_print(exam_id: int) -> Any:
     room_filter = (request.args.get("room") or "").strip()
     conn = get_db_connection()
     try:
+        if not get_teacher_permissions(conn, int(session["teacher_id"])).get("can_manage_exams"):
+            flash("You do not have permission to print exam rosters.", "danger")
+            return redirect(url_for("teacher.teacher_dashboard"))
         plan = build_seating_plan_views(conn, exam_id)
     finally:
         conn.close()
@@ -1450,6 +1470,9 @@ def teacher_admit_cards() -> Any:
     list_loaded = bool(q or show_all or ("page" in request.args) or search_id or request.args.get("load") == "1")
     conn = get_db_connection()
     try:
+        if not get_teacher_permissions(conn, int(session["teacher_id"])).get("can_manage_exams"):
+            flash("You do not have permission to manage admit cards.", "danger")
+            return redirect(url_for("teacher.teacher_dashboard"))
         exams = [dict(r) for r in conn.execute("SELECT * FROM exams ORDER BY CASE WHEN status='Active' THEN 0 ELSE 1 END, id DESC").fetchall()]
         selected_exam_id = request.args.get("exam_id", type=int) or (exams[0]["id"] if exams else 0)
         total_candidates = int(
@@ -1510,6 +1533,9 @@ def teacher_admit_cards_print() -> Any:
     actor, _ = get_actor_label("teacher")
     conn = get_db_connection()
     try:
+        if not get_teacher_permissions(conn, int(session["teacher_id"])).get("can_manage_exams"):
+            flash("You do not have permission to print admit cards.", "danger")
+            return redirect(url_for("teacher.teacher_dashboard"))
         exam = conn.execute("SELECT * FROM exams WHERE id=?", (exam_id,)).fetchone()
         if not exam:
             flash("Exam not found.", "warning")
@@ -1587,7 +1613,10 @@ def teacher_profile() -> Any:
     cfg = get_institute_config()
     conn = get_db_connection()
     try:
-        tchr = dict(conn.execute("SELECT * FROM teachers WHERE id=?", (tid,)).fetchone())
+        trow = conn.execute("SELECT * FROM teachers WHERE id=?", (tid,)).fetchone()
+        if not trow:
+            return redirect(url_for("public.logout"))
+        tchr = dict(trow)
         if request.method == "POST":
             action = (request.form.get("action") or "update_profile").strip()
             now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")

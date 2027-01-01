@@ -35,11 +35,13 @@ from app.services.pdf.pdf_receipt_and_marksheet_generator import (
     build_attendance_register_pdf,
     build_candidate_receipts_pdf,
     build_combined_student_and_office_pdf,
+    build_monthly_attendance_matrix_pdf,
     build_office_archive_zip,
     build_office_copy_pdf,
     build_student_marksheet_pdf,
 )
 from app.services.qr_generator import generate_qr_svg
+from app.core.decorators import admin_permission_required
 from app.core.security import (
     admin_required,
     get_actor_label,
@@ -319,6 +321,7 @@ def admin_api_student_sensitive(student_id: int) -> Any:
 # ------------------------------------------------------------------------------
 @admin_bp.route("/modules", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_settings")
 def admin_modules() -> Any:
     actor, _ = get_actor_label("admin")
     conn = get_db_connection()
@@ -387,7 +390,31 @@ def admin_modules() -> Any:
             layout = (request.form.get("receipt_layout") or "2up").strip().lower()
             norm_layout = "1up" if layout in ("1", "1up") else ("3up" if layout in ("3", "3up") else "2up")
             set_setting("receipt_layout", norm_layout, updated_by=actor, conn=conn)
+            # Sync overlapping legacy module toggles into feature_flags so both UIs stay aligned
+            _sync_map = {
+                "module_attendance": ("manual_attendance",),
+                "module_qr_scan": ("qr_attendance",),
+                "module_exams": ("live_examinations",),
+                "module_announcements": ("notifications",),
+                "student_registration_open": ("student_registration",),
+                "teacher_registration_open": ("teacher_registration",),
+            }
+            for s_key, f_keys in _sync_map.items():
+                if s_key in request.form or f"present_{s_key}" in request.form:
+                    en = 1 if request.form.get(s_key) == "1" else 0
+                    for fk in f_keys:
+                        conn.execute(
+                            "UPDATE feature_flags SET enabled = ?, updated_by = ?, updated_at = ? WHERE key = ?",
+                            (en, actor, now_in_timezone().strftime("%Y-%m-%d %H:%M:%S"), fk),
+                        )
             conn.commit()
+            try:
+                from app.core.cache import ttl_clear
+                from app.core.features import invalidate_feature_cache
+                ttl_clear()
+                invalidate_feature_cache()
+            except Exception:
+                pass
             log_app(f"Admin {actor} updated institute module flags.")
             flash("Service module settings saved and applied across the portal.", "success")
             return redirect(url_for("admin.admin_modules"))
@@ -441,6 +468,7 @@ def admin_student_hub() -> Any:
 
 @admin_bp.route("/students")
 @admin_required
+@admin_permission_required("manage_academics")
 def admin_students() -> Any:
     q = (request.args.get("q") or "").strip()
     cls_filter = (request.args.get("school_class") or "").strip()
@@ -687,6 +715,7 @@ def admin_students_export_csv() -> Any:
 @admin_bp.route("/students/new", methods=["GET", "POST"])
 @admin_bp.route("/students/<int:student_id>/edit", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_academics")
 def admin_student_form(student_id: int | None = None) -> Any:
     cfg = get_institute_config()
     actor, _ = get_actor_label("admin")
@@ -1146,6 +1175,7 @@ def admin_student_selective_print(student_id: int) -> Any:
 
 @admin_bp.route("/students/<int:student_id>/delete", methods=["POST"])
 @admin_required
+@admin_permission_required("manage_academics")
 def admin_student_delete(student_id: int) -> Any:
     conn = get_db_connection()
     try:
@@ -1336,6 +1366,7 @@ def _build_teacher_edit_preview(te: Dict[str, Any]) -> Dict[str, Any]:
 
 @admin_bp.route("/admissions", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_admissions")
 @require_module("module_admissions")
 def admin_admissions() -> Any:
     actor, _ = get_actor_label("admin")
@@ -1367,18 +1398,19 @@ def admin_admissions() -> Any:
                         """
                         INSERT INTO students (
                             username, password_hash, email, name, name_hi, father_name, father_name_hi, mother_name, mother_name_hi, dob, gender,
-                            phone, emergency_phone, national_id, roll_number, admission_number, academic_session,
+                            phone, emergency_phone, national_id, id_type, national_id_masked, is_minor, roll_number, admission_number, academic_session,
                             batch, school_class, stream, admission_date,
                             address_line, address_line_hi, post_office, police_station, city_block, subdivision, district, state, country, postal_code,
                             photo, id_doc, status, approved_by_name, approved_by_role, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, 'Admin', ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, 'Admin', ?, ?)
                         """,
                         (
                             reg_d["username"], reg_d["password_hash"], reg_d["email"], reg_d["name"], reg_d.get("name_hi") or "",
                             reg_d["father_name"], reg_d.get("father_name_hi") or "",
                             reg_d["mother_name"], reg_d.get("mother_name_hi") or "",
                             reg_d["dob"], reg_d["gender"], reg_d["phone"], reg_d["emergency_phone"],
-                            reg_d["national_id"], roll_no, adm_no, reg_d["academic_session"], reg_d["batch"],
+                            reg_d["national_id"], reg_d.get("id_type") or "none", reg_d.get("national_id_masked") or "",
+                            int(reg_d.get("is_minor") or 0), roll_no, adm_no, reg_d["academic_session"], reg_d["batch"],
                             reg_d["school_class"], reg_d["stream"], reg_d.get("admission_date") or now_str[:10],
                             reg_d["address_line"], reg_d.get("address_line_hi") or "", reg_d["post_office"], reg_d["police_station"], reg_d["city_block"],
                             reg_d.get("subdivision") or "", reg_d["district"], reg_d["state"], reg_d["country"], reg_d["postal_code"],
@@ -1599,6 +1631,7 @@ def admin_admissions() -> Any:
 # ------------------------------------------------------------------------------
 @admin_bp.route("/faculty", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_academics")
 def admin_faculty() -> Any:
     cfg = get_institute_config()
     actor, _ = get_actor_label("admin")
@@ -1649,16 +1682,16 @@ def admin_faculty() -> Any:
                         INSERT INTO teachers (
                             username, password_hash, full_name, full_name_hi, phone, email, national_id, subject, qualification, salary_amount,
                             address_line, address_line_hi, post_office, police_station, city_block, subdivision, district, state, country, postal_code,
-                            can_add_student, can_edit_student, can_approve_admissions, can_update_fees, can_manage_exams, can_post_notices,
+                            can_add_student, can_edit_student, can_approve_admissions, can_update_fees, can_manage_exams, can_manage_mock_tests, can_post_notices,
                             status, approved_by, approved_at, joining_date, profile_completed, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, ?, ?, 1, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, ?, ?, 1, ?, ?)
                         """,
                         (
                             username, hash_password(password), full_name, full_name_hi, phone, email, national_id_enc, subject, qualification, salary,
                             addr["address_line"], address_line_hi, addr["post_office"], addr["police_station"], addr["city_block"], addr["subdivision"],
                             addr["district"], addr["state"], addr["country"], addr["postal_code"],
                             perms["can_add_student"], perms["can_edit_student"], perms["can_approve_admissions"],
-                            perms["can_update_fees"], perms["can_manage_exams"], perms["can_post_notices"],
+                            perms["can_update_fees"], perms["can_manage_exams"], perms["can_manage_mock_tests"], perms["can_post_notices"],
                             actor, now_str, now_str[:10], now_str, now_str,
                         ),
                     )
@@ -1685,17 +1718,30 @@ def admin_faculty() -> Any:
                         """
                         UPDATE teachers SET
                             can_add_student=?, can_edit_student=?, can_approve_admissions=?,
-                            can_update_fees=?, can_manage_exams=?, can_post_notices=?, updated_at=?
+                            can_update_fees=?, can_manage_exams=?, can_manage_mock_tests=?, can_post_notices=?, updated_at=?
                         WHERE id=?
                         """,
                         (
                             perms["can_add_student"], perms["can_edit_student"], perms["can_approve_admissions"],
-                            perms["can_update_fees"], perms["can_manage_exams"], perms["can_post_notices"],
+                            perms["can_update_fees"], perms["can_manage_exams"], perms["can_manage_mock_tests"], perms["can_post_notices"],
                             now_str, tid,
                         ),
                     )
                     conn.commit()
                     flash("Faculty access permissions updated.", "success")
+
+            elif action == "approve_teacher":
+                tid = request.form.get("teacher_id", type=int)
+                if tid:
+                    from app.core.audit.service import record_audit_event
+                    conn.execute(
+                        "UPDATE teachers SET status='Active', approved_by=?, approved_at=?, updated_at=? WHERE id=?",
+                        (actor, now_str, now_str, tid),
+                    )
+                    conn.commit()
+                    record_audit_event("teacher_approved", actor_role="admin", actor_name=actor, target_type="teacher", target_id=tid, summary="Approved faculty account from Faculty Hub.", conn=conn)
+                    invalidate_search_cache()
+                    flash("Faculty member approved and activated.", "success")
 
             elif action == "assign_class_teacher":
                 tid = request.form.get("teacher_id", type=int)
@@ -1730,18 +1776,27 @@ def admin_faculty() -> Any:
             elif action == "toggle_status":
                 tid = request.form.get("teacher_id", type=int)
                 new_status = (request.form.get("status") or "Active").strip()
-                if tid and new_status in ("Active", "Inactive", "Left"):
+                if tid and new_status in ("Active", "Inactive", "Left", "Pending"):
                     conn.execute(
-                        "UPDATE teachers SET status=?, active_session_token=CASE WHEN ? IN ('Inactive','Left') THEN '' ELSE active_session_token END, updated_at=? WHERE id=?",
+                        "UPDATE teachers SET status=?, active_session_token=CASE WHEN ? IN ('Inactive','Left','Pending') THEN '' ELSE active_session_token END, updated_at=? WHERE id=?",
                         (new_status, new_status, now_str, tid),
                     )
                     conn.commit()
-                    if new_status in ("Inactive", "Left"):
+                    if new_status in ("Inactive", "Left", "Pending"):
                         from app.core.sessions import revoke_all_user_web_sessions
                         revoke_all_user_web_sessions("teacher", tid)
                     invalidate_search_cache()
                     flash("Faculty status updated.", "success")
-            return redirect(url_for("admin.admin_faculty"))
+            ret_params: Dict[str, Any] = {}
+            if (request.form.get("return_show_all") or "").strip() == "1":
+                ret_params["show_all"] = 1
+            if (request.form.get("return_q") or "").strip():
+                ret_params["q"] = request.form.get("return_q").strip()
+            if (request.form.get("return_perm") or "").strip():
+                ret_params["perm"] = request.form.get("return_perm").strip()
+            if (request.form.get("return_page") or "").strip().isdigit():
+                ret_params["page"] = int(request.form.get("return_page").strip())
+            return redirect(url_for("admin.admin_faculty", **ret_params))
 
         q = (request.args.get("q") or "").strip()
         perm_filter = (request.args.get("perm") or "").strip()
@@ -1903,6 +1958,7 @@ def _validate_att_date_not_future(raw_date: str) -> Tuple[str, Optional[str]]:
 
 @admin_bp.route("/faculty-attendance", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_attendance")
 @require_module("module_teacher_attendance")
 def admin_faculty_attendance() -> Any:
     now = now_in_timezone()
@@ -1980,6 +2036,7 @@ def admin_faculty_attendance() -> Any:
 
 @admin_bp.route("/faculty-attendance/mark-one", methods=["POST"])
 @admin_required
+@admin_permission_required("manage_attendance")
 @require_module("module_teacher_attendance")
 def admin_faculty_attendance_mark_one() -> Any:
     """Instant AJAX auto-save for Faculty Attendance (P / A / L / H)."""
@@ -2017,19 +2074,32 @@ def admin_faculty_attendance_mark_one() -> Any:
 
 @admin_bp.route("/faculty-payouts", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_attendance")
 @require_module("module_teacher_attendance")
 def admin_faculty_payouts() -> Any:
     now = now_in_timezone()
+    default_period = f"{now.strftime('%B')} {now.year}"
     actor, _ = get_actor_label("admin")
     conn = get_db_connection()
     try:
         if request.method == "POST":
+            action = (request.form.get("action") or "add_payout").strip()
+            now_str = now.strftime("%Y-%m-%d %H:%M:%S")
+            if action == "delete_payout":
+                pid = request.form.get("payout_id", type=int)
+                if pid:
+                    from app.core.audit.service import record_audit_event
+                    cur = conn.execute("DELETE FROM teacher_payments WHERE id = ?", (pid,))
+                    if cur.rowcount:
+                        conn.commit()
+                        record_audit_event("faculty_payout_deleted", actor_role="admin", actor_name=actor, target_type="teacher_payment", target_id=pid, summary="Undid/deleted faculty payout record.", conn=conn)
+                        flash("Faculty payout entry removed.", "info")
+                return redirect(url_for("admin.admin_faculty_payouts"))
             tid = request.form.get("teacher_id", type=int)
-            period = (request.form.get("payment_period") or f"{now.strftime('%B')} {now.year}").strip()
+            period = (request.form.get("payment_period") or default_period).strip()
             amt = safe_float(request.form.get("amount"), 0.0)
             mode = (request.form.get("payment_mode") or "Bank Transfer").strip()
             ref = (request.form.get("reference_no") or "").strip()
-            now_str = now.strftime("%Y-%m-%d %H:%M:%S")
             if tid and amt > 0:
                 conn.execute(
                     """
@@ -2051,7 +2121,7 @@ def admin_faculty_payouts() -> Any:
         ]
     finally:
         conn.close()
-    return render_template("admin/faculty_payouts.html", teachers=teachers, payouts=payouts)
+    return render_template("admin/faculty_payouts.html", teachers=teachers, payouts=payouts, default_period=default_period)
 
 
 @admin_bp.route("/faculty/<int:teacher_id>/print")
@@ -2173,6 +2243,7 @@ def admin_faculty_selective_print(teacher_id: int) -> Any:
 # ------------------------------------------------------------------------------
 @admin_bp.route("/attendance", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_attendance")
 @require_module("module_attendance")
 def admin_attendance() -> Any:
     now = now_in_timezone()
@@ -2305,6 +2376,45 @@ def admin_attendance() -> Any:
     )
 
 
+@admin_bp.route("/attendance/monthly.pdf")
+@admin_required
+@admin_permission_required("manage_attendance")
+@require_module("module_attendance")
+def admin_attendance_monthly_pdf() -> Any:
+    """Downloadable pure-Python ReportLab Landscape A4 Monthly Attendance Matrix PDF."""
+    now = now_in_timezone()
+    rep_year = request.args.get("year", now.year, type=int) or now.year
+    raw_month = (request.args.get("month") or "").strip()
+    rep_month = int(raw_month) if raw_month.isdigit() else now.month
+    cls_filter = (request.args.get("school_class") or "").strip()
+    batch_filter = (request.args.get("batch") or "").strip()
+    q_filter = (request.args.get("q") or "").strip()
+    student_id = request.args.get("student_id", type=int) or None
+
+    conn = get_db_connection()
+    try:
+        matrix = build_student_monthly_matrix(
+            conn,
+            year=rep_year,
+            month=rep_month,
+            school_class=cls_filter,
+            batch=batch_filter,
+            query=q_filter,
+            student_id=student_id,
+        )
+    finally:
+        conn.close()
+
+    pdf = build_monthly_attendance_matrix_pdf(
+        matrix,
+        cfg=get_institute_config(),
+        cls_filter=cls_filter,
+        batch_filter=batch_filter,
+    )
+    safe_lbl = f"attendance_{rep_year}_{rep_month:02d}.pdf"
+    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="{safe_lbl}"'})
+
+
 @admin_bp.route("/attendance/monthly/print")
 @admin_required
 @require_module("module_attendance")
@@ -2357,6 +2467,7 @@ def admin_attendance_monthly_print() -> Any:
 
 @admin_bp.route("/attendance/mark-one", methods=["POST"])
 @admin_required
+@admin_permission_required("manage_attendance")
 @require_module("module_attendance")
 def admin_attendance_mark_one() -> Any:
     """Instant AJAX auto-save when clicking P / A / L (no manual Save button needed)."""
@@ -2400,6 +2511,7 @@ def admin_attendance_mark_one() -> Any:
 
 @admin_bp.route("/attendance/mark-bulk", methods=["POST"])
 @admin_required
+@admin_permission_required("manage_attendance")
 @require_module("module_attendance")
 def admin_attendance_mark_bulk() -> Any:
     """Instant AJAX auto-save for 'Mark Current Page Present' / 'Mark All Present'."""
@@ -2417,28 +2529,44 @@ def admin_attendance_mark_bulk() -> Any:
     skipped = 0
     conn = get_db_connection()
     try:
+        clean_recs: List[Tuple[int, str]] = []
         for rec in records[:1000]:
             sid = int(rec.get("student_id") or 0)
             st = str(rec.get("status") or "").strip()
-            if not sid or st not in ("Present", "Absent", "Leave"):
+            if sid and st in ("Present", "Absent", "Leave"):
+                clean_recs.append((sid, st))
+        stu_map: Dict[int, Tuple[str, str]] = {}
+        if clean_recs:
+            sids = list({sid for sid, _ in clean_recs})
+            for chunk_start in range(0, len(sids), 500):
+                chunk = sids[chunk_start : chunk_start + 500]
+                ph = ",".join("?" for _ in chunk)
+                for sr in conn.execute(
+                    f"SELECT id, batch, admission_date FROM students WHERE id IN ({ph})",  # nosec B608
+                    chunk,
+                ).fetchall():
+                    stu_map[int(sr["id"])] = (str(sr["batch"] or ""), str(sr["admission_date"] or "").strip()[:10])
+        upsert_rows: List[Tuple[Any, ...]] = []
+        for sid, st in clean_recs:
+            info_s = stu_map.get(sid)
+            if info_s is None:
                 continue
-            stu = conn.execute("SELECT batch, admission_date FROM students WHERE id=?", (sid,)).fetchone()
-            if not stu:
-                continue
-            adm_dt = str(stu["admission_date"] or "").strip()[:10]
+            stu_batch, adm_dt = info_s
             if adm_dt and att_date < adm_dt:
                 skipped += 1
                 continue
-            conn.execute(
+            upsert_rows.append((sid, att_date, st, stu_batch, actor, now_str, now_str))
+        if upsert_rows:
+            conn.executemany(
                 """
                 INSERT INTO attendance (student_id, att_date, status, batch, remark, marked_by_teacher, created_at, updated_at)
                 VALUES (?, ?, ?, ?, '', ?, ?, ?)
                 ON CONFLICT(student_id, att_date) DO UPDATE SET
                     status=excluded.status, marked_by_teacher=excluded.marked_by_teacher, updated_at=excluded.updated_at
                 """,
-                (sid, att_date, st, stu["batch"] or "", actor, now_str, now_str),
+                upsert_rows,
             )
-            saved += 1
+            saved = len(upsert_rows)
         conn.commit()
     finally:
         conn.close()
@@ -2550,6 +2678,7 @@ def _safe_fee_redirect_url() -> str:
 
 @admin_bp.route("/fees/revert", methods=["POST"])
 @admin_required
+@admin_permission_required("manage_fees")
 @require_module("module_fees")
 def admin_fees_revert_inline() -> Any:
     """Revert one or more fee months for a student (supports JSON AJAX & form POST)."""
@@ -2608,6 +2737,7 @@ def admin_fees_revert_inline() -> Any:
 
 @admin_bp.route("/fees/revert/<int:fee_id>", methods=["POST"])
 @admin_required
+@admin_permission_required("manage_fees")
 @require_module("module_fees")
 def admin_fees_revert_by_id(fee_id: int) -> Any:
     """Revert a single fee month (`scope=month`) or an entire combined receipt (`scope=receipt`)."""
@@ -2650,6 +2780,7 @@ def admin_fees_revert_by_id(fee_id: int) -> Any:
 
 @admin_bp.route("/fees", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_fees")
 @require_module("module_fees")
 def admin_fees() -> Any:
     now = now_in_timezone()
@@ -2871,6 +3002,7 @@ def admin_fees() -> Any:
 
 @admin_bp.route("/fees/export.csv")
 @admin_required
+@admin_permission_required("manage_fees")
 @require_module("module_fees")
 def admin_fees_export_csv() -> Any:
     conn = get_db_connection()
@@ -2890,6 +3022,7 @@ def admin_fees_export_csv() -> Any:
 
 @admin_bp.route("/fees/receipt/<int:fee_id>")
 @admin_required
+@admin_permission_required("manage_fees")
 @require_module("module_fees")
 def admin_fee_receipt(fee_id: int) -> Any:
     copy_type = (request.args.get("copy") or "candidate").strip().lower()
@@ -2921,6 +3054,7 @@ def admin_fee_receipt(fee_id: int) -> Any:
 
 @admin_bp.route("/fees/receipts/batch")
 @admin_required
+@admin_permission_required("manage_fees")
 @require_module("module_fees")
 def admin_fee_receipts_batch() -> Any:
     settings = get_all_settings()
@@ -2975,6 +3109,7 @@ def admin_fee_receipts_batch() -> Any:
 
 @admin_bp.route("/fees/office-archive")
 @admin_required
+@admin_permission_required("manage_fees")
 @require_module("module_fees")
 def admin_office_archive_zip() -> Any:
     date_from = (request.args.get("from") or "").strip()[:10]
@@ -3026,6 +3161,7 @@ def admin_office_archive_zip() -> Any:
 # ------------------------------------------------------------------------------
 @admin_bp.route("/exams", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_exams")
 @require_module("module_exams")
 def admin_exams() -> Any:
     actor, _ = get_actor_label("admin")
@@ -3556,7 +3692,7 @@ def admin_exams() -> Any:
                     conn, exam_id=exam_id, subject_id=subject_id, entries=entries, actor_role="Admin", actor_name=actor
                 )
                 flash(msg, "success" if ok else "danger")
-                return redirect(url_for("admin.admin_exams", exam_id=exam_id, subject_id=subject_id))
+                return redirect(url_for("admin.admin_exams", exam_id=exam_id, tab="marks", load_marks=1, subject_id=subject_id))
 
         exams = [dict(r) for r in conn.execute("SELECT * FROM exams ORDER BY CASE WHEN status='Active' THEN 0 ELSE 1 END, id DESC").fetchall()]
         active_exams = [e for e in exams if str(e.get("status") or "Active") == "Active"]
@@ -3579,7 +3715,23 @@ def admin_exams() -> Any:
         marks_sheet = build_marks_sheet(conn, selected_exam_id, subject_id=selected_subject_id) if (selected_exam_id and active_tab == "marks" and load_marks) else None
         progress_rows = build_marks_entry_progress(conn, selected_exam_id) if selected_exam_id else []
         teachers = [dict(r) for r in conn.execute("SELECT id, full_name, subject, status FROM teachers ORDER BY full_name ASC").fetchall()]
-        db_teacher_links = auto_assign_exam_teachers_from_db(conn, selected_exam_id) if selected_exam_id else {"class_teachers": [], "subjects_auto_matched": 0}
+        # Read-only lookup on GET (auto_assign_exam_teachers_from_db only runs on POST)
+        class_teachers_db = (
+            [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT cta.school_class, cta.batch, t.id AS teacher_id, t.full_name, t.subject
+                    FROM class_teacher_assignments cta
+                    JOIN teachers t ON t.id = cta.teacher_id
+                    ORDER BY cta.school_class ASC, cta.batch ASC
+                    """
+                ).fetchall()
+            ]
+            if selected_exam_id
+            else []
+        )
+        db_teacher_links = {"class_teachers": class_teachers_db, "subjects_auto_matched": 0}
         exam_rooms = (
             [dict(r) for r in conn.execute("SELECT * FROM exam_rooms WHERE exam_id=? ORDER BY sort_order ASC, id ASC", (selected_exam_id,)).fetchall()]
             if selected_exam_id
@@ -3588,6 +3740,18 @@ def admin_exams() -> Any:
         seating_views = build_seating_plan_views(conn, selected_exam_id) if selected_exam_id else None
         eligible_students_all = get_exam_eligible_students(conn, selected_exam) if selected_exam else []
         eligible_count = len(eligible_students_all)
+        unmarked_attendance_count = 0
+        if selected_exam_id and eligible_count > 0:
+            try:
+                marked_cnt = int(
+                    conn.execute(
+                        "SELECT COUNT(DISTINCT student_id) FROM exam_attendance WHERE exam_id=?",
+                        (selected_exam_id,),
+                    ).fetchone()[0]
+                )
+                unmarked_attendance_count = max(0, eligible_count - marked_cnt)
+            except Exception:
+                unmarked_attendance_count = 0
         exam_students_scope_list: List[Dict[str, Any]] = []
         if selected_exam_id and active_tab == "overview" and eligible_students_all:
             all_ex_subs = [
@@ -3696,6 +3860,7 @@ def admin_exams() -> Any:
         exam_rooms=exam_rooms,
         seating_views=seating_views,
         eligible_count=eligible_count,
+        unmarked_attendance_count=unmarked_attendance_count,
         exam_stream_bundles=EXAM_STREAM_SUBJECT_BUNDLES,
         exam_students_scope_list=exam_students_scope_list,
         pending_requests_count=pending_requests_count,
@@ -3791,12 +3956,14 @@ def admin_exam_student_marksheet_pdf(exam_id: int, student_id: int) -> Any:
     if not ex or not ds or not ds["entries"]:
         flash("Marksheet not found.", "warning")
         return redirect(url_for("admin.admin_exams", exam_id=exam_id))
-    pdf = build_student_marksheet_pdf(dict(ex), ds["entries"][0], admit_card=dict(ac) if ac else None)
+    verify_url = url_for("student.student_exam_marksheet_pdf", exam_id=exam_id, _external=True)
+    pdf = build_student_marksheet_pdf(dict(ex), ds["entries"][0], admit_card=dict(ac) if ac else None, verify_url=verify_url)
     return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="marksheet_{exam_id}_{student_id}.pdf"'})
 
 
 @admin_bp.route("/exams/<int:exam_id>/report-cards")
 @admin_required
+@admin_permission_required("manage_exams")
 @require_module("module_exams")
 def admin_exam_report_cards(exam_id: int) -> Any:
     student_id = request.args.get("student_id", type=int)
@@ -3818,6 +3985,7 @@ def admin_exam_report_cards(exam_id: int) -> Any:
 
 @admin_bp.route("/exams/<int:exam_id>/export.csv")
 @admin_required
+@admin_permission_required("manage_exams")
 @require_module("module_exams")
 def admin_exam_export_csv(exam_id: int) -> Any:
     conn = get_db_connection()
@@ -3856,6 +4024,7 @@ def admin_exam_export_csv(exam_id: int) -> Any:
 
 @admin_bp.route("/exams/<int:exam_id>/export.xls")
 @admin_required
+@admin_permission_required("manage_exams")
 @require_module("module_exams")
 def admin_exam_export_excel(exam_id: int) -> Any:
     conn = get_db_connection()
@@ -3899,6 +4068,7 @@ def admin_exam_export_excel(exam_id: int) -> Any:
 
 @admin_bp.route("/admit-cards")
 @admin_required
+@admin_permission_required("manage_exams")
 @require_module("module_exams")
 def admin_admit_cards() -> Any:
     q = (request.args.get("q") or "").strip()
@@ -3960,6 +4130,7 @@ def admin_admit_cards() -> Any:
 
 @admin_bp.route("/admit-cards/print")
 @admin_required
+@admin_permission_required("manage_exams")
 @require_module("module_exams")
 def admin_admit_cards_print() -> Any:
     exam_id = request.args.get("exam_id", type=int) or 0
@@ -4008,37 +4179,103 @@ def admin_admit_cards_print() -> Any:
 # ------------------------------------------------------------------------------
 @admin_bp.route("/transport", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_academics")
 @require_module("module_transport")
 def admin_transport() -> Any:
+    actor, _ = get_actor_label("admin")
     conn = get_db_connection()
     try:
         if request.method == "POST":
-            name = (request.form.get("route_name") or "").strip()
-            if name:
-                now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
-                conn.execute(
-                    """
-                    INSERT INTO bus_routes (route_name, bus_number, driver_name, driver_phone, stops, morning_time, afternoon_time, monthly_fee, status, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?)
-                    """,
-                    (
-                        name, (request.form.get("bus_number") or "").strip(), (request.form.get("driver_name") or "").strip(),
-                        (request.form.get("driver_phone") or "").strip(), (request.form.get("stops") or "").strip(),
-                        (request.form.get("morning_time") or "").strip(), (request.form.get("afternoon_time") or "").strip(),
-                        safe_float(request.form.get("monthly_fee"), 0.0), now_str,
-                    ),
-                )
-                conn.commit()
-                flash(f"Transport route '{name}' added.", "success")
+            from app.core.audit.service import record_audit_event
+            action = (request.form.get("action") or "add_route").strip()
+            now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+            if action == "add_route":
+                name = (request.form.get("route_name") or "").strip()
+                if name:
+                    conn.execute(
+                        """
+                        INSERT INTO bus_routes (route_name, bus_number, driver_name, driver_phone, stops, morning_time, afternoon_time, monthly_fee, status, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?)
+                        """,
+                        (
+                            name, (request.form.get("bus_number") or "").strip(), (request.form.get("driver_name") or "").strip(),
+                            (request.form.get("driver_phone") or "").strip(), (request.form.get("stops") or "").strip(),
+                            (request.form.get("morning_time") or "").strip(), (request.form.get("afternoon_time") or "").strip(),
+                            safe_float(request.form.get("monthly_fee"), 0.0), now_str,
+                        ),
+                    )
+                    conn.commit()
+                    flash(f"Transport route '{name}' added.", "success")
+            elif action == "edit_route":
+                rid = request.form.get("route_id", type=int)
+                name = (request.form.get("route_name") or "").strip()
+                if rid and name:
+                    conn.execute(
+                        """
+                        UPDATE bus_routes
+                        SET route_name=?, bus_number=?, driver_name=?, driver_phone=?, stops=?, morning_time=?, afternoon_time=?, monthly_fee=?
+                        WHERE id=?
+                        """,
+                        (
+                            name, (request.form.get("bus_number") or "").strip(), (request.form.get("driver_name") or "").strip(),
+                            (request.form.get("driver_phone") or "").strip(), (request.form.get("stops") or "").strip(),
+                            (request.form.get("morning_time") or "").strip(), (request.form.get("afternoon_time") or "").strip(),
+                            safe_float(request.form.get("monthly_fee"), 0.0), rid,
+                        ),
+                    )
+                    conn.commit()
+                    record_audit_event("transport_route_updated", actor_role="admin", actor_name=actor, target_type="bus_route", target_id=rid, summary=f"Updated route '{name}'.", conn=conn)
+                    flash(f"Transport route '{name}' updated.", "success")
+            elif action == "delete_route":
+                rid = request.form.get("route_id", type=int)
+                if rid:
+                    conn.execute("UPDATE students SET bus_route_id=NULL, bus_stop='', bus_monthly_fee=0 WHERE bus_route_id=?", (rid,))
+                    conn.execute("DELETE FROM bus_routes WHERE id=?", (rid,))
+                    conn.commit()
+                    record_audit_event("transport_route_deleted", actor_role="admin", actor_name=actor, target_type="bus_route", target_id=rid, summary="Deleted bus route and cleared student assignments.", conn=conn)
+                    flash("Transport route deleted.", "info")
+            elif action == "assign_student":
+                sid = request.form.get("student_id", type=int)
+                rid = request.form.get("route_id", type=int)
+                stop = (request.form.get("bus_stop") or "").strip()[:120]
+                fee_raw = (request.form.get("bus_monthly_fee") or "").strip()
+                if sid:
+                    if rid:
+                        rrow = conn.execute("SELECT monthly_fee FROM bus_routes WHERE id=?", (rid,)).fetchone()
+                        fee_val = safe_float(fee_raw, float(rrow["monthly_fee"] or 0.0) if rrow else 0.0) if fee_raw != "" else (float(rrow["monthly_fee"] or 0.0) if rrow else 0.0)
+                        conn.execute("UPDATE students SET bus_route_id=?, bus_stop=?, bus_monthly_fee=? WHERE id=?", (rid, stop, fee_val, sid))
+                        record_audit_event("transport_student_assigned", actor_role="admin", actor_name=actor, target_type="student", target_id=sid, summary=f"Assigned student to route #{rid}.", conn=conn)
+                        flash("Student assigned to bus route.", "success")
+                    else:
+                        conn.execute("UPDATE students SET bus_route_id=NULL, bus_stop='', bus_monthly_fee=0 WHERE id=?", (sid,))
+                        flash("Removed student from bus transport.", "info")
+                    conn.commit()
             return redirect(url_for("admin.admin_transport"))
-        routes = [dict(r) for r in conn.execute("SELECT * FROM bus_routes ORDER BY id DESC").fetchall()]
+        routes = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT br.*,
+                       (SELECT COUNT(*) FROM students s WHERE s.bus_route_id = br.id AND s.status = 'Active') AS rider_count
+                FROM bus_routes br
+                ORDER BY br.id DESC
+                """
+            ).fetchall()
+        ]
+        students = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, name, admission_number, school_class, batch, bus_route_id, bus_stop FROM students WHERE status='Active' ORDER BY name ASC LIMIT 500"
+            ).fetchall()
+        ]
     finally:
         conn.close()
-    return render_template("admin/transport.html", routes=routes)
+    return render_template("admin/transport.html", routes=routes, students=students)
 
 
 @admin_bp.route("/notices", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_academics")
 @require_module("module_announcements")
 def admin_notices() -> Any:
     actor, _ = get_actor_label("admin")
@@ -4080,6 +4317,7 @@ def admin_notices() -> Any:
 
 @admin_bp.route("/promotion", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_academics")
 def admin_promotion() -> Any:
     actor, _ = get_actor_label("admin")
     from_class = (request.values.get("from_class") or "").strip()
@@ -4148,6 +4386,7 @@ def admin_promotion() -> Any:
 
 @admin_bp.route("/backup")
 @admin_required
+@admin_permission_required("manage_settings")
 def admin_backup() -> Any:
     from app.core.audit.service import record_audit_event
     zip_bytes, fname = create_online_backup_zip()
@@ -4164,6 +4403,7 @@ def admin_backup() -> Any:
 
 @admin_bp.route("/activity-log")
 @admin_required
+@admin_permission_required("view_audit")
 def admin_activity_log() -> Any:
     conn = get_db_connection()
     try:

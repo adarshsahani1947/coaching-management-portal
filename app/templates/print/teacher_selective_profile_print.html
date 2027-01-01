@@ -1,6 +1,7 @@
 {% extends "layout/base.html" %}
 {% block title %}Selective Faculty Print — {{ teacher.full_name }}{% endblock %}
 {% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/pages/selective_print.css') }}" />
 <style nonce="{{ csp_nonce }}">
   @media print {
     @page { size: A4 portrait; margin: 6mm; }
@@ -16,7 +17,7 @@
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
       <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_faculty', q=teacher.full_name) }}">&larr; Back to Faculty Hub</a>
-      <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="window.print()">🖨️ Print Selected Data</button>
+      <button type="button" class="as-btn as-btn-primary as-btn-sm" data-print-page="1">🖨️ Print Selected Data</button>
     </div>
   </div>
   <div class="sel-print-checks" id="selPrintChecks">
@@ -32,7 +33,7 @@
 <div class="sel-print-sheet is-compact" id="selPrintSheet">
   <div class="sel-print-hdr">
     <div class="sel-print-hdr-left">
-      <img class="sel-print-logo" src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.style.display='none'" />
+      <img class="sel-print-logo" src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" data-hide-on-error="1" />
       <div>
         <div class="sel-print-inst">{{ cfg.INSTITUTE_FULL_NAME or cfg.INSTITUTE_NAME }}</div>
         <div class="sel-print-sub">{{ cfg.INSTITUTE_ADDRESS or cfg.INSTITUTE_TAGLINE }}</div>
@@ -51,7 +52,7 @@
     <div class="sel-print-sec-title">1. Faculty Profile, Contact &amp; Address</div>
     <div style="display:flex;gap:12px;align-items:flex-start;">
       {% if teacher.photo %}
-      <img class="sel-print-photo" src="{{ url_for('public.serve_private_media', filename=teacher.photo) }}" alt="{{ teacher.full_name }}" onerror="this.style.display='none'" />
+      <img class="sel-print-photo" src="{{ url_for('public.serve_private_media', filename=teacher.photo) }}" alt="{{ teacher.full_name }}" data-hide-on-error="1" />
       {% endif %}
       <div class="sel-print-kv-grid" style="flex:1;">
         <div><strong>Full Name:</strong> {{ teacher.full_name }}</div>

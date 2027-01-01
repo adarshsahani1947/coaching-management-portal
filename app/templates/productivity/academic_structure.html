@@ -35,7 +35,7 @@
             <td class="tabular-nums">{{ c.student_count }}</td>
             <td><span class="as-badge as-badge-{{ 'success' if c.is_active else 'warning' }}">{{ 'Active' if c.is_active else 'Hidden' }}</span></td>
             <td>
-              <form method="POST" style="display:inline;" onsubmit="return confirm('Delete class {{ c.name }}?');">
+              <form method="POST" style="display:inline;" data-confirm-submit="Delete class {{ c.name }}?" data-confirm-danger="1">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
                 <input type="hidden" name="action" value="delete_class" />
                 <input type="hidden" name="id" value="{{ c.id }}" />
@@ -77,7 +77,7 @@
             <td class="tabular-nums">{{ b.student_count }}{% if b.seat_capacity %} / {{ b.seat_capacity }}{% endif %}</td>
             <td><span class="as-badge as-badge-{{ 'success' if b.is_active else 'warning' }}">{{ 'Active' if b.is_active else 'Hidden' }}</span></td>
             <td>
-              <form method="POST" style="display:inline;" onsubmit="return confirm('Delete batch {{ b.name }}?');">
+              <form method="POST" style="display:inline;" data-confirm-submit="Delete batch {{ b.name }}?" data-confirm-danger="1">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
                 <input type="hidden" name="action" value="delete_batch" />
                 <input type="hidden" name="id" value="{{ b.id }}" />

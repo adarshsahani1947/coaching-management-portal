@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import multiprocessing
 import os
 
 bind = f"0.0.0.0:{os.environ.get('PORT', '8000')}"
-# Keep worker count conservative for SQLite write-lock friendliness; tune up when migrating to PostgreSQL
-workers = int(os.environ.get("GUNICORN_WORKERS", str(min(4, max(2, multiprocessing.cpu_count())))))
-threads = int(os.environ.get("GUNICORN_THREADS", "2"))
+# Default to 1 threaded worker for SQLite single-writer lock safety.
+# Raise GUNICORN_WORKERS only when migrating to PostgreSQL/MySQL.
+workers = int(os.environ.get("GUNICORN_WORKERS", "1"))
+threads = int(os.environ.get("GUNICORN_THREADS", "4"))
 worker_class = "gthread"
 timeout = int(os.environ.get("GUNICORN_TIMEOUT", "60"))
 graceful_timeout = 30

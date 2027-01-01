@@ -14,7 +14,7 @@
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
     <a class="as-tab {{ 'is-active' if view_mode == 'daily' else '' }}" href="{{ url_for('teacher.teacher_attendance', view='daily', date=att_date, assign_idx=assign_idx) }}">📅 Daily Register</a>
     <a class="as-tab {{ 'is-active' if view_mode == 'monthly' else '' }}" href="{{ url_for('teacher.teacher_attendance', view='monthly', year=rep_year, month=rep_month, assign_idx=assign_idx) }}">📊 Monthly / Yearly Report</a>
-    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('teacher.teacher_attendance_pdf', date=att_date, assign_idx=assign_idx) }}" target="_blank">📄 Daily Register PDF</a>
+    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('teacher.teacher_attendance_pdf', date=att_date, assign_idx=assign_idx) }}" target="_blank" rel="noopener noreferrer">📄 Daily Register PDF</a>
   </div>
   {% endif %}
 </div>
@@ -96,8 +96,8 @@
           <td><span class="as-badge as-badge-warning">{{ r.leave }}</span></td>
           <td><strong>{{ r.pct }}%</strong></td>
           <td style="white-space:nowrap;">
-            <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="var el=document.getElementById('tStuM_{{ r.id }}');el.style.display=(el.style.display==='none'?'table-row':'none');">📅 Expand</button>
-            <a class="as-btn as-btn-secondary as-btn-sm" target="_blank" href="{{ url_for('teacher.teacher_attendance_monthly_print', year=rep_year, month=rep_month, assign_idx=assign_idx, student_id=r.id, mode='full', fit='single') }}">🖨️ Print</a>
+            <button type="button" class="as-btn as-btn-outline as-btn-sm" data-toggle-display="tStuM_{{ r.id }}" data-toggle-display-mode="table-row">📅 Expand</button>
+            <a class="as-btn as-btn-secondary as-btn-sm" target="_blank" href="{{ url_for('teacher.teacher_attendance_monthly_print', year=rep_year, month=rep_month, assign_idx=assign_idx, student_id=r.id, mode='full', fit='single') }}" rel="noopener noreferrer">🖨️ Print</a>
           </td>
         </tr>
         <tr id="tStuM_{{ r.id }}" style="display:none;background:var(--bg-surface-alt);">
@@ -161,7 +161,7 @@
       <span class="as-hub-metric">Unmarked: <strong id="tAttU">0</strong></span>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-      <button type="button" class="as-btn as-btn-success as-btn-sm" onclick="asTchrAttBulk('Present')">✅ Mark All Present (Then Tap Absentees)</button>
+      <button type="button" class="as-btn as-btn-success as-btn-sm" data-tchr-att-bulk="Present">✅ Mark All Present (Then Tap Absentees)</button>
       <span id="tAttGlobal" class="as-save-chip is-saved" style="display:none;">✓ Saved</span>
     </div>
   </div>
@@ -304,6 +304,9 @@
       updateCounts();
     });
   };
+  document.querySelectorAll("[data-tchr-att-bulk]").forEach(function(btn){
+    btn.addEventListener("click", function(){ window.asTchrAttBulk(btn.getAttribute("data-tchr-att-bulk") || "Present"); });
+  });
   updateCounts();
 })();
 </script>

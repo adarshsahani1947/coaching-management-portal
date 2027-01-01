@@ -172,14 +172,14 @@
       <label>Current Password *</label>
       <div class="as-pw-wrap">
         <input id="asStuCurPw" name="current_password" type="password" required />
-        <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asStuCurPw', this)">👁️</button>
+        <button type="button" class="as-pw-eye" data-toggle-pw="asStuCurPw" aria-label="Toggle password visibility">👁️</button>
       </div>
     </div>
     <div class="as-field">
       <label>New Password (min 8 chars) *</label>
       <div class="as-pw-wrap">
         <input id="asStuNewPw" name="new_password" type="password" required />
-        <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asStuNewPw', this)">👁️</button>
+        <button type="button" class="as-pw-eye" data-toggle-pw="asStuNewPw" aria-label="Toggle password visibility">👁️</button>
       </div>
     </div>
   </div>

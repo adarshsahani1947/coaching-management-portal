@@ -29,11 +29,13 @@
     '\\triangle': '△', '\\perp': '⊥', '\\parallel': '∥', '\\sim': '∼',
     '\\therefore': '∴', '\\because': '∵', '\\in': '∈', '\\notin': '∉',
     '\\subset': '⊂', '\\cup': '∪', '\\cap': '∩',
-    '\\rightarrow': '→', '\\to': '→', '\\Rightarrow': '⇒', '\\Leftarrow': '⇐',
-    '\\leftrightarrow': '↔', '\\Leftrightarrow': '⇔',
+    '\\rightarrow': '→', '\\to': '→', '\\Rightarrow': '⇒', '\\implies': '⇒', '\\Leftarrow': '⇐',
+    '\\leftrightarrow': '↔', '\\Leftrightarrow': '⇔', '\\iff': '⇔',
+    '\\dots': '…', '\\ldots': '…', '\\cdots': '⋯', '\\vdots': '⋮',
+    '\\degree': '°', '\\rupee': '₹',
     '\\sum': '∑', '\\prod': '∏', '\\int': '∫', '\\partial': '∂',
     '\\sqrt': '√', '\\%': '%', '\\left': '', '\\right': '',
-    '\\,': ' ', '\\;': ' ', '\\quad': '  '
+    '\\,': ' ', '\\;': ' ', '\\quad': '  ', '\\qquad': '    ', '\\ ': ' '
   };
 
   function readBraced(str, startIdx) {
@@ -103,10 +105,14 @@
           continue;
         }
       }
-      if (s.startsWith('\\text', i)) {
-        var tb = readBraced(s, i + 5);
+      if (s.startsWith('\\text', i) || s.startsWith('\\mathrm', i) || s.startsWith('\\mathbf', i) || s.startsWith('\\textbf', i)) {
+        var cmdLen = s.startsWith('\\text', i) && !s.startsWith('\\textbf', i) ? 5 : 7;
+        var isBoldCmd = s.startsWith('\\mathbf', i) || s.startsWith('\\textbf', i);
+        var tb = readBraced(s, i + cmdLen);
         if (tb) {
-          out += '<span class="cmp-math-text">' + escapeHtml(tb.content) + '</span>';
+          out += isBoldCmd
+            ? ('<strong class="cmp-math-text">' + escapeHtml(tb.content) + '</strong>')
+            : ('<span class="cmp-math-text">' + escapeHtml(tb.content) + '</span>');
           i = tb.end;
           continue;
         }

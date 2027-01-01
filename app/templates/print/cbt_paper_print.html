@@ -170,15 +170,35 @@
     .p-leg-actual { background: #dbeafe; border-color: #0284c7; color: #0c4a6e; }
     .p-leg-unatt { background: #fef3c7; border-color: #d97706; color: #78350f; }
 
-    /* Configurable 2-Column / 1-Column Body */
+    /* Configurable 2-Column / 1-Column Body (balanced on screen, flow-filled in print) */
     .p-cols {
       column-count: 2;
       column-gap: 4.5mm;
       column-rule: 0.45pt solid #94a3b8;
-      column-fill: auto;
+      column-fill: balance;
       font-size: 7.45pt;
       line-height: 1.24;
     }
+    /* Offline CSP-safe Math Rendering Styles (fractions, overlines, radicals) */
+    .cmp-math { font-family: "Cambria Math", "STIX Two Math", "Noto Sans Devanagari", "Segoe UI", Arial, sans-serif; }
+    .cmp-math-block { display: block; margin: 2pt 0; text-align: center; }
+    .cmp-math-frac {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      vertical-align: middle;
+      margin: 0 1.2pt;
+      line-height: 1.05;
+      font-size: 0.88em;
+    }
+    .cmp-math-num { border-bottom: 0.6pt solid currentColor; padding: 0 1.8pt 0.4pt; }
+    .cmp-math-den { padding: 0.4pt 1.8pt 0; }
+    .cmp-math-sqrt { display: inline-flex; align-items: baseline; }
+    .cmp-math-rad { font-size: 1.05em; margin-right: 0.5pt; }
+    .cmp-math-over { border-top: 0.6pt solid currentColor; padding: 0 1.2pt; }
+    .cmp-math-overline { text-decoration: overline; }
+    .cmp-math-text { font-family: "Noto Sans Devanagari", "Nirmala UI", "Segoe UI", Arial, sans-serif; }
+    .cmp-math-op { font-style: normal; margin-right: 1.5pt; }
     body.cols-1 .p-cols {
       column-count: 1;
       column-rule: none;
@@ -456,6 +476,8 @@
         box-shadow: none;
         overflow: visible;
       }
+      .p-cols { column-fill: auto; }
+      body.cols-2.is-balance-cols .p-cols { column-fill: balance; }
       .p-watermark { position: fixed !important; }
     }
   </style>
@@ -487,7 +509,7 @@
     <!-- Repeating Watermark on screen & EVERY printed page -->
     <div class="p-watermark" aria-hidden="true">
       {% if cfg.LOGO_PATH %}
-        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="" onerror="this.remove();" />
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="" data-remove-on-error="1" />
       {% endif %}
       <div class="p-watermark-txt">{{ cfg.INSTITUTE_NAME }}</div>
     </div>
@@ -497,7 +519,7 @@
         <div class="p-head-top">
           <div class="p-brand">
             {% if cfg.LOGO_PATH %}
-              <img class="p-logo" src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.style.display='none';" />
+              <img class="p-logo" src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" data-hide-on-error="1" />
             {% endif %}
             <div>
               <div class="p-inst-name">{{ cfg.INSTITUTE_FULL_NAME }}</div>
@@ -550,7 +572,7 @@
         {% for q in questions %}
         <article class="pq-item">
           {% if q.print_passage %}
-            <div class="pq-passage"><strong>Passage / Directions:</strong> {{ q.print_passage }}</div>
+            <div class="pq-passage pq-math"><strong>Passage / Directions:</strong> {{ q.print_passage }}</div>
           {% endif %}
           <p class="pq-stem">
             <span class="pq-num">{{ q.print_no }}.</span>
@@ -573,18 +595,22 @@
             {% for tbl in q.print_tables %}
             <table class="pq-tbl {{ 'is-headerless' if tbl.hide_headers else '' }}">
               {% if not tbl.hide_headers and tbl.headers %}
-                <thead><tr>{% for h in tbl.headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+                <thead><tr>{% for h in tbl.headers %}<th class="pq-math">{{ h }}</th>{% endfor %}</tr></thead>
               {% endif %}
               <tbody>
                 {% for row in tbl.rows %}
-                  <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+                  <tr>{% for cell in row %}<td class="pq-math">{{ cell }}</td>{% endfor %}</tr>
                 {% endfor %}
               </tbody>
             </table>
             {% endfor %}
           {% endif %}
 
-          {% if q.print_stem_img %}
+          {% if q.print_figures %}
+            {% for fig_url in q.print_figures %}
+              {% if fig_url %}<div class="pq-fig"><img src="{{ fig_url }}" alt="Q{{ q.print_no }} diagram" /></div>{% endif %}
+            {% endfor %}
+          {% elif q.print_stem_img %}
             <div class="pq-fig"><img src="{{ q.print_stem_img }}" alt="Q{{ q.print_no }} diagram" /></div>
           {% endif %}
 
@@ -616,7 +642,7 @@
         <div class="p-ak-head">
           <div style="display:flex;align-items:center;gap:6pt;">
             {% if cfg.LOGO_PATH %}
-              <img class="p-logo" style="width:26pt;height:26pt;" src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="" onerror="this.style.display='none';" />
+              <img class="p-logo" style="width:26pt;height:26pt;" src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="" data-hide-on-error="1" />
             {% endif %}
             <div>
               <div style="font-size:10pt;font-weight:900;">ANSWER KEY — {{ test_meta.title }}</div>
@@ -774,6 +800,12 @@
           }
         });
       }
+      document.addEventListener('error', function (ev) {
+        var t = ev.target;
+        if (!t || t.tagName !== 'IMG') return;
+        if (t.hasAttribute('data-remove-on-error')) t.remove();
+        else if (t.hasAttribute('data-hide-on-error')) t.style.display = 'none';
+      }, true);
     })();
   </script>
 </body>

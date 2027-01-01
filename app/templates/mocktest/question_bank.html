@@ -54,14 +54,14 @@
   <div class="as-card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
       <h2 id="qbFormHeading" style="margin:0;font-size:1.05rem;">➕ Add Question</h2>
-      <button type="button" id="qbCancelEditBtn" class="as-btn as-btn-outline as-btn-sm" style="display:none;" onclick="cancelEditQuestion()">Cancel Edit</button>
+      <button type="button" id="qbCancelEditBtn" class="as-btn as-btn-outline as-btn-sm" style="display:none;">Cancel Edit</button>
     </div>
-    <form id="qbAddForm" onsubmit="return saveQuestion(event)" style="display:flex;flex-direction:column;gap:10px;">
+    <form id="qbAddForm" style="display:flex;flex-direction:column;gap:10px;">
       <input type="hidden" id="qbEditId" value="" />
       <div class="as-form-grid">
         <div class="as-field">
           <label class="as-label">Type</label>
-          <select class="as-input" name="question_type" id="qbQuestionType" onchange="onQuestionTypeChange()">
+          <select class="as-input" name="question_type" id="qbQuestionType">
             <option value="single_mcq">Single-Correct MCQ</option>
             <option value="match_following">Match the Following (Table)</option>
             <option value="multi_mcq">Multiple-Correct MCQ</option>
@@ -92,27 +92,27 @@
 
       <!-- Interactive Match-the-Following & Custom Table Builder -->
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-        <button type="button" class="as-btn as-btn-outline as-btn-sm" id="qbToggleTableBtn" onclick="toggleTableBuilder()">📊 Add / Edit Match Table</button>
+        <button type="button" class="as-btn as-btn-outline as-btn-sm" id="qbToggleTableBtn">📊 Add / Edit Match Table</button>
         <span id="qbTableStatus" style="font-size:0.78rem;color:var(--as-muted);">No table attached</span>
       </div>
       <div id="qbTableBuilder" class="qb-table-builder" style="display:none;">
         <div class="qb-tb-toolbar">
-          <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="applyMatchPreset()">📋 Match Table (4×2)</button>
-          <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="applyHeaderlessGridPreset()">🔢 Reasoning Grid (3×3 Headerless)</button>
-          <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="fillMatchCodeOptions()">🧩 Fill Match Codes (A/B/C/D)</button>
-          <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="tbAddRow()">+ Row</button>
-          <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="tbRemoveRow()">− Row</button>
-          <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="tbAddCol()">+ Col</button>
-          <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="tbRemoveCol()">− Col</button>
-          <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="tbClear()">Clear Table</button>
+          <button type="button" class="as-btn as-btn-primary as-btn-sm" data-qb-tb="matchPreset">📋 Match Table (4×2)</button>
+          <button type="button" class="as-btn as-btn-outline as-btn-sm" data-qb-tb="headerlessPreset">🔢 Reasoning Grid (3×3 Headerless)</button>
+          <button type="button" class="as-btn as-btn-outline as-btn-sm" data-qb-tb="fillCodes">🧩 Fill Match Codes (A/B/C/D)</button>
+          <button type="button" class="as-btn as-btn-outline as-btn-sm" data-qb-tb="addRow">+ Row</button>
+          <button type="button" class="as-btn as-btn-outline as-btn-sm" data-qb-tb="removeRow">− Row</button>
+          <button type="button" class="as-btn as-btn-outline as-btn-sm" data-qb-tb="addCol">+ Col</button>
+          <button type="button" class="as-btn as-btn-outline as-btn-sm" data-qb-tb="removeCol">− Col</button>
+          <button type="button" class="as-btn as-btn-outline as-btn-sm" data-qb-tb="clear">Clear Table</button>
         </div>
         <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;font-weight:700;margin:6px 0 8px;cursor:pointer;">
-          <input type="checkbox" id="qbTbHideHeaders" onchange="toggleTbHideHeaders(this.checked)" />
+          <input type="checkbox" id="qbTbHideHeaders" />
           Hide column headers (headerless reasoning matrix/grid — no Column A/B row)
         </label>
         <div class="qb-tb-tabs">
-          <button type="button" class="qb-tb-tab is-active" id="qbTbTabEn" onclick="switchTbLang('en')">English Table</button>
-          <button type="button" class="qb-tb-tab" id="qbTbTabHi" onclick="switchTbLang('hi')">Hindi Table (Optional)</button>
+          <button type="button" class="qb-tb-tab is-active" id="qbTbTabEn" data-qb-tb-lang="en">English Table</button>
+          <button type="button" class="qb-tb-tab" id="qbTbTabHi" data-qb-tb-lang="hi">Hindi Table (Optional)</button>
         </div>
         <div class="qb-grid-scroll" id="qbGridWrap"></div>
         <div class="qb-preview-box">
@@ -199,14 +199,14 @@
     </div>
 
     <div class="qb-subtabs">
-      <button type="button" class="qb-subtab is-active" id="qbImpTabFile" onclick="switchImportTab('file')">Upload File</button>
-      <button type="button" class="qb-subtab" id="qbImpTabPaste" onclick="switchImportTab('paste')">Paste AI JSON / HTML</button>
+      <button type="button" class="qb-subtab is-active" id="qbImpTabFile" data-qb-imp-tab="file">Upload File</button>
+      <button type="button" class="qb-subtab" id="qbImpTabPaste" data-qb-imp-tab="paste">Paste AI JSON / HTML</button>
     </div>
 
     <!-- Shared Attach-to-Test options -->
     <div style="padding:10px;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-surface-alt);">
       <label class="as-label" style="font-size:0.82rem;">Also attach imported questions to Mock Test (optional)</label>
-      <select class="as-input" id="qbAttachMode" onchange="onAttachModeChange()" style="margin-top:4px;width:100%;">
+      <select class="as-input" id="qbAttachMode" style="margin-top:4px;width:100%;">
         <option value="none">Question Bank Only</option>
         <option value="new">➕ Auto-create New Draft Mock Test</option>
         {% if tests %}
@@ -229,12 +229,12 @@
       </div>
     </div>
 
-    <form id="qbImportFileForm" onsubmit="return importFromFile(event)">
+    <form id="qbImportFileForm">
       <input type="file" name="file" accept=".json,.html,.htm,.csv,.xlsx" class="as-input" required style="width:100%;" />
       <button type="submit" class="as-btn as-btn-primary" style="margin-top:10px;">Upload &amp; Import</button>
     </form>
 
-    <form id="qbImportPasteForm" onsubmit="return importFromPaste(event)" style="display:none;">
+    <form id="qbImportPasteForm" style="display:none;">
       <textarea class="as-input" id="qbPasteRaw" rows="9" data-no-translate="1" style="width:100%;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:0.78rem;" placeholder='Paste JSON, ```json ... ``` fenced block, or standalone HTML with <script type="application/json" id="cmp-question-paper-json">...'></textarea>
       <button type="submit" class="as-btn as-btn-primary" style="margin-top:10px;">Parse &amp; Import Pasted Output</button>
     </form>
@@ -253,8 +253,8 @@
       </p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="copyMasterPrompt()">📋 Copy Master Prompt</button>
-      <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="downloadMasterPrompt()">⬇ Download Prompt (.txt)</button>
+      <button type="button" id="qbCopyMpBtn" class="as-btn as-btn-primary as-btn-sm">📋 Copy Master Prompt</button>
+      <button type="button" id="qbDownloadMpBtn" class="as-btn as-btn-outline as-btn-sm">⬇ Download Prompt (.txt)</button>
       <a class="as-btn as-btn-outline as-btn-sm" href="/mocktest/api/questions/sample-json">⬇ Download Sample JSON</a>
     </div>
   </div>
@@ -262,18 +262,18 @@
   <div class="as-form-grid" style="margin-bottom:10px;">
     <div class="as-field">
       <label class="as-label">Output Format</label>
-      <select class="as-input" id="mpFormat" onchange="buildMasterPrompt()">
+      <select class="as-input" id="mpFormat">
         <option value="json">JSON (.json) — Best for direct upload</option>
         <option value="html">Standalone HTML + Embedded JSON (.html) — Preview &amp; upload</option>
       </select>
     </div>
     <div class="as-field">
       <label class="as-label">Exam Name / Category</label>
-      <input class="as-input" id="mpExamName" value="BSSC CGL / BPSC / CSBC / Banking" oninput="buildMasterPrompt()" />
+      <input class="as-input" id="mpExamName" value="BSSC CGL / BPSC / CSBC / Banking" />
     </div>
     <div class="as-field">
       <label class="as-label">Default Marking Scheme</label>
-      <select class="as-input" id="mpMarking" onchange="buildMasterPrompt()">
+      <select class="as-input" id="mpMarking">
         <option value="4,1">+4 / −1 (BSSC / CSBC)</option>
         <option value="1,0.25">+1 / −0.25 (Banking / SSC)</option>
         <option value="1,0.33">+1 / −0.33 (BPSC)</option>
@@ -282,7 +282,7 @@
     </div>
     <div class="as-field">
       <label class="as-label">Language Mode</label>
-      <select class="as-input" id="mpLangMode" onchange="buildMasterPrompt()">
+      <select class="as-input" id="mpLangMode">
         <option value="pdf">Keep PDF Language(s) As-Is</option>
         <option value="bilingual">Generate Bilingual English + Hindi</option>
       </select>
@@ -346,9 +346,9 @@
           <td><strong>{{ q.correct_options|join(', ') }}</strong></td>
           <td>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="editQ({{ q.id }})">Edit</button>
-              <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="dupQ({{ q.id }})">Duplicate</button>
-              <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="delQ({{ q.id }})">Delete</button>
+              <button type="button" class="as-btn as-btn-outline as-btn-sm" data-qb-edit="{{ q.id }}">Edit</button>
+              <button type="button" class="as-btn as-btn-outline as-btn-sm" data-qb-dup="{{ q.id }}">Duplicate</button>
+              <button type="button" class="as-btn as-btn-outline as-btn-sm" data-qb-del="{{ q.id }}">Delete</button>
             </div>
           </td>
         </tr>
@@ -527,7 +527,7 @@ function renderTbGrid() {
   let html = '<table class="qb-grid-table">' + (hideH ? '' : '<thead><tr>');
   if (!hideH) {
     cur.headers.forEach((h, c) => {
-      html += `<th><input type="text" value="${escHtml(h)}" placeholder="Custom Header ${c + 1} (blank = no header)" oninput="onTbCellInput('h',0,${c},this.value)" /></th>`;
+      html += `<th><input type="text" value="${escHtml(h)}" placeholder="Custom Header ${c + 1} (blank = no header)" data-tb-kind="h" data-tb-r="0" data-tb-c="${c}" /></th>`;
     });
     html += '</tr></thead>';
   }
@@ -536,7 +536,7 @@ function renderTbGrid() {
   cur.rows.forEach((row, r) => {
     html += '<tr>';
     for (let c = 0; c < colCnt; c++) {
-      html += `<td><input type="text" value="${escHtml(row[c] || '')}" placeholder="R${r + 1}C${c + 1}" oninput="onTbCellInput('r',${r},${c},this.value)" /></td>`;
+      html += `<td><input type="text" value="${escHtml(row[c] || '')}" placeholder="R${r + 1}C${c + 1}" data-tb-kind="r" data-tb-r="${r}" data-tb-c="${c}" /></td>`;
     }
     html += '</tr>';
   });
@@ -655,7 +655,7 @@ function parseTableSafe(raw) {
 async function editQ(id) {
   const r = await fetch(`/mocktest/api/questions/${id}`);
   const d = await r.json();
-  if (!d.ok || !d.data) { alert(d.error || 'Could not load question.'); return; }
+  if (!d.ok || !d.data) { if (window.ASUI && ASUI.toast) ASUI.toast(d.error || 'Could not load question.', 'danger'); return; }
   const q = d.data;
   const f = document.getElementById('qbAddForm');
   document.getElementById('qbEditId').value = String(q.id);
@@ -721,10 +721,12 @@ async function dupQ(id) {
 }
 
 async function delQ(id) {
-  if (!confirm('Delete or archive this question?')) return;
+  const ok = (window.ASUI && ASUI.confirm) ? await ASUI.confirm({ message: 'Delete or archive this question?', danger: true }) : false;
+  if (!ok) return;
   const r = await fetch(`/mocktest/api/questions/${id}`, { method: 'DELETE', headers: { 'X-CSRFToken': CSRF } });
   const d = await r.json();
-  if (d.ok) location.reload(); else alert(d.error || 'Delete failed.');
+  if (d.ok) location.reload();
+  else if (window.ASUI && ASUI.toast) ASUI.toast(d.error || 'Delete failed.', 'danger');
 }
 
 // ── Bulk Import (File Upload + Paste JSON/HTML + Optional Attach) ───────────
@@ -807,7 +809,7 @@ async function importFromFile(e) {
 async function importFromPaste(e) {
   e.preventDefault();
   const raw = document.getElementById('qbPasteRaw').value.trim();
-  if (!raw) { alert('Paste JSON or HTML content first.'); return false; }
+  if (!raw) { if (window.ASUI && ASUI.toast) ASUI.toast('Paste JSON or HTML content first.', 'warning'); return false; }
   const payload = Object.assign({ format: 'auto', content: raw }, getAttachParams());
   const r = await fetch('/mocktest/api/questions/import', {
     method: 'POST',
@@ -1032,6 +1034,55 @@ function downloadMasterPrompt() {
   a.click();
   URL.revokeObjectURL(a.href);
 }
+
+// Bind all CSP-safe declarative listeners for Question Bank
+(function bindQbListeners() {
+  const byId = id => document.getElementById(id);
+  byId('qbCancelEditBtn')?.addEventListener('click', cancelEditQuestion);
+  byId('qbAddForm')?.addEventListener('submit', saveQuestion);
+  byId('qbQuestionType')?.addEventListener('change', onQuestionTypeChange);
+  byId('qbToggleTableBtn')?.addEventListener('click', () => toggleTableBuilder());
+  byId('qbTbHideHeaders')?.addEventListener('change', e => toggleTbHideHeaders(e.target.checked));
+  byId('qbAttachMode')?.addEventListener('change', onAttachModeChange);
+  byId('qbImportFileForm')?.addEventListener('submit', importFromFile);
+  byId('qbImportPasteForm')?.addEventListener('submit', importFromPaste);
+  byId('qbCopyMpBtn')?.addEventListener('click', copyMasterPrompt);
+  byId('qbDownloadMpBtn')?.addEventListener('click', downloadMasterPrompt);
+  ['mpFormat', 'mpMarking', 'mpLangMode'].forEach(id => byId(id)?.addEventListener('change', buildMasterPrompt));
+  byId('mpExamName')?.addEventListener('input', buildMasterPrompt);
+  byId('qbGridWrap')?.addEventListener('input', e => {
+    const inp = e.target.closest('[data-tb-kind]');
+    if (!inp) return;
+    onTbCellInput(inp.dataset.tbKind, parseInt(inp.dataset.tbR, 10) || 0, parseInt(inp.dataset.tbC, 10) || 0, inp.value);
+  });
+  document.addEventListener('click', e => {
+    const tb = e.target.closest('[data-qb-tb]');
+    if (tb) {
+      const actions = {
+        matchPreset: applyMatchPreset,
+        headerlessPreset: applyHeaderlessGridPreset,
+        fillCodes: fillMatchCodeOptions,
+        addRow: tbAddRow,
+        removeRow: tbRemoveRow,
+        addCol: tbAddCol,
+        removeCol: tbRemoveCol,
+        clear: tbClear
+      };
+      actions[tb.dataset.qbTb]?.();
+      return;
+    }
+    const tbl = e.target.closest('[data-qb-tb-lang]');
+    if (tbl) { switchTbLang(tbl.dataset.qbTbLang); return; }
+    const imp = e.target.closest('[data-qb-imp-tab]');
+    if (imp) { switchImportTab(imp.dataset.qbImpTab); return; }
+    const ed = e.target.closest('[data-qb-edit]');
+    if (ed) { editQ(parseInt(ed.dataset.qbEdit, 10)); return; }
+    const dup = e.target.closest('[data-qb-dup]');
+    if (dup) { dupQ(parseInt(dup.dataset.qbDup, 10)); return; }
+    const del = e.target.closest('[data-qb-del]');
+    if (del) { delQ(parseInt(del.dataset.qbDel, 10)); return; }
+  });
+})();
 
 // Initialize Master Prompt on load
 buildMasterPrompt();

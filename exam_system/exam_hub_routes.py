@@ -34,11 +34,44 @@ from exam_system.services.exam_service import (
 exams_hub_bp = Blueprint("exams_hub", __name__)
 
 
+def _staff_can_manage_cbt(actor: dict) -> bool:
+    role = actor.get("role")
+    if role == "admin":
+        return True
+    if role == "teacher" and actor.get("user_id"):
+        from app.database.schema import get_db_connection
+        conn = get_db_connection()
+        try:
+            tr = conn.execute(
+                "SELECT status, COALESCE(can_manage_mock_tests, 0) AS cm FROM teachers WHERE id = ?",
+                (int(actor["user_id"]),),
+            ).fetchone()
+            return bool(tr and str(tr["status"] or "") == "Active" and int(tr["cm"] or 0) == 1)
+        finally:
+            conn.close()
+    return False
+
+
+def _staff_owns_exam(actor: dict, exam: dict) -> bool:
+    if actor.get("role") == "admin":
+        return True
+    from app.modules.examinations.engine import can_manage_resource
+    return can_manage_resource(
+        str(actor.get("role") or ""),
+        int(actor.get("user_id") or 0),
+        str(exam.get("created_by_role") or ""),
+        exam.get("created_by_id"),
+    )
+
+
 @exams_hub_bp.route("/exams-hub", methods=["GET", "POST"])
 @feature_required("practice_tests")
 @roles_required("admin", "teacher")
 def hub_home() -> Any:
     actor = get_current_actor()
+    if not _staff_can_manage_cbt(actor):
+        flash("You do not have permission to manage online CBT mock tests.", "danger")
+        return redirect(url_for("teacher.teacher_dashboard"))
     tid = get_active_tenant_id()
     if request.method == "POST":
         action = (request.form.get("action") or "").strip()
@@ -84,7 +117,10 @@ def ai_paper_import() -> Any:
             if not f or not f.filename.lower().endswith(".pdf"):
                 flash("Please upload a valid .pdf question paper.", "danger")
             else:
-                data = f.read(8 * 1024 * 1024)
+                data = f.read(8 * 1024 * 1024 + 1)
+                if len(data) > 8 * 1024 * 1024:
+                    flash("Uploaded PDF exceeds the 8 MB maximum size.", "danger")
+                    return redirect(url_for("exams_hub.ai_paper_import"))
                 from app.core.security import validate_file_magic_bytes
                 if not validate_file_magic_bytes(data, ".pdf"):
                     flash("Uploaded file is not a valid PDF document (invalid file signature).", "danger")
@@ -202,23 +238,29 @@ def json_paper_loader() -> Any:
 
 @exams_hub_bp.route("/mocktest/tests/<int:exam_id>/paper-preview")
 @feature_required("practice_tests")
-@roles_required("admin", "teacher", "student")
+@roles_required("admin", "teacher")
 def paper_preview(exam_id: int) -> Any:
     actor = get_current_actor()
-    is_staff = actor.get("role") in ("admin", "teacher")
-    exam = get_exam_with_questions(exam_id, tenant_id=get_active_tenant_id(), include_answers=is_staff)
-    if not exam or (not is_staff and str(exam.get("status") or "").lower() != "published"):
+    if not _staff_can_manage_cbt(actor):
+        flash("You do not have permission to preview exam papers.", "danger")
+        return redirect(url_for("teacher.teacher_dashboard"))
+    exam = get_exam_with_questions(exam_id, tenant_id=get_active_tenant_id(), include_answers=True)
+    if not exam:
         flash("Examination not found in the examination database.", "warning")
-        return redirect(url_for("exams_hub.hub_home") if is_staff else url_for("student.student_dashboard"))
-    return render_template("examinations/paper_preview.html", exam=exam, is_staff=is_staff)
+        return redirect(url_for("exams_hub.hub_home"))
+    if not _staff_owns_exam(actor, exam):
+        flash("You do not have permission to access another instructor's exam paper.", "danger")
+        return redirect(url_for("exams_hub.hub_home"))
+    return render_template("examinations/paper_preview.html", exam=exam, is_staff=True)
 
 
 @exams_hub_bp.route("/mocktest/tests/<int:exam_id>/paper.pdf")
 @feature_required("practice_tests")
-@roles_required("admin", "teacher", "student")
+@roles_required("admin", "teacher")
 def paper_pdf(exam_id: int) -> Any:
     actor = get_current_actor()
-    is_staff = actor.get("role") in ("admin", "teacher")
+    if not _staff_can_manage_cbt(actor):
+        return api_err("Permission denied.", 403)
     lang_mode = (request.args.get("lang") or "both").strip().lower()
     if lang_mode not in ("hi", "en", "both"):
         lang_mode = "both"
@@ -230,21 +272,27 @@ def paper_pdf(exam_id: int) -> Any:
     ak_rows_raw = request.args.get("ak_rows", type=int)
     ak_rows = max(5, min(25, int(ak_rows_raw))) if ak_rows_raw else 10
     want_key = request.args.get("answer_key") in ("1", "true", "yes")
-    exam = get_exam_with_questions(exam_id, tenant_id=get_active_tenant_id(), include_answers=is_staff and want_key)
-    if not exam or (not is_staff and str(exam.get("status") or "").lower() != "published"):
+    exam = get_exam_with_questions(exam_id, tenant_id=get_active_tenant_id(), include_answers=want_key)
+    if not exam:
         return api_err("Examination not found.", 404)
+    if not _staff_owns_exam(actor, exam):
+        return api_err("You do not have permission to access another instructor's exam paper.", 403)
     cfg = get_institute_config()
+    logo_rel = str(cfg.get("LOGO_PATH") or "image/logo.jpg").strip().lstrip("/").replace("\\", "/")
+    import os as _os
+    logo_cand = _os.path.join(_os.getcwd(), "app", "static", logo_rel)
     pdf_bytes = generate_question_paper_pdf(
         exam,
-        institute_name=str(cfg.get("INSTITUTE_FULL_NAME") or cfg.get("INSTITUTE_NAME") or "AS Institute"),
+        institute_name=str(cfg.get("INSTITUTE_FULL_NAME") or cfg.get("INSTITUTE_NAME") or "Coaching Management Portal"),
+        logo_path=logo_cand if _os.path.isfile(logo_cand) else None,
         language_mode=lang_mode,
         columns=cols,
         split_questions=split_qs,
         answer_key_rows=ak_rows,
         include_answer_key=want_key,
-        allow_answer_key=is_staff,
+        allow_answer_key=True,
     )
-    suffix = "with-key" if (want_key and is_staff) else "student"
+    suffix = "with-key" if want_key else "student"
     return Response(
         pdf_bytes,
         mimetype="application/pdf",
@@ -256,8 +304,12 @@ def paper_pdf(exam_id: int) -> Any:
 @feature_required("practice_tests")
 @roles_required("admin", "teacher")
 def export_json(exam_id: int) -> Any:
+    actor = get_current_actor()
+    if not _staff_can_manage_cbt(actor):
+        return api_err("Permission denied.", 403)
     exam = get_exam_with_questions(exam_id, tenant_id=get_active_tenant_id(), include_answers=True)
-    if not exam:
+    if not exam or not _staff_owns_exam(actor, exam):
+        return api_err("Examination not found or access denied.", 404)
         return api_err("Examination not found.", 404)
     return Response(
         export_exam_to_json(exam),

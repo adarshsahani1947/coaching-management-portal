@@ -280,7 +280,13 @@ def mask_email_value(email: Any, gender: Any = None) -> str:
 
 
 def mask_aadhaar_value(nid: Any, gender: Any = None) -> str:
-    s = digits_only(str(nid or ""))
+    raw = str(nid or "").strip()
+    if not raw:
+        return "" if gender is not None else "-"
+    from app.core.encryption_service import decrypt_sensitive, is_encrypted_value
+    if is_encrypted_value(raw):
+        raw = decrypt_sensitive(raw, purpose="pii")
+    s = digits_only(raw)
     if not s:
         return "" if gender is not None else "-"
     if len(s) >= 4:
@@ -4099,6 +4105,7 @@ TEACHER_PERMISSION_FIELDS = (
     ("can_approve_admissions", "Approve Admissions"),
     ("can_update_fees", "Collect Fees"),
     ("can_manage_exams", "Manage Exam Marks"),
+    ("can_manage_mock_tests", "Manage Online CBT"),
     ("can_post_notices", "Post Web Notices"),
 )
 
@@ -4106,16 +4113,15 @@ TEACHER_PERMISSION_FIELDS = (
 def get_teacher_permissions(conn: Any, teacher_id: int) -> Dict[str, bool]:
     row = conn.execute("SELECT * FROM teachers WHERE id = ?", (int(teacher_id),)).fetchone()
     if not row:
-        out_empty = {k: False for k, _ in TEACHER_PERMISSION_FIELDS}
-        out_empty["can_manage_mock_tests"] = False
-        return out_empty
+        return {k: False for k, _ in TEACHER_PERMISSION_FIELDS}
     rd = dict(row)
     out: Dict[str, bool] = {}
     for k, _ in TEACHER_PERMISSION_FIELDS:
         val = rd.get(k)
-        out[k] = bool(int(val if val is not None else 0))
-    raw_mt = rd.get("can_manage_mock_tests")
-    out["can_manage_mock_tests"] = bool(int(raw_mt)) if raw_mt is not None else bool(int(rd.get("can_manage_exams") or 0))
+        if k == "can_manage_mock_tests" and val is None:
+            out[k] = bool(int(rd.get("can_manage_exams") or 0))
+        else:
+            out[k] = bool(int(val if val is not None else 0))
     return out
 
 

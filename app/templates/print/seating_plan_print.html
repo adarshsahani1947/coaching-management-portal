@@ -172,14 +172,14 @@
       <button type="button" class="as-btn as-btn-outline" id="nbOriToggleBtn" data-ori="{{ default_ori }}">
         📄 Print: {{ 'Landscape' if default_ori == 'landscape' else 'Portrait' }} (Switch)
       </button>
-      <button type="button" class="as-btn as-btn-primary" onclick="window.print()">🖨️ Print Master + Room Charts</button>
+      <button type="button" class="as-btn as-btn-primary" data-print-page="1">🖨️ Print Master + Room Charts</button>
       {% if bench_slips_url %}
-      <a class="as-btn as-btn-secondary" href="{{ bench_slips_url }}" target="_blank">🏷️ Bench Roll Slips</a>
+      <a class="as-btn as-btn-secondary" href="{{ bench_slips_url }}" target="_blank" rel="noopener noreferrer">🏷️ Bench Roll Slips</a>
       {% endif %}
       {% if offline_roster_url %}
-      <a class="as-btn as-btn-secondary" href="{{ offline_roster_url }}" target="_blank">✍️ Open Offline Sign-In Roster</a>
+      <a class="as-btn as-btn-secondary" href="{{ offline_roster_url }}" target="_blank" rel="noopener noreferrer">✍️ Open Offline Sign-In Roster</a>
       {% endif %}
-      <button type="button" class="as-btn as-btn-outline" onclick="window.close()">Close</button>
+      <button type="button" class="as-btn as-btn-outline" data-window-close="1">Close</button>
     </div>
   </div>
 
@@ -187,7 +187,7 @@
   <section class="nb-page">
     <div class="nb-header">
       <div style="display:flex;align-items:center;gap:10px;">
-        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:44px;height:44px;border-radius:8px;background:#fff;padding:2px;object-fit:cover;" onerror="this.style.display='none'" />
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:44px;height:44px;border-radius:8px;background:#fff;padding:2px;object-fit:cover;" data-hide-on-error="1" />
         <div>
           <h1>{{ cfg.INSTITUTE_FULL_NAME }}</h1>
           <div class="nb-meta">EXAMINATION SEATING PLAN &mdash; MASTER ROOM DIRECTORY (NOTICE BOARD COPY)</div>
@@ -337,6 +337,14 @@
         btn.textContent = '📄 Print: ' + (nxt === 'landscape' ? 'Landscape' : 'Portrait') + ' (Switch)';
       });
     })();
+    document.addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-print-page]')) { ev.preventDefault(); window.print(); }
+      else if (ev.target.closest('[data-window-close]')) { ev.preventDefault(); window.close(); }
+    });
+    document.addEventListener('error', function (ev) {
+      var t = ev.target;
+      if (t && t.tagName === 'IMG' && t.hasAttribute('data-hide-on-error')) t.style.display = 'none';
+    }, true);
   </script>
 </body>
 </html>

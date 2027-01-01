@@ -9,10 +9,10 @@
     <div class="as-field"><label for="tchrStuNameHi">पूरा नाम (हिन्दी — Auto, Editable)</label><input id="tchrStuNameHi" name="name_hi" value="{{ form_data.get('name_hi', '') }}" placeholder="हिन्दी में नाम" /></div>
     <div class="as-field"><label>Username *</label><input name="username" required value="{{ form_data.get('username', '') }}" /></div>
     <div class="as-field">
-      <label>Password *</label>
+      <label for="asTchrEnrollPw">Password (optional)</label>
       <div class="as-pw-wrap">
-        <input id="asTchrEnrollPw" name="password" type="password" value="" placeholder="Leave blank for random temp password" required />
-        <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asTchrEnrollPw', this)">👁️</button>
+        <input id="asTchrEnrollPw" name="password" type="password" value="" placeholder="Leave blank for random temp password" />
+        <button type="button" class="as-pw-eye" data-toggle-pw="asTchrEnrollPw" aria-label="Toggle password visibility">👁️</button>
       </div>
     </div>
     <div class="as-field"><label for="tchrStuFatherEn">Father's Name (English)</label><input id="tchrStuFatherEn" name="father_name" value="{{ form_data.get('father_name', '') }}" data-auto-hi-target="tchrStuFatherHi" /></div>

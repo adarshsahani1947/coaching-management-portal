@@ -38,5 +38,7 @@ jobs:
           bandit -r app exam_system scripts install.py -lll -q
 
       - name: Run Pytest Suite
+        env:
+          AS_ENV: testing
         run: |
           pytest -v

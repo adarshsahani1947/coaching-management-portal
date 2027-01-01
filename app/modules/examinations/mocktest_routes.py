@@ -27,7 +27,7 @@ from jinja2 import TemplateNotFound
 from app.core.audit.service import record_audit_event
 from app.database.schema import get_db_connection
 from exam_system.database.connection import exam_db_transaction, get_exam_db_connection
-from app.modules.examinations.engine import analytics, exam_engine, importers, question_bank, test_manager
+from app.modules.examinations.engine import analytics, can_manage_resource, exam_engine, importers, question_bank, test_manager
 from app.core.security import (
     check_bruteforce_lock,
     clear_bruteforce_failures,
@@ -41,6 +41,33 @@ from app.core.security import (
 from app.services.portal_helpers import log_structured_event
 
 mocktest_bp = Blueprint("mocktest", __name__, url_prefix="/mocktest")
+
+
+@mocktest_bp.before_request
+def _enforce_mocktest_module_flags() -> Any:
+    """Block mocktest routes when both practice_tests and live_examinations are disabled (or module_exams is off)."""
+    from app.core.features import is_feature_enabled
+    from app.database.schema import get_module_flags
+
+    role, uid, _, _, _ = get_active_web_session()
+    eff_role = role if (role and uid) else None
+    mods = get_module_flags()
+    practice_on = is_feature_enabled("practice_tests", role=eff_role)
+    live_on = is_feature_enabled("live_examinations", role=eff_role)
+    exams_mod_on = bool(mods.get("module_exams", True))
+    if (not practice_on and not live_on) or (not exams_mod_on and eff_role not in ("admin", "developer")):
+        msg = "Online CBT Mock Tests are currently disabled by Institute Administration."
+        if is_api_request() or request.path.startswith("/mocktest/api/"):
+            return jsonify({"ok": False, "error": msg, "feature_disabled": "mock_tests"}), 403
+        flash(msg, "warning")
+        if eff_role == "admin":
+            return redirect(url_for("admin.admin_dashboard"))
+        if eff_role == "teacher":
+            return redirect(url_for("teacher.teacher_dashboard"))
+        if eff_role == "student":
+            return redirect(url_for("student.student_dashboard"))
+        return redirect(url_for("public.portal_home"))
+    return None
 
 
 def _get_guest_exam_session() -> Optional[Dict[str, Any]]:
@@ -65,11 +92,27 @@ def _get_guest_exam_session() -> Optional[Dict[str, Any]]:
                 econn.commit()
                 session.pop("guest_exam_sid", None)
                 return None
-            # Slide activity quietly (every 30s)
+            # Verify User-Agent hash binding when recorded
+            stored_ua = str(row["user_agent_hash"] or "").strip() if "user_agent_hash" in row.keys() else ""
+            if stored_ua:
+                import hashlib
+                cur_ua = hashlib.sha256((request.headers.get("User-Agent") or "").encode("utf-8", errors="ignore")).hexdigest()[:32]
+                if not (stored_ua == cur_ua or stored_ua.startswith(cur_ua) or cur_ua.startswith(stored_ua)):
+                    session.pop("guest_exam_sid", None)
+                    return None
+            # Enforce absolute session TTL (4 hours from creation)
+            created_ts = float(row["created_at_ts"] or 0.0) if "created_at_ts" in row.keys() else 0.0
+            if created_ts > 0.0 and (now - created_ts) > 14400.0:
+                econn.execute("UPDATE guest_exam_sessions SET revoked = 1 WHERE session_uid = ?", (sid,))
+                econn.commit()
+                session.pop("guest_exam_sid", None)
+                return None
+            # Slide activity quietly (every 30s) bounded by absolute TTL
             if (now - float(row["last_activity_ts"] or 0.0)) >= 30.0:
+                new_exp = min(now + 3600.0, created_ts + 14400.0) if created_ts > 0.0 else (now + 3600.0)
                 econn.execute(
                     "UPDATE guest_exam_sessions SET last_activity_ts = ?, expires_at_ts = ? WHERE session_uid = ?",
-                    (now, now + 3600.0, sid),
+                    (now, new_exp, sid),
                 )
                 econn.commit()
             return dict(row)
@@ -566,7 +609,18 @@ def manage_console() -> Any:
     if deny:
         return deny
     tests = test_manager.list_tests_for_manager(actor["role"], actor["id"])
-    categories = test_manager.list_categories(include_counts=True)
+    raw_categories = test_manager.list_categories(include_counts=True)
+    # Count categories directly from the tests visible to the current manager so
+    # "All (N)" always equals the sum of visible category chips.
+    vis_counts: Dict[str, int] = {}
+    for _t in tests:
+        _cc = str(_t.get("category_code") or "CUSTOM")
+        vis_counts[_cc] = vis_counts.get(_cc, 0) + 1
+    categories = []
+    for _cat in raw_categories:
+        _c_copy = dict(_cat)
+        _c_copy["total_count"] = vis_counts.get(str(_cat.get("code") or ""), 0)
+        categories.append(_c_copy)
     q_summary = question_bank.list_questions(
         owner_role="" if actor["role"] == "admin" else "teacher",
         owner_id=None if actor["role"] == "admin" else actor["id"],
@@ -611,6 +665,8 @@ def student_dashboard() -> Any:
     actor, deny = _require_authenticated_user()
     if deny:
         return deny
+    if actor.get("is_guest"):
+        return redirect(url_for("mocktest.guest_exam_tests"))
     catalog = test_manager.list_tests_for_student(actor["role"], actor["id"])
     perf = analytics.get_student_performance_dashboard(actor["role"], actor["id"])
     return render_template(
@@ -791,8 +847,12 @@ def _prepare_print_question(
             if str(x).strip()
         }
 
-    stem_en = str(q.get("question_text_en") or "").strip()
-    stem_hi = str(q.get("question_text_hi") or "").strip()
+    import re as _re
+    def _clean_ai_tag(s: str) -> str:
+        return _re.sub(r"\s*[\[\(]\s*AI[\s\-]?Generated\s*[\]\)]\s*", " ", str(s or ""), flags=_re.I).strip()
+
+    stem_en = _clean_ai_tag(str(q.get("question_text_en") or ""))
+    stem_hi = _clean_ai_tag(str(q.get("question_text_hi") or ""))
     if print_lang == "bilingual":
         p_stem = stem_en or stem_hi
         p_stem_alt = stem_hi if (stem_en and stem_hi and stem_hi != stem_en) else ""
@@ -839,13 +899,17 @@ def _prepare_print_question(
             except Exception:
                 pass
 
-    # Stem figure only (never duplicate per-option figures here)
-    stem_img = str(q.get("image_url") or "").strip()
-    if not stem_img:
-        for f in (q.get("figures") or []):
-            if str(f.get("figure_role") or "question").lower() in ("question", "stem", "diagram", "passage") and f.get("image_url"):
-                stem_img = str(f["image_url"]).strip()
-                break
+    # Stem figures (deduplicated, never emit empty src)
+    print_figures: List[str] = []
+    _raw_primary_img = str(q.get("image_url") or "").strip()
+    if _raw_primary_img and not _raw_primary_img.lower().startswith("javascript:"):
+        print_figures.append(_raw_primary_img)
+    for f in (q.get("figures") or []):
+        if str(f.get("figure_role") or "question").lower() in ("question", "stem", "diagram", "passage"):
+            fu = str(f.get("image_url") or "").strip()
+            if fu and not fu.lower().startswith("javascript:") and fu not in print_figures:
+                print_figures.append(fu)
+    stem_img = print_figures[0] if print_figures else ""
 
     # Evaluate question state for student attempt PDF
     if mode == "student_attempt":
@@ -931,6 +995,7 @@ def _prepare_print_question(
         "print_passage": p_passage,
         "print_tables": p_tables,
         "print_stem_img": stem_img,
+        "print_figures": print_figures,
         "print_options": p_opts,
         "opt_layout": opt_layout,
         "eval_state": eval_state,
@@ -958,6 +1023,9 @@ def print_test_paper(test_id: int) -> Any:
             flash("Mock test not found.", "danger")
             return redirect(url_for("mocktest.manage_console"))
         tdict = dict(trow)
+        if not can_manage_resource(actor["role"], actor["id"], tdict.get("created_by_role"), tdict.get("created_by_id")):
+            flash("You do not have permission to print another instructor's mock test paper.", "danger")
+            return redirect(url_for("mocktest.manage_console"))
         q_rows = ec.execute(
             """
             SELECT mq.*, mtq.question_order
@@ -972,16 +1040,21 @@ def print_test_paper(test_id: int) -> Any:
         ordered_qs: List[Dict[str, Any]] = []
         for qr in q_rows:
             qd = dict(qr)
+            qd["options"] = []
             qid = int(qd["id"])
-            qd["options"] = [
-                dict(o)
-                for o in ec.execute(
-                    "SELECT * FROM mock_question_options WHERE question_id = ? ORDER BY display_order ASC, id ASC",
-                    (qid,),
-                ).fetchall()
-            ]
             q_by_id[qid] = qd
             ordered_qs.append(qd)
+        if q_by_id:
+            qids = list(q_by_id.keys())
+            ph = ",".join("?" for _ in qids)
+            for o in ec.execute(
+                f"SELECT * FROM mock_question_options WHERE question_id IN ({ph}) ORDER BY display_order ASC, id ASC",  # nosec B608
+                qids,
+            ).fetchall():
+                od = dict(o)
+                parent_q = q_by_id.get(int(od["question_id"]))
+                if parent_q is not None:
+                    parent_q["options"].append(od)
         question_bank.hydrate_questions_media(ec, q_by_id, include_solution_figures=False)
     finally:
         ec.close()
@@ -1033,6 +1106,10 @@ def print_attempt_paper(attempt_uid: str) -> Any:
     if err or not data:
         flash(err or "Result not available for printing.", "danger")
         return redirect(back_tests_url)
+    if data.get("result_hidden") and actor.get("role") not in ("admin", "teacher"):
+        flash("Results for this test are not yet released for printing.", "warning")
+        return redirect(back_tests_url)
+    hide_key_for_user = (not data.get("explanations_visible", True)) and actor.get("role") not in ("admin", "teacher")
 
     req_lang = (request.args.get("lang") or "").strip().lower()
     if req_lang not in ("hi", "en", "bilingual"):
@@ -1118,8 +1195,10 @@ def print_attempt_paper(attempt_uid: str) -> Any:
             int(qr.get("number") or idx),
             req_lang,
             selected_keys=qr.get("selected_options") or [],
-            mode="student_attempt",
+            mode=("blank_paper" if hide_key_for_user else "student_attempt"),
         )
+        if hide_key_for_user:
+            ak = {"q_no": int(qr.get("number") or idx), "key": "—", "you": ",".join(sorted(qr.get("selected_options") or [])), "eval_state": "hidden"}
         p_questions.append(pq)
         answer_key.append(ak)
 
@@ -1234,7 +1313,7 @@ def api_questions_import() -> Any:
     if "file" in request.files and request.files["file"].filename:
         f = request.files["file"]
         fname = (f.filename or "").lower()
-        raw = f.read()
+        raw = f.read(5 * 1024 * 1024 + 1)
         if len(raw) > 5 * 1024 * 1024:
             return jsonify({"ok": False, "error": "Import file exceeds 5 MB limit."}), 400
         if fname.endswith(".xlsx") or fmt == "xlsx":
@@ -1384,7 +1463,7 @@ def api_parse_test_preview() -> Any:
     f = request.files.get("file") or request.files.get("paper_file")
     if f and f.filename:
         fname = (f.filename or "").strip()[:140]
-        raw = f.read()
+        raw = f.read(8 * 1024 * 1024 + 1)
         if len(raw) > 8 * 1024 * 1024:
             return jsonify({"ok": False, "error": "Uploaded question paper file exceeds 8 MB limit."}), 400
         fmt = (request.form.get("format") or request.args.get("format") or "").strip().lower()
@@ -1503,7 +1582,7 @@ def api_create_test_from_file() -> Any:
     has_file = bool(f and f.filename)
     if has_file:
         source_fname = (f.filename or "").strip()[:140]
-        raw = f.read()
+        raw = f.read(8 * 1024 * 1024 + 1)
         if len(raw) > 8 * 1024 * 1024:
             return jsonify({"ok": False, "error": "Uploaded question paper file exceeds 8 MB limit."}), 400
         parsed = importers.parse_paper_for_preview(raw, filename=source_fname)

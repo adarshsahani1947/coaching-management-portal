@@ -51,8 +51,45 @@
   });
   var prevBtn = document.getElementById('setupPrevBtn');
   var nextBtn = document.getElementById('setupNextBtn');
+  var wizardForm = document.getElementById('setupWizardForm');
+  function validateAllPanels() {
+    if (!wizardForm) return true;
+    var requiredEls = wizardForm.querySelectorAll('input[required], select[required], textarea[required]');
+    for (var i = 0; i < requiredEls.length; i++) {
+      var el = requiredEls[i];
+      if (!el.checkValidity()) {
+        var panel = el.closest('.setup-panel');
+        if (panel) {
+          showStep(Number(panel.getAttribute('data-step-panel')) || 1);
+        }
+        setTimeout(function () { try { el.focus(); el.reportValidity(); } catch (e) {} }, 40);
+        return false;
+      }
+    }
+    return true;
+  }
+  function validateCurrentPanel() {
+    var activePanel = document.querySelector('.setup-panel.is-active');
+    if (!activePanel) return true;
+    var reqs = activePanel.querySelectorAll('input[required], select[required], textarea[required]');
+    for (var i = 0; i < reqs.length; i++) {
+      if (!reqs[i].checkValidity()) {
+        reqs[i].focus();
+        reqs[i].reportValidity();
+        return false;
+      }
+    }
+    return true;
+  }
   if (prevBtn) prevBtn.addEventListener('click', function () { showStep(step - 1); });
-  if (nextBtn) nextBtn.addEventListener('click', function () { showStep(step + 1); });
+  if (nextBtn) nextBtn.addEventListener('click', function () { if (validateCurrentPanel()) showStep(step + 1); });
+  if (wizardForm) {
+    wizardForm.addEventListener('submit', function (ev) {
+      if (!validateAllPanels()) {
+        ev.preventDefault();
+      }
+    });
+  }
 
   // Live password strength indicator
   var pwInp = document.getElementById('suNewPw');

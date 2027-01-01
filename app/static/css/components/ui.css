@@ -54,7 +54,7 @@
 /* ---- KPI Grids & Cards ---- */
 .cmp-kpi-grid, .as-kpi-grid, .saas-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 16px;
   margin-bottom: 20px;
 }
@@ -345,6 +345,7 @@ html[data-theme="dark"] .as-alert-warning { color: #fde047; }
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 14px;
+  align-items: end;
   margin-bottom: 14px;
 }
 

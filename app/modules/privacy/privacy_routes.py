@@ -26,7 +26,7 @@ from flask import Blueprint, Response, flash, jsonify, redirect, render_template
 
 from app.config.settings import get_institute_config
 from app.core.audit.service import record_audit_event
-from app.core.decorators import feature_required, get_current_actor, login_required, roles_required
+from app.core.decorators import admin_permission_required, feature_required, get_current_actor, login_required, roles_required
 from app.database.schema import get_db_connection
 from app.services.pagination import PaginationParams, paginate_query, to_template_pager
 from app.services.pdf.pdf_reports_service import build_privacy_data_export_pdf
@@ -208,6 +208,7 @@ def privacy_export_data(fmt: str) -> Any:
 
 @privacy_bp.route("/admin/privacy", methods=["GET", "POST"])
 @roles_required("admin")
+@admin_permission_required("manage_settings")
 def admin_privacy_console() -> Any:
     actor = get_current_actor()
     admin_name = actor["name"]

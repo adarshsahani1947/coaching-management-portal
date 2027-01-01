@@ -4,33 +4,54 @@
 <div class="as-page-head"><div><h1>💼 Faculty Salary &amp; Payouts</h1></div></div>
 <form method="POST" class="as-card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="add_payout" />
   <h2>Record Faculty Payout</h2>
   <div class="as-form-grid">
     <div class="as-field">
-      <label>Faculty *</label>
-      <select name="teacher_id" required>
+      <label for="fpTeacher">Faculty *</label>
+      <select id="fpTeacher" name="teacher_id" required>
         <option value="">Select</option>
         {% for t in teachers %}<option value="{{ t.id }}">{{ t.full_name }} ({{ t.subject }})</option>{% endfor %}
       </select>
     </div>
-    <div class="as-field"><label>Period *</label><input name="payment_period" placeholder="e.g. April 2026" required /></div>
-    <div class="as-field"><label>Amount ({{ currency_symbol }}) *</label><input name="amount" type="number" step="0.01" required /></div>
-    <div class="as-field"><label>Mode</label><select name="payment_mode"><option>Bank Transfer</option><option>UPI</option><option>Cash</option></select></div>
-    <div class="as-field"><label>Reference No</label><input name="reference_no" /></div>
+    <div class="as-field"><label for="fpPeriod">Period *</label><input id="fpPeriod" name="payment_period" value="{{ default_period or '' }}" placeholder="e.g. {{ default_period or 'Current Month Year' }}" required /></div>
+    <div class="as-field"><label for="fpAmount">Amount ({{ currency_symbol }}) *</label><input id="fpAmount" name="amount" type="number" step="0.01" min="1" required /></div>
+    <div class="as-field"><label for="fpMode">Mode</label><select id="fpMode" name="payment_mode"><option>Bank Transfer</option><option>UPI</option><option>Cash</option></select></div>
+    <div class="as-field"><label for="fpRef">Reference No</label><input id="fpRef" name="reference_no" placeholder="UTR / Cheque / Slip #" /></div>
   </div>
   <button type="submit" class="as-btn as-btn-primary" style="margin-top:8px;">💾 Record Payout</button>
 </form>
 <div class="as-card">
   <h2>Recent Payouts</h2>
-  <table class="as-table">
-    <thead><tr><th>Faculty</th><th>Period</th><th>Amount</th><th>Mode</th><th>Date</th></tr></thead>
-    <tbody>
-      {% for p in payouts %}
-      <tr><td>{{ p.teacher_name }}</td><td>{{ p.payment_period }}</td><td>{{ currency_symbol }}{{ "%.2f"|format(p.amount) }}</td><td>{{ p.payment_mode }}</td><td>{{ p.payment_date }} <a class="as-btn as-btn-outline as-btn-sm as-no-print" style="margin-left:6px;padding:2px 6px;font-size:0.72rem;" href="{{ url_for('admin.admin_faculty_selective_print', teacher_id=p.teacher_id) }}" target="_blank">🖨️</a></td></tr>
-      {% else %}
-      <tr><td colspan="5" style="color:var(--as-muted);">No payouts recorded yet.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Faculty</th><th>Period</th><th>Amount</th><th>Mode</th><th>Reference No</th><th>Date</th><th class="as-no-print">Actions</th></tr></thead>
+      <tbody>
+        {% for p in payouts %}
+        <tr>
+          <td>{{ p.teacher_name }}</td>
+          <td>{{ p.payment_period }}</td>
+          <td>{{ currency_symbol }}{{ "%.2f"|format(p.amount) }}</td>
+          <td>{{ p.payment_mode }}</td>
+          <td><code>{{ p.reference_no or '—' }}</code></td>
+          <td>{{ p.payment_date }}</td>
+          <td class="as-no-print">
+            <div style="display:flex;gap:6px;align-items:center;">
+              <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_faculty_selective_print', teacher_id=p.teacher_id) }}" target="_blank" rel="noopener noreferrer" aria-label="Print faculty data">🖨️</a>
+              <form method="POST" style="display:inline;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                <input type="hidden" name="action" value="delete_payout" />
+                <input type="hidden" name="payout_id" value="{{ p.id }}" />
+                <button type="submit" class="as-btn as-btn-danger as-btn-sm" data-confirm="Undo and delete this payout record for {{ p.teacher_name }} ({{ p.payment_period }})?">🗑️ Undo</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" style="color:var(--as-muted);">No payouts recorded yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
 {% endblock %}

@@ -19,9 +19,9 @@
     <p class="as-page-sub">Easy mobile-first 3-step fee update, live receipt total, 12-month matrix, and batch A4 printing.</p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;" class="as-no-print">
-    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipts_batch', layout='1up') }}" target="_blank">🖨️ Batch 1-up</a>
-    <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipts_batch', layout='2up') }}" target="_blank">🖨️ Batch 2-up A4</a>
-    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipts_batch', layout='3up') }}" target="_blank">🖨️ Batch 3-up A4</a>
+    <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipts_batch', layout='1up') }}" target="_blank" rel="noopener noreferrer">🖨️ Batch 1-up</a>
+    <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipts_batch', layout='2up') }}" target="_blank" rel="noopener noreferrer">🖨️ Batch 2-up A4</a>
+    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipts_batch', layout='3up') }}" target="_blank" rel="noopener noreferrer">🖨️ Batch 3-up A4</a>
   </div>
 </div>
 
@@ -261,7 +261,7 @@
           {% for c in row.cells %}
           <td>
             {% if c.code == 'Paid' %}
-              <a class="as-badge as-badge-success" style="text-decoration:none;" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=c.fee_id, layout=default_layout) }}" target="_blank">✓</a>
+              <a class="as-badge as-badge-success" style="text-decoration:none;" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=c.fee_id, layout=default_layout) }}" target="_blank" rel="noopener noreferrer">✓</a>
             {% elif c.code == 'Break' %}<span class="as-badge as-badge-warning">BRK</span>
             {% elif c.code == 'Unpaid' %}<span class="as-badge as-badge-danger">Due</span>
             {% else %}<span class="as-badge as-badge-muted">-</span>{% endif %}
@@ -315,16 +315,16 @@
           <td>{{ currency_symbol }}{{ "%.2f"|format(f.amount) }}</td>
           <td style="display:flex;gap:5px;flex-wrap:wrap;">
             {% if f.status == 'Paid' %}
-            <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=f.id, layout='1up') }}" target="_blank">🎓 Student</a>
-            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=f.id, layout='2up') }}" target="_blank">2-up</a>
-            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=f.id, layout='3up') }}" target="_blank">3-up</a>
-            <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=f.id, copy='both') }}" target="_blank">📄 Both (1-Pg)</a>
-            <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=f.id, copy='office') }}" target="_blank">🏢 Office</a>
+            <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=f.id, layout='1up') }}" target="_blank" rel="noopener noreferrer">🎓 Student</a>
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=f.id, layout='2up') }}" target="_blank" rel="noopener noreferrer">2-up</a>
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=f.id, layout='3up') }}" target="_blank" rel="noopener noreferrer">3-up</a>
+            <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=f.id, copy='both') }}" target="_blank" rel="noopener noreferrer">📄 Both (1-Pg)</a>
+            <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=f.id, copy='office') }}" target="_blank" rel="noopener noreferrer">🏢 Office</a>
             {% set _twa_url = url_for('public.verify_receipt', token=f.verify_token, _external=True) if f.verify_token else '' %}
             {% set _twa_pdf = url_for('public.verify_receipt_pdf', token=f.verify_token, _external=True) if f.verify_token else '' %}
             {% set _twa_msg = '✅ Fee Receipt - ' ~ cfg.INSTITUTE_NAME ~ '\nReceipt No: ' ~ (f.receipt_no or f.id) ~ '\nStudent: ' ~ f.name ~ ' (Adm #' ~ (f.admission_number or '-') ~ ')\nPeriod: ' ~ f.month_year ~ '\nAmount: ' ~ currency_symbol ~ ('%.2f'|format(f.amount)) ~ ('\n📄 PDF Receipt: ' ~ _twa_pdf if _twa_pdf else '') ~ ('\n🔍 Verify QR: ' ~ _twa_url if _twa_url else '') %}
             {% set _twa_phone = f.phone|wa_phone(f) %}
-            <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" {% if _twa_phone %}data-wa-phone="{{ _twa_phone }}"{% endif %} data-wa-text="{{ _twa_msg }}" data-wa-pdf="{{ _twa_pdf }}" data-wa-filename="{{ (f.receipt_no or f.id) }}_receipt.pdf" onclick="CMPUI.shareWhatsApp({phone:this.dataset.waPhone||'',text:this.dataset.waText,pdfUrl:this.dataset.waPdf||'',pdfFilename:this.dataset.waFilename})">💬 WhatsApp + PDF</button>
+            <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" {% if _twa_phone %}data-wa-phone="{{ _twa_phone }}"{% endif %} data-wa-text="{{ _twa_msg }}" data-wa-pdf="{{ _twa_pdf }}" data-wa-filename="{{ (f.receipt_no or f.id) }}_receipt.pdf" data-wa-share="1">💬 WhatsApp + PDF</button>
             {% else %}-{% endif %}
           </td>
         </tr>
@@ -368,10 +368,10 @@
     </div>
     <div style="font-size:0.76rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px;">View / Print Receipt PDF</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-      <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=jp.id, layout='1up') }}" target="_blank">🎓 Student Copy (PDF)</a>
-      <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=jp.id, copy='both') }}" target="_blank">📄 Both on 1 Page</a>
-      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=jp.id, copy='office') }}" target="_blank">🏢 Office Copy</a>
-      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=jp.id, layout='2up') }}" target="_blank">🖨️ 2-up</a>
+      <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=jp.id, layout='1up') }}" target="_blank" rel="noopener noreferrer">🎓 Student Copy (PDF)</a>
+      <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=jp.id, copy='both') }}" target="_blank" rel="noopener noreferrer">📄 Both on 1 Page</a>
+      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=jp.id, copy='office') }}" target="_blank" rel="noopener noreferrer">🏢 Office Copy</a>
+      <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('teacher.teacher_fee_receipt', fee_id=jp.id, layout='2up') }}" target="_blank" rel="noopener noreferrer">🖨️ 2-up</a>
     </div>
     {% set jp_wa = jp.phone|wa_phone(jp) %}
     {% if jp.is_female %}
@@ -381,10 +381,10 @@
     {% endif %}
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
       {% if jp_wa %}
-        <button type="button" class="as-btn as-btn-whatsapp" style="flex:1;" data-wa-phone="{{ jp_wa }}" data-wa-text="{{ jp_msg }}" data-wa-pdf="{{ jp_pdf_url }}" data-wa-filename="{{ (jp.receipt_no or jp.id) }}_student_receipt.pdf" onclick="CMPUI.shareWhatsApp({phone:this.dataset.waPhone,text:this.dataset.waText,pdfUrl:this.dataset.waPdf,pdfFilename:this.dataset.waFilename})">💬 WhatsApp Student (Details + PDF)</button>
-        <button type="button" class="as-btn as-btn-outline" data-wa-text="{{ jp_msg }}" data-wa-pdf="{{ jp_pdf_url }}" data-wa-filename="{{ (jp.receipt_no or jp.id) }}_student_receipt.pdf" onclick="CMPUI.shareWhatsApp({text:this.dataset.waText,pdfUrl:this.dataset.waPdf,pdfFilename:this.dataset.waFilename,preferFileShare:true})">📎 Share PDF File</button>
+        <button type="button" class="as-btn as-btn-whatsapp" style="flex:1;" data-wa-phone="{{ jp_wa }}" data-wa-text="{{ jp_msg }}" data-wa-pdf="{{ jp_pdf_url }}" data-wa-filename="{{ (jp.receipt_no or jp.id) }}_student_receipt.pdf" data-wa-share="1">💬 WhatsApp Student (Details + PDF)</button>
+        <button type="button" class="as-btn as-btn-outline" data-wa-text="{{ jp_msg }}" data-wa-pdf="{{ jp_pdf_url }}" data-wa-filename="{{ (jp.receipt_no or jp.id) }}_student_receipt.pdf" data-wa-share="1" data-wa-prefer-file="1">📎 Share PDF File</button>
       {% else %}
-        <button type="button" class="as-btn as-btn-whatsapp" style="flex:1;" data-wa-text="{{ jp_msg }}" data-wa-pdf="{{ jp_pdf_url }}" data-wa-filename="{{ (jp.receipt_no or jp.id) }}_student_receipt.pdf" onclick="CMPUI.shareWhatsApp({text:this.dataset.waText,pdfUrl:this.dataset.waPdf,pdfFilename:this.dataset.waFilename,preferFileShare:true})">💬 Share Details + PDF on WhatsApp</button>
+        <button type="button" class="as-btn as-btn-whatsapp" style="flex:1;" data-wa-text="{{ jp_msg }}" data-wa-pdf="{{ jp_pdf_url }}" data-wa-filename="{{ (jp.receipt_no or jp.id) }}_student_receipt.pdf" data-wa-share="1" data-wa-prefer-file="1">💬 Share Details + PDF on WhatsApp</button>
       {% endif %}
     </div>
   </div>

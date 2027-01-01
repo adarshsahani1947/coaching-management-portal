@@ -8,8 +8,8 @@
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
     <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_student_hub') }}">&larr; Student Hub</a>
-    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_students_print_list', scope=('class' if cls_filter else 'all'), school_class=cls_filter, batch=batch_filter, status=status_filter) }}" target="_blank">🖨️ Print All ({{ pager.total if list_loaded else total_students_count }})</a>
-    <a class="as-btn as-btn-secondary" href="{{ url_for('admin.admin_id_cards_batch_print', scope=('class' if cls_filter else 'all'), school_class=cls_filter, batch=batch_filter) }}" target="_blank">🪪 Print ID Cards</a>
+    <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_students_print_list', scope=('class' if cls_filter else 'all'), school_class=cls_filter, batch=batch_filter, status=status_filter) }}" target="_blank" rel="noopener noreferrer">🖨️ Print All ({{ pager.total if list_loaded else total_students_count }})</a>
+    <a class="as-btn as-btn-secondary" href="{{ url_for('admin.admin_id_cards_batch_print', scope=('class' if cls_filter else 'all'), school_class=cls_filter, batch=batch_filter) }}" target="_blank" rel="noopener noreferrer">🪪 Print ID Cards</a>
     <a class="as-btn as-btn-outline" href="{{ url_for('admin.admin_students_export_csv') }}">⬇️ Export CSV</a>
     <a class="as-btn as-btn-primary" href="{{ url_for('admin.admin_student_form') }}">➕ Enroll Student</a>
   </div>
@@ -54,8 +54,8 @@
   <div id="asStuSelBar" style="display:none;margin-bottom:12px;padding:8px 12px;background:var(--primary-soft);border:1px solid #bae6fd;border-radius:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
     <span style="font-size:0.84rem;font-weight:700;color:#0c4a6e;"><span id="asStuSelCount">0</span> student(s) selected</span>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="asPrintSelectedStudents('roster')">🖨️ Print Selected List</button>
-      <button type="button" class="as-btn as-btn-secondary as-btn-sm" onclick="asPrintSelectedStudents('idcards')">🪪 Print Selected ID Cards</button>
+      <button type="button" class="as-btn as-btn-primary as-btn-sm" data-print-selected-students="roster">🖨️ Print Selected List</button>
+      <button type="button" class="as-btn as-btn-secondary as-btn-sm" data-print-selected-students="idcards">🪪 Print Selected ID Cards</button>
     </div>
   </div>
 
@@ -63,7 +63,7 @@
     <table class="as-table">
       <thead>
         <tr>
-          <th style="width:32px;"><input type="checkbox" id="asStuSelAll" title="Select All on Page" onchange="asToggleAllStuSel(this.checked)" /></th>
+          <th style="width:32px;"><input type="checkbox" id="asStuSelAll" title="Select All on Page" /></th>
           <th>Adm No</th>
           <th>Name</th>
           <th>{{ cfg.CLASS_LABEL }}/{{ cfg.GROUP_LABEL }}</th>
@@ -87,7 +87,7 @@
         </tr>
         {% endif %}
         <tr>
-          <td><input type="checkbox" class="as-stu-cb" value="{{ s.id }}" onchange="asUpdateStuSelBar()" /></td>
+          <td><input type="checkbox" class="as-stu-cb" value="{{ s.id }}" /></td>
           <td><strong>{{ s.admission_number }}</strong></td>
           <td>{{ s.name }}<br><small style="color:var(--as-muted);">{% if s.gender %}{{ s.gender }} &bull; {% endif %}@{{ s.username }}</small></td>
           <td>{{ s.school_class }} / {{ s.batch }}</td>
@@ -96,8 +96,8 @@
           <td><span class="as-badge as-badge-{{ 'success' if s.status == 'Active' else 'warning' }}">{{ s.status }}</span></td>
           <td style="white-space:nowrap;">
             <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_student_dossier', student_id=s.id) }}">Dossier</a>
-            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_student_selective_print', student_id=s.id) }}" target="_blank">🖨️ Print</a>
-            <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_student_id_card', student_id=s.id) }}" target="_blank">🪪 ID</a>
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_student_selective_print', student_id=s.id) }}" target="_blank" rel="noopener noreferrer">🖨️ Print</a>
+            <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_student_id_card', student_id=s.id) }}" target="_blank" rel="noopener noreferrer">🪪 ID</a>
             <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_student_form', student_id=s.id) }}">Edit</a>
           </td>
         </tr>
@@ -128,7 +128,18 @@ function asPrintSelectedStudents(mode) {
   var ids = Array.prototype.slice.call(document.querySelectorAll(".as-stu-cb:checked")).map(function(cb){ return cb.value; });
   if (!ids.length) return;
   var base = (mode === "idcards") ? "{{ url_for('admin.admin_id_cards_batch_print') }}" : "{{ url_for('admin.admin_students_print_list') }}";
-  window.open(base + "?scope=selected&ids=" + encodeURIComponent(ids.join(",")), "_blank");
+  window.open(base + "?scope=selected&ids=" + encodeURIComponent(ids.join(",")), "_blank", "noopener,noreferrer");
 }
+(function(){
+  var allCb = document.getElementById("asStuSelAll");
+  if (allCb) allCb.addEventListener("change", function(){ asToggleAllStuSel(allCb.checked); });
+  document.addEventListener("change", function(ev){
+    if (ev.target && ev.target.classList && ev.target.classList.contains("as-stu-cb")) asUpdateStuSelBar();
+  });
+  document.addEventListener("click", function(ev){
+    var btn = ev.target.closest("[data-print-selected-students]");
+    if (btn) asPrintSelectedStudents(btn.getAttribute("data-print-selected-students"));
+  });
+})();
 </script>
 {% endblock %}

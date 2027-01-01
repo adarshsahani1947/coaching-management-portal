@@ -45,36 +45,55 @@ _FONT_REGISTERED = False
 _FONT_REGULAR = "Helvetica"
 _FONT_BOLD = "Helvetica-Bold"
 _FONT_HAS_DEVANAGARI = False
+_FONT_HAS_RUPEE = False
 
-_UNICODE_FONT_CANDIDATES: Tuple[Tuple[str, str, bool], ...] = (
-    # Windows Hindi/Devanagari + Latin pairs
-    (r"C:\Windows\Fonts\mangal.ttf", r"C:\Windows\Fonts\mangalb.ttf", True),
-    (r"C:\Windows\Fonts\utsaah.ttf", r"C:\Windows\Fonts\utsaahb.ttf", True),
-    (r"C:\Windows\Fonts\kokila.ttf", r"C:\Windows\Fonts\kokilab.ttf", True),
-    # Linux / macOS Noto Sans Devanagari / DejaVu fallback
-    ("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", True),
-    ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", False),
-    (r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\arialbd.ttf", False),
+_PROJECT_FONTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "static", "fonts")
+
+# Entries: (reg_path, bold_path, is_deva, reg_subfont, bold_subfont)
+_UNICODE_FONT_CANDIDATES: Tuple[Tuple[str, str, bool, Optional[int], Optional[int]], ...] = (
+    # Optional bundled project fonts (ideal for PythonAnywhere / zero-system-font hosts)
+    (os.path.join(_PROJECT_FONTS_DIR, "NotoSansDevanagari-Regular.ttf"), os.path.join(_PROJECT_FONTS_DIR, "NotoSansDevanagari-Bold.ttf"), True, None, None),
+    (os.path.join(_PROJECT_FONTS_DIR, "DejaVuSans.ttf"), os.path.join(_PROJECT_FONTS_DIR, "DejaVuSans-Bold.ttf"), False, None, None),
+    # Linux / PythonAnywhere system fonts
+    ("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", True, None, None),
+    ("/usr/share/fonts/truetype/freefont/FreeSans.ttf", "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf", True, None, None),
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", False, None, None),
+    # Windows Hindi/Devanagari + Latin + ₹/→ pairs
+    (r"C:\Windows\Fonts\Nirmala.ttc", r"C:\Windows\Fonts\Nirmala.ttc", True, 0, 1),
+    (r"C:\Windows\Fonts\mangal.ttf", r"C:\Windows\Fonts\mangalb.ttf", True, None, None),
+    (r"C:\Windows\Fonts\utsaah.ttf", r"C:\Windows\Fonts\utsaahb.ttf", True, None, None),
+    (r"C:\Windows\Fonts\kokila.ttf", r"C:\Windows\Fonts\kokilab.ttf", True, None, None),
+    (r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\arialbd.ttf", False, None, None),
 )
 
 
+def _make_ttfont(font_name: str, path: str, subfont_index: Optional[int] = None) -> TTFont:
+    if subfont_index is not None:
+        return TTFont(font_name, path, subfontIndex=subfont_index)
+    return TTFont(font_name, path)
+
+
 def register_unicode_fonts() -> Tuple[str, str, bool]:
-    """Register Unicode TTF fonts (preferring Devanagari-capable fonts for Hindi + English)."""
-    global _FONT_REGISTERED, _FONT_REGULAR, _FONT_BOLD, _FONT_HAS_DEVANAGARI
+    """Register Unicode TTF/TTC fonts (preferring Devanagari-capable fonts for Hindi + English + ₹/→)."""
+    global _FONT_REGISTERED, _FONT_REGULAR, _FONT_BOLD, _FONT_HAS_DEVANAGARI, _FONT_HAS_RUPEE
     if _FONT_REGISTERED:
         return _FONT_REGULAR, _FONT_BOLD, _FONT_HAS_DEVANAGARI
 
-    for reg_path, bold_path, is_deva in _UNICODE_FONT_CANDIDATES:
+    for reg_path, bold_path, is_deva, reg_idx, bold_idx in _UNICODE_FONT_CANDIDATES:
         if os.path.isfile(reg_path):
             try:
-                pdfmetrics.registerFont(TTFont("ASUnicode", reg_path))
-                if os.path.isfile(bold_path):
-                    pdfmetrics.registerFont(TTFont("ASUnicodeBold", bold_path))
-                    _FONT_BOLD = "ASUnicodeBold"
+                pdfmetrics.registerFont(_make_ttfont("ASUnicode", reg_path, reg_idx))
+                if os.path.isfile(bold_path) and (bold_path != reg_path or bold_idx is not None):
+                    try:
+                        pdfmetrics.registerFont(_make_ttfont("ASUnicodeBold", bold_path, bold_idx))
+                        _FONT_BOLD = "ASUnicodeBold"
+                    except Exception:
+                        _FONT_BOLD = "ASUnicode"
                 else:
                     _FONT_BOLD = "ASUnicode"
                 _FONT_REGULAR = "ASUnicode"
                 _FONT_HAS_DEVANAGARI = is_deva
+                _FONT_HAS_RUPEE = True
                 pdfmetrics.registerFontFamily(
                     "ASUnicode",
                     normal=_FONT_REGULAR,
@@ -88,6 +107,11 @@ def register_unicode_fonts() -> Tuple[str, str, bool]:
 
     _FONT_REGISTERED = True
     return _FONT_REGULAR, _FONT_BOLD, _FONT_HAS_DEVANAGARI
+
+
+def font_supports_rupee() -> bool:
+    register_unicode_fonts()
+    return _FONT_HAS_RUPEE
 
 
 def get_font_names() -> Tuple[str, str, bool]:
@@ -121,11 +145,10 @@ def get_pdf_styles() -> StyleSheet1:
 
 
 def safe_pdf_text(val: Any) -> str:
-    """Escape XML entities for ReportLab Paragraph while preserving Unicode Devanagari & INR."""
+    """Escape XML entities for ReportLab Paragraph while preserving Unicode Devanagari, ₹, and →."""
     s = str(val if val is not None else "")
-    _, _, has_deva = register_unicode_fonts()
-    if not has_deva:
-        s = s.replace("₹", "INR ")
+    if not font_supports_rupee():
+        s = s.replace("₹", "INR ").replace("→", "->").replace("⇒", "=>").replace("–", "-").replace("—", "-")
     s = (
         s.replace("&", "&amp;")
         .replace("<", "&lt;")

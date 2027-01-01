@@ -30,7 +30,7 @@
         <button type="submit" class="as-btn as-btn-primary as-btn-sm" style="width:100%;justify-content:center;">⬆️ Update Photo</button>
       </form>
       {% if admin.get('photo') %}
-      <form method="POST" style="margin-top:6px;" onsubmit="return confirm('Remove your Admin profile photo?');">
+      <form method="POST" style="margin-top:6px;" data-confirm-submit="Remove your Admin profile photo?" data-confirm-danger="1">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
         <input type="hidden" name="action" value="remove_admin_photo" />
         <button type="submit" class="as-btn as-btn-danger as-btn-sm" style="width:100%;justify-content:center;">🗑️ Remove Photo</button>
@@ -88,7 +88,7 @@
       </p>
       <div style="display:flex;align-items:center;gap:14px;border:1.5px dashed var(--border-strong);border-radius:12px;background:var(--bg-surface-alt);padding:12px 14px;margin-bottom:12px;">
         {% if cfg.LOGO_PATH %}
-        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.style.display='none';" style="width:54px;height:54px;border-radius:10px;object-fit:cover;background:#fff;border:1px solid var(--border-subtle);flex-shrink:0;" />
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" data-hide-on-error="1" style="width:54px;height:54px;border-radius:10px;object-fit:cover;background:#fff;border:1px solid var(--border-subtle);flex-shrink:0;" />
         {% endif %}
         <div style="min-width:0;">
           <div style="font-weight:700;font-size:0.9rem;">{{ cfg.INSTITUTE_FULL_NAME or cfg.INSTITUTE_NAME }}</div>
@@ -117,7 +117,7 @@
 
       <div style="border:2px dashed #bae6fd;border-radius:12px;background:var(--bg-surface-alt);padding:18px;text-align:center;margin-bottom:14px;">
         {% if principal_signature_path %}
-        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" onerror="this.style.display='none';" style="max-height:76px;max-width:260px;object-fit:contain;display:block;margin:0 auto 8px;background:var(--bg-surface);padding:6px 12px;border:1px solid var(--border-subtle);border-radius:8px;" />
+        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" data-hide-on-error="1" style="max-height:76px;max-width:260px;object-fit:contain;display:block;margin:0 auto 8px;background:var(--bg-surface);padding:6px 12px;border:1px solid var(--border-subtle);border-radius:8px;" />
         <div style="font-size:0.78rem;color:#15803d;font-weight:700;">✅ Active Principal Signature Loaded ({{ principal_signature_path }})</div>
         {% else %}
         <div style="font-size:0.9rem;color:#64748b;padding:12px 0;">No Principal Signature uploaded yet. Standard signature line will be printed.</div>
@@ -135,7 +135,7 @@
       </form>
 
       {% if principal_signature_path %}
-      <form method="POST" onsubmit="return confirm('Remove Principal Signature image?');">
+      <form method="POST" data-confirm-submit="Remove Principal Signature image?" data-confirm-danger="1">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
         <input type="hidden" name="action" value="remove_signature" />
         <button type="submit" class="as-btn as-btn-danger as-btn-sm">🗑️ Remove Principal Signature</button>
@@ -152,7 +152,7 @@
 
       <div style="border:2px dashed #bae6fd;border-radius:12px;background:var(--bg-surface-alt);padding:16px;text-align:center;margin-bottom:12px;">
         {% if admin.signature_path %}
-        <img src="{{ url_for('public.serve_private_media', filename=admin.signature_path) }}" alt="Collector Signature" onerror="this.style.display='none';" style="max-height:68px;max-width:240px;object-fit:contain;display:block;margin:0 auto 6px;background:var(--bg-surface);padding:6px 12px;border:1px solid var(--border-subtle);border-radius:8px;" />
+        <img src="{{ url_for('public.serve_private_media', filename=admin.signature_path) }}" alt="Collector Signature" data-hide-on-error="1" style="max-height:68px;max-width:240px;object-fit:contain;display:block;margin:0 auto 6px;background:var(--bg-surface);padding:6px 12px;border:1px solid var(--border-subtle);border-radius:8px;" />
         <div style="font-size:0.78rem;color:#15803d;font-weight:700;">✅ Collector Signature Active ({{ admin.signature_path }})</div>
         {% else %}
         <div style="font-size:0.86rem;color:#64748b;padding:8px 0;">No personal collector signature uploaded — receipts you collect will have a blank signature space.</div>
@@ -170,7 +170,7 @@
       </form>
 
       {% if admin.signature_path %}
-      <form method="POST" onsubmit="return confirm('Remove your Fee Collector Signature?');">
+      <form method="POST" data-confirm-submit="Remove your Fee Collector Signature?" data-confirm-danger="1">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
         <input type="hidden" name="action" value="remove_collector_signature" />
         <button type="submit" class="as-btn as-btn-danger as-btn-sm">🗑️ Remove Collector Signature</button>

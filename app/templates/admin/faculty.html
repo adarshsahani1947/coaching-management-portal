@@ -7,8 +7,8 @@
     <p class="as-page-sub">Register faculty, assign Class Teachers by Class/Batch or Teacher Name, and manage granular permissions on demand.</p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
-    <button type="button" class="as-btn as-btn-primary" id="asBtnToggleRegFaculty" onclick="asToggleFacultyPanel('asRegFacultyPanel', this)">➕ Register New Faculty 👨‍🏫</button>
-    <button type="button" class="as-btn as-btn-secondary" id="asBtnToggleCTAssign" onclick="asToggleFacultyPanel('asCTAssignPanel', this)">🏫 Assign Class Teacher</button>
+    <button type="button" class="as-btn as-btn-primary" id="asBtnToggleRegFaculty" data-toggle-panel="asRegFacultyPanel">➕ Register New Faculty 👨‍🏫</button>
+    <button type="button" class="as-btn as-btn-secondary" id="asBtnToggleCTAssign" data-toggle-panel="asCTAssignPanel">🏫 Assign Class Teacher</button>
   </div>
 </div>
 
@@ -19,7 +19,7 @@
       <strong>🔗 Faculty Self-Registration Link:</strong>
       <code id="asFacultyInviteUrl" style="margin-left:6px;color:#0369a1;">{{ url_for('public.teacher_self_register', _external=True) }}</code>
     </div>
-    <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="ASUI.copyText(document.getElementById('asFacultyInviteUrl').textContent, this)">📋 Copy Link</button>
+    <button type="button" class="as-btn as-btn-primary as-btn-sm" data-copy-target="asFacultyInviteUrl">📋 Copy Link</button>
   </div>
 </div>
 
@@ -27,20 +27,20 @@
 <div id="asRegFacultyPanel" class="as-card" style="display:none;border-color:#0284c7;">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
     <h2 style="margin:0;">👨‍🏫 Register New Faculty Member</h2>
-    <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="asToggleFacultyPanel('asRegFacultyPanel')">✕ Close</button>
+    <button type="button" class="as-btn as-btn-outline as-btn-sm" data-toggle-panel="asRegFacultyPanel">✕ Close</button>
   </div>
   <form method="POST">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
     <input type="hidden" name="action" value="add_teacher" />
     <div class="as-form-grid">
       <div class="as-field"><label for="admFacNameEn">Full Name (English) *</label><input id="admFacNameEn" name="full_name" required data-auto-hi-target="admFacNameHi" /></div>
-      <div class="as-field"><label for="admFacNameHi" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>पूरा नाम (हिन्दी — Auto, Editable)</span><button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;flex-shrink:0;" data-auto-hi-refresh="admFacNameEn:admFacNameHi" title="Auto-translate from English">↻</button></label><input id="admFacNameHi" name="full_name_hi" placeholder="हिन्दी में नाम" /></div>
+      <div class="as-field"><label for="admFacNameHi" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>पूरा नाम (हिन्दी — Auto, Editable)</span><button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;flex-shrink:0;" data-auto-hi-refresh="admFacNameEn:admFacNameHi" title="Auto-translate from English" aria-label="Auto-transliterate to Hindi">↻</button></label><input id="admFacNameHi" name="full_name_hi" placeholder="हिन्दी में नाम" /></div>
       <div class="as-field"><label>Username *</label><input name="username" required /></div>
       <div class="as-field">
-        <label>Password *</label>
+        <label for="asAddTeacherPw">Password (optional)</label>
         <div class="as-pw-wrap">
-          <input id="asAddTeacherPw" name="password" type="password" value="" placeholder="Leave blank for random temp password" required />
-          <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asAddTeacherPw', this)" title="Show/Hide">👁️</button>
+          <input id="asAddTeacherPw" name="password" type="password" value="" placeholder="Leave blank for random temp password" />
+          <button type="button" class="as-pw-eye" data-toggle-pw="asAddTeacherPw" aria-label="Toggle password visibility" title="Show/Hide">👁️</button>
         </div>
       </div>
       <div class="as-field">
@@ -89,13 +89,13 @@
 <div id="asCTAssignPanel" class="as-card" style="display:none;border-color:#0f766e;">
   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
     <h2 style="margin:0;">🏫 Assign Class Teacher (2 Search Modes)</h2>
-    <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="asToggleFacultyPanel('asCTAssignPanel')">✕ Close</button>
+    <button type="button" class="as-btn as-btn-outline as-btn-sm" data-toggle-panel="asCTAssignPanel">✕ Close</button>
   </div>
 
   <!-- Mode Switcher Tabs -->
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
-    <button type="button" id="asCtModeClassBtn" class="as-btn as-btn-primary as-btn-sm" onclick="asSwitchCTMode('class')">1️⃣ Pick Class &amp; Section &rarr; Search Teacher</button>
-    <button type="button" id="asCtModeTeacherBtn" class="as-btn as-btn-outline as-btn-sm" onclick="asSwitchCTMode('teacher')">2️⃣ Search Teacher &rarr; Pick Class &amp; Section</button>
+    <button type="button" id="asCtModeClassBtn" class="as-btn as-btn-primary as-btn-sm" data-ct-mode="class">1️⃣ Pick Class &amp; Section &rarr; Search Teacher</button>
+    <button type="button" id="asCtModeTeacherBtn" class="as-btn as-btn-outline as-btn-sm" data-ct-mode="teacher">2️⃣ Search Teacher &rarr; Pick Class &amp; Section</button>
   </div>
 
   <!-- Mode 1: Class/Section First -> Search Teacher -->
@@ -125,7 +125,7 @@
         <div id="asCtClassTeacherResults" class="as-suggest-list" style="display:none;"></div>
       </div>
     </div>
-    <button type="submit" class="as-btn as-btn-secondary as-btn-sm" onclick="if(!document.getElementById('asCtClassTeacherId').value){alert('Please search and select a teacher first.');return false;}">✅ Assign Class Teacher</button>
+    <button type="submit" class="as-btn as-btn-secondary as-btn-sm">✅ Assign Class Teacher</button>
   </form>
 
   <!-- Mode 2: Search Teacher First -> Pick Class/Section -->
@@ -155,7 +155,7 @@
         </select>
       </div>
     </div>
-    <button type="submit" class="as-btn as-btn-secondary as-btn-sm" onclick="if(!document.getElementById('asCtTeacherFirstId').value){alert('Please search and select a teacher first.');return false;}">✅ Assign Selected Teacher as Class Teacher</button>
+    <button type="submit" class="as-btn as-btn-secondary as-btn-sm">✅ Assign Selected Teacher as Class Teacher</button>
   </form>
 
   <!-- Current Class Teacher Assignments -->
@@ -243,15 +243,31 @@
           <td>{{ t.subject }}<br><small>📱 {{ t.phone|format_mobile10 or '-' }}</small>{% if t.national_id %}<br><small>🪪 <code>{{ t.national_id|format_aadhaar }}</code></small>{% endif %}</td>
           <td>
             <span class="as-badge as-badge-{{ 'success' if t.status == 'Active' else 'warning' }}">{{ t.status }}</span>
+            {% if t.status == 'Pending' %}
+            <form method="POST" style="margin-top:6px;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="action" value="approve_teacher" />
+              <input type="hidden" name="teacher_id" value="{{ t.id }}" />
+              <input type="hidden" name="return_show_all" value="{{ '1' if show_all else '' }}" />
+              <input type="hidden" name="return_q" value="{{ search_q }}" />
+              <input type="hidden" name="return_perm" value="{{ perm_filter }}" />
+              <input type="hidden" name="return_page" value="{{ pager.page if pager is defined else 1 }}" />
+              <button type="submit" class="as-btn as-btn-success as-btn-sm">✅ Approve</button>
+            </form>
+            {% endif %}
             <form method="POST" style="margin-top:6px;">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
               <input type="hidden" name="action" value="toggle_status" />
               <input type="hidden" name="teacher_id" value="{{ t.id }}" />
-              <select name="status" onchange="this.form.submit()" style="padding:4px 6px;border:1px solid var(--border-subtle);border-radius:6px;font-size:0.78rem;">
-                {% for st in ('Active', 'Inactive', 'Left') %}<option value="{{ st }}" {{ 'selected' if t.status == st else '' }}>{{ st }}</option>{% endfor %}
+              <input type="hidden" name="return_show_all" value="{{ '1' if show_all else '' }}" />
+              <input type="hidden" name="return_q" value="{{ search_q }}" />
+              <input type="hidden" name="return_perm" value="{{ perm_filter }}" />
+              <input type="hidden" name="return_page" value="{{ pager.page if pager is defined else 1 }}" />
+              <select name="status" data-autosubmit="1" aria-label="Status for {{ t.full_name }}" style="padding:4px 6px;border:1px solid var(--border-subtle);border-radius:6px;font-size:0.78rem;">
+                {% for st in (('Pending', 'Active', 'Inactive', 'Left') if t.status == 'Pending' else ('Active', 'Inactive', 'Left')) %}<option value="{{ st }}" {{ 'selected' if t.status == st else '' }}>{{ st }}</option>{% endfor %}
               </select>
             </form>
-            <a class="as-btn as-btn-outline as-btn-sm" style="margin-top:6px;" href="{{ url_for('admin.admin_faculty_selective_print', teacher_id=t.id) }}" target="_blank">🖨️ Print Data</a>
+            <a class="as-btn as-btn-outline as-btn-sm" style="margin-top:6px;" href="{{ url_for('admin.admin_faculty_selective_print', teacher_id=t.id) }}" target="_blank" rel="noopener noreferrer">🖨️ Print Data</a>
           </td>
           <td>
             {% if perm_filter %}
@@ -265,13 +281,20 @@
               <button type="submit" class="as-btn as-btn-danger as-btn-sm">✕ Remove from {{ active_perm_label }}</button>
             </form>
             {% endif %}
+            {% if t.status == 'Pending' %}
+            <div style="font-size:0.76rem;color:var(--text-muted);margin-bottom:6px;">Approve this faculty member first to activate permissions.</div>
+            {% endif %}
             <form method="POST" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
               <input type="hidden" name="action" value="save_permissions" />
               <input type="hidden" name="teacher_id" value="{{ t.id }}" />
+              <input type="hidden" name="return_show_all" value="{{ '1' if show_all else '' }}" />
+              <input type="hidden" name="return_q" value="{{ search_q }}" />
+              <input type="hidden" name="return_perm" value="{{ perm_filter }}" />
+              <input type="hidden" name="return_page" value="{{ pager.page if pager is defined else 1 }}" />
               {% for pkey, plabel in permission_fields %}
-              <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.75rem;background:var(--primary-soft);border:1px solid #bae6fd;padding:3px 7px;border-radius:7px;cursor:pointer;">
-                <input type="checkbox" name="{{ pkey }}" value="1" {{ 'checked' if t[pkey] else '' }} />
+              <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.75rem;background:var(--primary-soft);border:1px solid var(--border-strong);padding:3px 7px;border-radius:7px;cursor:pointer;">
+                <input type="checkbox" name="{{ pkey }}" value="1" {{ 'checked' if (t[pkey] and t.status != 'Pending') else '' }} />
                 {{ plabel }}
               </label>
               {% endfor %}
@@ -352,6 +375,23 @@ function asSwitchCTMode(mode) {
   }
   bindTeacherSearch("asCtClassTeacherSearch", "asCtClassTeacherResults", "asCtClassTeacherId", "asCtClassTeacherPicked");
   bindTeacherSearch("asCtTeacherFirstSearch", "asCtTeacherFirstResults", "asCtTeacherFirstId", "asCtTeacherFirstPicked");
+  document.addEventListener("click", function(ev){
+    var tp = ev.target.closest("[data-toggle-panel]");
+    if (tp) { asToggleFacultyPanel(tp.getAttribute("data-toggle-panel")); return; }
+    var cm = ev.target.closest("[data-ct-mode]");
+    if (cm) { asSwitchCTMode(cm.getAttribute("data-ct-mode")); }
+  });
+  [["asCtFormByClass", "asCtClassTeacherId"], ["asCtFormByTeacher", "asCtTeacherFirstId"]].forEach(function(pair){
+    var form = document.getElementById(pair[0]);
+    if (!form) return;
+    form.addEventListener("submit", function(ev){
+      var hid = document.getElementById(pair[1]);
+      if (!hid || !hid.value.trim()) {
+        ev.preventDefault();
+        if (window.ASUI && ASUI.toast) ASUI.toast("Please search and select a teacher first.", "warning");
+      }
+    });
+  });
 })();
 </script>
 {% endblock %}

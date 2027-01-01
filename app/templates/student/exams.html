@@ -40,14 +40,14 @@
         <span class="as-badge as-badge-success">Published</span>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
-        <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="loadExamMarks({{ ex.id }}, this)">
+        <button type="button" class="as-btn as-btn-primary as-btn-sm" data-load-exam-marks="{{ ex.id }}">
           📊 View Marks &amp; Details
         </button>
-        <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('student.student_exam_marksheet_pdf', exam_id=ex.id) }}" target="_blank">
+        <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('student.student_exam_marksheet_pdf', exam_id=ex.id) }}" target="_blank" rel="noopener noreferrer">
           📄 Marksheet PDF
         </a>
         {% set _ewa_msg = '📊 Exam Result — ' ~ cfg.INSTITUTE_NAME ~ '\nExam: ' ~ ex.name ~ ' (' ~ ex.academic_session ~ ')\nMarksheet: ' ~ url_for('student.student_exam_marksheet_pdf', exam_id=ex.id, _external=True) %}
-        <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" data-wa-text="{{ _ewa_msg }}" onclick="CMPUI.shareWhatsApp({text:this.dataset.waText})">💬 WhatsApp</button>
+        <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" data-wa-text="{{ _ewa_msg }}" data-wa-share="1">💬 WhatsApp</button>
       </div>
     </div>
     {% endfor %}
@@ -70,8 +70,8 @@
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <span id="asMarksStatusBadge" class="as-badge"></span>
         <span id="asMarksWindowBadge" class="as-badge" style="display:none;"></span>
-        <a id="asMarksPdfBtn" class="as-btn as-btn-primary as-btn-sm" href="#" target="_blank">📄 Download Marksheet PDF</a>
-        <button type="button" id="asMarksReqTopBtn" class="as-btn as-btn-secondary as-btn-sm" onclick="openChangeRequestModal()">📝 Request Marks Change</button>
+        <a id="asMarksPdfBtn" class="as-btn as-btn-primary as-btn-sm" href="#" target="_blank" rel="noopener noreferrer">📄 Download Marksheet PDF</a>
+        <button type="button" id="asMarksReqTopBtn" class="as-btn as-btn-secondary as-btn-sm" data-open-change-req="0">📝 Request Marks Change</button>
       </div>
     </div>
 
@@ -143,7 +143,7 @@
   <div class="as-modal-box" style="max-width:520px;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
       <h2 style="margin:0;">📝 Request Marks Change / Re-Check</h2>
-      <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="ASUI.closeModal('asChangeReqModal')">✕</button>
+      <button type="button" class="as-btn as-btn-outline as-btn-sm" data-close-modal="asChangeReqModal">✕</button>
     </div>
     <p style="font-size:0.84rem;color:var(--as-muted);margin-top:0;">
       This request will be forwarded simultaneously to your <strong>Class Teacher</strong>, <strong>Subject Teacher</strong>, and <strong>Administration</strong>.
@@ -164,7 +164,7 @@
       </div>
       <div id="asChangeReqMsg" style="margin:8px 0;"></div>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
-        <button type="button" class="as-btn as-btn-outline" onclick="ASUI.closeModal('asChangeReqModal')">Cancel</button>
+        <button type="button" class="as-btn as-btn-outline" data-close-modal="asChangeReqModal">Cancel</button>
         <button type="submit" class="as-btn as-btn-primary">📨 Forward to CT, ST &amp; Admin</button>
       </div>
     </form>
@@ -251,7 +251,7 @@
           : '<strong>' + ASUI.escapeHtml(s.marks_obtained !== null && s.marks_obtained !== undefined ? s.marks_obtained : "-") + '</strong>';
         var stCls = s.status === "Pass" ? "as-badge-success" : (s.status === "Fail" || s.status === "Absent" ? "as-badge-danger" : "as-badge-muted");
         var actHtml = winAllowed
-          ? '<button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="openChangeRequestModal(' + Number(s.subject_id || 0) + ')">Request Change</button>'
+          ? '<button type="button" class="as-btn as-btn-outline as-btn-sm" data-open-change-req="' + Number(s.subject_id || 0) + '">Request Change</button>'
           : '<span class="as-badge as-badge-muted">Window Closed</span>';
         return '<tr>' +
           '<td>' + (idx + 1) + '</td>' +
@@ -288,6 +288,15 @@
   };
 
   var openParam = new URLSearchParams(window.location.search).get("open_exam");
+  document.addEventListener("click", function(ev){
+    var lm = ev.target.closest("[data-load-exam-marks]");
+    if (lm) { window.loadExamMarks(parseInt(lm.getAttribute("data-load-exam-marks"), 10), lm); return; }
+    var cr = ev.target.closest("[data-open-change-req]");
+    if (cr) {
+      var sid = parseInt(cr.getAttribute("data-open-change-req"), 10);
+      window.openChangeRequestModal(sid > 0 ? sid : undefined);
+    }
+  });
   if (openParam && /^\d+$/.test(openParam)) {
     window.loadExamMarks(Number(openParam));
   }

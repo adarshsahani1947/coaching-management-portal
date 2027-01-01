@@ -58,11 +58,11 @@
   <div class="as-card">
     <h2>🖨️ Print Student Page List (Full Unpaginated Roster)</h2>
     <p style="font-size:0.84rem;color:var(--as-muted);margin-top:0;">Prints <strong>ALL matching students without pagination</strong>. Female contact details are automatically masked and usernames are never printed.</p>
-    <form method="GET" action="{{ url_for('admin.admin_students_print_list') }}" target="_blank" onsubmit="if(document.getElementById('asRosterScope').value==='selected' && !document.getElementById('asRosterIds').value.trim()){alert('Please select at least one student to print.');return false;}">
+    <form method="GET" id="asRosterPrintForm" action="{{ url_for('admin.admin_students_print_list') }}" target="_blank">
       <div class="as-form-grid">
         <div class="as-field">
           <label>Select Print Scope</label>
-          <select name="scope" id="asRosterScope" onchange="asToggleRosterScope()">
+          <select name="scope" id="asRosterScope">
             <option value="all">Whole Institute (All Active)</option>
             <option value="class">Particular {{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</option>
             <option value="selected">Specific Selected List (Pick Students)</option>
@@ -113,11 +113,11 @@
   <div class="as-card">
     <h2>🪪 Batch Student ID Cards (Custom Size &amp; Live Preview)</h2>
     <p style="font-size:0.84rem;color:var(--as-muted);margin-top:0;">Choose any ID card size (e.g., CR80 <strong>85.6×54 mm</strong> fits <strong>10/page</strong> on A4). You can also fine-tune sizes and see a live sheet preview after clicking Generate. Zero usernames printed.</p>
-    <form method="GET" action="{{ url_for('admin.admin_id_cards_batch_print') }}" target="_blank" onsubmit="if(document.getElementById('asIdScope').value==='single' && !document.getElementById('asIdSingleHidden').value.trim()){alert('Please search and select a student first.');return false;}">
+    <form method="GET" id="asIdPrintForm" action="{{ url_for('admin.admin_id_cards_batch_print') }}" target="_blank">
       <div class="as-form-grid">
         <div class="as-field">
           <label>Select ID Card Scope</label>
-          <select name="scope" id="asIdScope" onchange="asToggleIdScope()">
+          <select name="scope" id="asIdScope">
             <option value="class">Particular {{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</option>
             <option value="all">Whole Institute (All Active)</option>
             <option value="single">Single Student</option>
@@ -213,8 +213,8 @@
           <td><span class="as-badge as-badge-sky">{{ c.cnt }}</span></td>
           <td style="white-space:nowrap;">
             <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_students', school_class=c.school_class, status='Active') }}">📋 View (15/pg)</a>
-            <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_students_print_list', scope='class', school_class=c.school_class) }}" target="_blank">🖨️ Print All</a>
-            <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_id_cards_batch_print', scope='class', school_class=c.school_class) }}" target="_blank">🪪 Print ID Cards</a>
+            <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_students_print_list', scope='class', school_class=c.school_class) }}" target="_blank" rel="noopener noreferrer">🖨️ Print All</a>
+            <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_id_cards_batch_print', scope='class', school_class=c.school_class) }}" target="_blank" rel="noopener noreferrer">🪪 Print ID Cards</a>
           </td>
         </tr>
         {% else %}
@@ -254,7 +254,7 @@ function asToggleIdScope() {
     chips.innerHTML = ids.map(function(id){
       return '<span class="as-badge as-badge-sky" style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px;">' +
         esc(selectedMap[id]) +
-        ' <button type="button" style="border:none;background:none;color:#0c4a6e;font-weight:900;cursor:pointer;" onclick="window._asRmRoster(' + id + ')">✕</button></span>';
+        ' <button type="button" style="border:none;background:none;color:#0c4a6e;font-weight:900;cursor:pointer;" data-rm-roster-id="' + esc(id) + '" aria-label="Remove student">✕</button></span>';
     }).join("");
   }
   window._asRmRoster = function(id){ delete selectedMap[String(id)]; renderChips(); };
@@ -369,6 +369,28 @@ function asToggleIdScope() {
   }
   if (sbtn) sbtn.addEventListener("click", function(e){ e.preventDefault(); runSingleSearch(1); });
   if (sinp) sinp.addEventListener("keydown", function(e){ if (e.key === "Enter") { e.preventDefault(); runSingleSearch(1); } });
+  var rScope = document.getElementById("asRosterScope");
+  if (rScope) rScope.addEventListener("change", asToggleRosterScope);
+  var iScope = document.getElementById("asIdScope");
+  if (iScope) iScope.addEventListener("change", asToggleIdScope);
+  var rForm = document.getElementById("asRosterPrintForm");
+  if (rForm) rForm.addEventListener("submit", function(ev){
+    if (document.getElementById("asRosterScope").value === "selected" && !document.getElementById("asRosterIds").value.trim()) {
+      ev.preventDefault();
+      if (window.ASUI && ASUI.toast) ASUI.toast("Please select at least one student to print.", "warning");
+    }
+  });
+  var iForm = document.getElementById("asIdPrintForm");
+  if (iForm) iForm.addEventListener("submit", function(ev){
+    if (document.getElementById("asIdScope").value === "single" && !document.getElementById("asIdSingleHidden").value.trim()) {
+      ev.preventDefault();
+      if (window.ASUI && ASUI.toast) ASUI.toast("Please search and select a student first.", "warning");
+    }
+  });
+  if (chips) chips.addEventListener("click", function(ev){
+    var rm = ev.target.closest("[data-rm-roster-id]");
+    if (rm) window._asRmRoster(rm.getAttribute("data-rm-roster-id"));
+  });
   asToggleRosterScope();
   asToggleIdScope();
 })();

@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from flask import Blueprint, flash, redirect, render_template, request, session, url_for
 
 from app.core.audit.service import record_audit_event
-from app.core.decorators import get_current_actor, roles_required
+from app.core.decorators import admin_permission_required, feature_required, get_current_actor, roles_required
 from app.core.security import api_err, api_ok
 from app.database.schema import get_db_connection
 
@@ -200,6 +200,8 @@ def create_branch(data: Dict[str, Any], *, actor: str = "Admin") -> Tuple[bool, 
 # ------------------------------------------------------------------------------
 @tenants_bp.route("/admin/centres", methods=["GET", "POST"])
 @roles_required("admin")
+@admin_permission_required("manage_settings")
+@feature_required("multi_centre_switching")
 def manage_centres() -> Any:
     actor = get_current_actor()
     actor_name = actor.get("name") or "Admin"
@@ -249,6 +251,8 @@ def manage_centres() -> Any:
 # ------------------------------------------------------------------------------
 @tenants_bp.route("/api/v1/admin/centres", methods=["GET", "POST"])
 @roles_required("admin")
+@admin_permission_required("manage_settings")
+@feature_required("multi_centre_switching")
 def api_centres() -> Any:
     if request.method == "GET":
         return api_ok({"items": list_centres(include_inactive=True)})
@@ -262,6 +266,8 @@ def api_centres() -> Any:
 
 @tenants_bp.route("/api/v1/admin/branches", methods=["GET", "POST"])
 @roles_required("admin")
+@admin_permission_required("manage_settings")
+@feature_required("multi_centre_switching")
 def api_branches() -> Any:
     if request.method == "GET":
         cid = request.args.get("centre_id", type=int)

@@ -36,15 +36,23 @@ def _resolve_request_context() -> Dict[str, Any]:
         if role == "teacher" and session.get("teacher_pending"):
             g._as_auth_ctx = ctx
             return ctx
-        if role in ("teacher", "student"):
-            conn = get_db_connection()
-            try:
-                row = conn.execute(f"SELECT status FROM {tbl} WHERE id = ?", (int(uid),)).fetchone()  # nosec B608
-            except Exception:
-                row = None
-            finally:
-                conn.close()
-            if not row or str(row["status"] or "") not in ("Active", "Pending" if role == "student" else "Active"):
+        if role in ("admin", "developer", "teacher", "student"):
+            cached_status = getattr(g, "_as_session_status", None)
+            if cached_status is None:
+                conn = get_db_connection()
+                try:
+                    row = conn.execute(f"SELECT status FROM {tbl} WHERE id = ?", (int(uid),)).fetchone()  # nosec B608
+                except Exception:
+                    row = None
+                finally:
+                    conn.close()
+                if not row:
+                    g._as_auth_ctx = ctx
+                    return ctx
+                cached_status = str(row["status"] if row["status"] is not None else "Active")
+                g._as_session_status = cached_status
+            allowed_statuses = ("Active", "Pending") if role == "student" else ("Active",)
+            if cached_status not in allowed_statuses:
                 g._as_auth_ctx = ctx
                 return ctx
         name = str(
@@ -132,6 +140,46 @@ def feature_required(flag_key: str) -> Callable:
                     return jsonify({"ok": False, "data": None, "error": msg, "feature_disabled": flag_key}), 403
                 flash(msg, "warning")
                 return redirect(url_for("public.portal_home"))
+            return fn(*args, **kwargs)
+        return wrapper
+    return decorator
+
+
+def _get_cached_admin_row(admin_id: int) -> Dict[str, Any]:
+    """Load and cache the authenticated admin row on `flask.g` once per request."""
+    cached = getattr(g, "_as_admin_row", None)
+    if cached is not None and int(cached.get("id") or 0) == int(admin_id):
+        return cached
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT * FROM admins WHERE id = ?", (int(admin_id),)).fetchone()
+    except Exception:
+        row = None
+    finally:
+        conn.close()
+    admin_row = dict(row) if row else {}
+    g._as_admin_row = admin_row
+    return admin_row
+
+
+def admin_permission_required(permission: str) -> Callable:
+    """Enforce granular sub-admin RBAC permission from `app.core.policies`."""
+    from app.core.policies import admin_has_permission
+
+    def decorator(fn: Callable) -> Callable:
+        @wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            ctx = _resolve_request_context()
+            if not ctx["authenticated"]:
+                return _deny_unauthenticated("admin")
+            if ctx["role"] != "admin":
+                return _deny_forbidden("Administrator access required.", role=ctx["role"])
+            admin_row = _get_cached_admin_row(int(ctx["user_id"]))
+            if not admin_has_permission(admin_row, permission):
+                return _deny_forbidden(
+                    f"Your admin role lacks the '{permission.replace('_', ' ')}' permission.",
+                    role="admin",
+                )
             return fn(*args, **kwargs)
         return wrapper
     return decorator

@@ -246,7 +246,8 @@ def save_exam_media_if_inline(
 
     decoded = _decode_inline_image(s)
     if not decoded:
-        return s
+        # Reject untrusted schemes (javascript:, vbscript:, data:text/html, malformed inline URIs)
+        return ""
 
     ext, payload = decoded
     target_dir = media_dir or get_exam_media_dir(db_path=db_path)

@@ -30,10 +30,12 @@ _ROTATION_TARGETS = [
     ("teacher_edit_requests", "id", "national_id", "pii"),
     ("user_mfa", "id", "secret_enc", "mfa"),
     ("user_mfa", "id", "pending_secret_enc", "mfa"),
+    ("institute_settings", "setting_key", "setting_value", "ai_key"),
 ]
 
 
 def rotate_database_keys(old_key: str, new_key: str, *, dry_run: bool = False, db_path: str | None = None) -> int:
+    import sqlite3
     if not old_key or not new_key:
         raise ValueError("Both old_key and new_key must be non-empty.")
     if old_key == new_key:
@@ -42,11 +44,15 @@ def rotate_database_keys(old_key: str, new_key: str, *, dry_run: bool = False, d
     conn = get_db_connection(db_path=db_path, reuse_request=False)
     updated_total = 0
     try:
+        if not dry_run:
+            conn.execute("BEGIN IMMEDIATE")
         for table, pk_col, col, purpose in _ROTATION_TARGETS:
             try:
                 rows = conn.execute(f"SELECT {pk_col}, {col} FROM {table} WHERE {col} LIKE 'enc:v1:%'").fetchall()  # nosec B608
-            except Exception:
-                continue
+            except sqlite3.OperationalError as exc:
+                if "no such table" in str(exc).lower() or "no such column" in str(exc).lower():
+                    continue
+                raise
             for r in rows:
                 old_val = str(r[col] or "")
                 if not is_encrypted_value(old_val):
@@ -55,8 +61,24 @@ def rotate_database_keys(old_key: str, new_key: str, *, dry_run: bool = False, d
                 if not dry_run:
                     conn.execute(f"UPDATE {table} SET {col} = ? WHERE {pk_col} = ?", (new_val, r[pk_col]))  # nosec B608
                 updated_total += 1
+        try:
+            mfa_rec_cnt = int(
+                conn.execute("SELECT COUNT(*) FROM user_mfa WHERE enabled = 1 AND TRIM(COALESCE(recovery_hashes_json,'')) NOT IN ('', '[]')").fetchone()[0]
+            )
+            if mfa_rec_cnt > 0:
+                print(
+                    f"WARNING: {mfa_rec_cnt} enrolled MFA user(s) have recovery codes hashed under the old key. "
+                    "Ask those users to regenerate MFA recovery codes after rotation.",
+                    file=sys.stderr,
+                )
+        except sqlite3.OperationalError:
+            pass
         if not dry_run:
             conn.commit()
+    except Exception:
+        if not dry_run:
+            conn.rollback()
+        raise
     finally:
         conn.close()
     return updated_total

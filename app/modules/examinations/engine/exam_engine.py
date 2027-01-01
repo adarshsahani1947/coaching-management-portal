@@ -38,16 +38,33 @@ from app.modules.examinations.engine import (
 from app.modules.examinations.engine.test_manager import get_test
 
 
+_LAST_GUEST_PURGE_TS: Dict[str, float] = {}
+_GUEST_PURGE_INTERVAL_SEC = 300.0
+
+
 def purge_expired_guest_paused_attempts(
     max_age_days: int = 7,
     now_utc: Optional[datetime] = None,
     db_path: Optional[str] = None,
+    *,
+    force: bool = False,
 ) -> Dict[str, Any]:
-    """Hard-delete unfinished/paused guest attempts older than `max_age_days` (default 7) and all child rows."""
+    """Hard-delete unfinished/paused guest attempts older than `max_age_days` (throttled per DB)."""
+    import time as _time
     from exam_system.database.migrations import purge_expired_guest_paused_attempts_conn
 
+    throttle_key = str(db_path or "__default__")
+    now_mono = _time.monotonic()
+    if not force and now_utc is None:
+        last_ts = _LAST_GUEST_PURGE_TS.get(throttle_key)
+        if last_ts is not None and (now_mono - last_ts) < _GUEST_PURGE_INTERVAL_SEC:
+            return {"purged": 0, "attempt_ids": [], "throttled": True}
+
     with db_transaction(db_path=db_path, immediate=True) as conn:
-        return purge_expired_guest_paused_attempts_conn(conn, max_age_days=max_age_days, now_utc=now_utc)
+        res = purge_expired_guest_paused_attempts_conn(conn, max_age_days=max_age_days, now_utc=now_utc)
+    if now_utc is None:
+        _LAST_GUEST_PURGE_TS[throttle_key] = now_mono
+    return res
 
 
 def _purge_and_check_target_expired(conn: Any, attempt_uid: str, max_age_days: int = 7) -> bool:
@@ -313,8 +330,10 @@ def _compute_server_remaining_sec(attempt: Dict[str, Any]) -> Tuple[int, int]:
     last_resumed = parse_utc_iso(attempt.get("last_resumed_at_utc") or attempt.get("started_at_utc"))
     if not last_resumed:
         return max(0, base_rem), max(0, total_duration - base_rem)
-    since_resume = max(0, int((utc_now() - last_resumed).total_seconds()))
-    rem = max(0, base_rem - since_resume)
+    since_resume = max(0.0, (utc_now() - last_resumed).total_seconds())
+    import math
+    charged = int(math.ceil(since_resume)) if since_resume > 0.05 else 0
+    rem = max(0, base_rem - charged)
     elapsed = min(total_duration, max(0, total_duration - rem))
     return rem, elapsed
 
@@ -394,7 +413,6 @@ def _build_sanitized_questions_for_client(snapshot: Dict[str, Any], q_order: Lis
             "passage_text_hi": q.get("passage_text_hi", ""),
             "assertion_text": q.get("assertion_text", ""),
             "reason_text": q.get("reason_text", ""),
-            "match_pairs_json": q.get("match_pairs_json", ""),
             "table_en_json": q.get("table_en_json", ""),
             "table_hi_json": q.get("table_hi_json", ""),
             "tables": q.get("tables") or [],
@@ -425,9 +443,29 @@ def start_attempt(
     if not test:
         return None, "Mock test not found.", 404
 
-    is_manager = user_role in ("admin", "teacher")
+    is_manager = user_role in ("admin", "teacher") and not is_guest_access
     if test["status"] != "published" and not is_manager:
         return None, "This mock test is not currently published.", 403
+    if (is_guest_access or user_role == "guest") and int(test.get("allow_guest") or 0) != 1:
+        return None, "Guest access is not enabled for this mock test.", 403
+    if not is_manager and user_role == "student":
+        elig_classes = [str(x).strip().lower() for x in (safe_json_loads(test.get("eligible_classes_json"), []) or []) if str(x).strip()]
+        elig_batches = [str(x).strip().lower() for x in (safe_json_loads(test.get("eligible_batches_json"), []) or []) if str(x).strip()]
+        if elig_classes or elig_batches:
+            from app.database.schema import get_db_connection as _get_main_db
+            mc = _get_main_db()
+            try:
+                srow = mc.execute("SELECT school_class, batch, status FROM students WHERE id = ?", (int(user_id),)).fetchone()
+            finally:
+                mc.close()
+            if not srow or str(srow["status"] or "Active") != "Active":
+                return None, "Student account is not active.", 403
+            stu_cls = str(srow["school_class"] or "").strip().lower()
+            stu_bch = str(srow["batch"] or "").strip().lower()
+            if elig_classes and stu_cls not in elig_classes:
+                return None, "This mock test is not open to your class.", 403
+            if elig_batches and stu_bch not in elig_batches:
+                return None, "This mock test is not open to your batch.", 403
 
     now = utc_now()
     starts = parse_utc_iso(test.get("starts_at_utc"))
@@ -823,8 +861,8 @@ def _accumulate_visit_time_locked(conn: Any, attempt_id: int, question_id: int, 
     last_dt = parse_utc_iso(v.get("last_opened_at_utc"))
     server_delta = max(0, int((now - last_dt).total_seconds())) if last_dt else 0
     if client_delta_sec is not None:
-        # Never trust client to reduce or wildly inflate time beyond server wall-clock
-        delta = max(0, min(int(client_delta_sec), server_delta + 5, 3600))
+        # Never allow client to reduce elapsed time below authoritative server wall-clock
+        delta = max(server_delta, min(int(client_delta_sec), server_delta + 5, 3600))
     else:
         delta = min(server_delta, 3600)
     new_total = int(v.get("total_time_sec") or 0) + delta
@@ -857,15 +895,21 @@ def visit_question(
             return None, err, code
         if att["status"] != "in_progress":
             return None, f"Cannot navigate while attempt is '{att['status']}'.", 409
-        if tab_token and att["active_tab_token"] and tab_token != att["active_tab_token"]:
+        if att["active_tab_token"] and tab_token != att["active_tab_token"]:
             _log_event(conn, int(att["id"]), "tab_conflict", question_id)
             return None, "Another browser tab is active for this attempt.", 409
 
         snapshot = safe_json_loads(att["test_snapshot_json"], {})
-        rem_sec, _ = _compute_server_remaining_sec(att)
-        if rem_sec <= 0 and int(snapshot.get("auto_submit_on_timeout", 1)) == 1:
+        ends_dt = parse_utc_iso(snapshot.get("ends_at_utc"))
+        if ends_dt and utc_now() > ends_dt and att.get("user_role") not in ("admin", "teacher"):
             res = _finalize_attempt_locked(conn, att, auto_submitted=True)
-            return {"auto_submitted": True, "result": res}, None, 200
+            return {"auto_submitted": True, "result": res}, "This test window has closed.", 409
+        rem_sec, _ = _compute_server_remaining_sec(att)
+        if rem_sec <= 0:
+            if int(snapshot.get("auto_submit_on_timeout", 1)) == 1:
+                res = _finalize_attempt_locked(conn, att, auto_submitted=True)
+                return {"auto_submitted": True, "result": res}, None, 200
+            return None, "Time has expired for this attempt.", 409
 
         q_map = {int(q["id"]): q for q in (snapshot.get("questions") or [])}
         if int(question_id) not in q_map:
@@ -991,15 +1035,21 @@ def save_answer(
             return None, err, code
         if att["status"] != "in_progress":
             return None, f"Cannot save answer while attempt is '{att['status']}'.", 409
-        if tab_token and att["active_tab_token"] and tab_token != att["active_tab_token"]:
+        if att["active_tab_token"] and tab_token != att["active_tab_token"]:
             _log_event(conn, int(att["id"]), "tab_conflict", question_id)
             return None, "Another browser tab is active for this attempt.", 409
 
         snapshot = safe_json_loads(att["test_snapshot_json"], {})
-        rem_sec, _ = _compute_server_remaining_sec(att)
-        if rem_sec <= 0 and int(snapshot.get("auto_submit_on_timeout", 1)) == 1:
+        ends_dt = parse_utc_iso(snapshot.get("ends_at_utc"))
+        if ends_dt and utc_now() > ends_dt and att.get("user_role") not in ("admin", "teacher"):
             res = _finalize_attempt_locked(conn, att, auto_submitted=True)
-            return {"auto_submitted": True, "result": res}, None, 200
+            return {"auto_submitted": True, "result": res}, "This test window has closed.", 409
+        rem_sec, _ = _compute_server_remaining_sec(att)
+        if rem_sec <= 0:
+            if int(snapshot.get("auto_submit_on_timeout", 1)) == 1:
+                res = _finalize_attempt_locked(conn, att, auto_submitted=True)
+                return {"auto_submitted": True, "result": res}, None, 200
+            return None, "Time has expired for this attempt.", 409
 
         q_map = {int(q["id"]): q for q in (snapshot.get("questions") or [])}
         q = q_map.get(int(question_id))
@@ -1133,7 +1183,7 @@ def pause_attempt(
             }, None, 200
         if att["status"] != "in_progress":
             return None, f"Cannot pause attempt in status '{att['status']}'.", 409
-        if tab_token and att["active_tab_token"] and tab_token != att["active_tab_token"]:
+        if att["active_tab_token"] and tab_token != att["active_tab_token"]:
             return None, "Another browser tab is active for this attempt.", 409
 
         rem_sec, elapsed_sec = _compute_server_remaining_sec(att)
@@ -1391,6 +1441,7 @@ def _finalize_attempt_locked(conn: Any, att: Dict[str, Any], auto_submitted: boo
         """
         INSERT OR REPLACE INTO mock_test_results (
             attempt_id, test_id, user_role, user_id,
+            total_questions, attempted_count,
             total_score, max_marks, percentage, passed,
             correct_count, incorrect_count, unattempted_count,
             accuracy_pct, positive_marks_total, negative_marks_total,
@@ -1398,10 +1449,11 @@ def _finalize_attempt_locked(conn: Any, att: Dict[str, Any], auto_submitted: boo
             subject_breakdown_json, topic_breakdown_json,
             difficulty_breakdown_json, section_breakdown_json,
             computed_at_utc
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """,
         (
             attempt_id, int(att["test_id"]), att["user_role"], int(att["user_id"]),
+            len(questions), attempted,
             round(total_score, 2), round(max_marks, 2), percentage, passed,
             correct_cnt, incorrect_cnt, unattempted_cnt,
             accuracy, round(pos_total, 2), round(neg_total, 2),
@@ -1448,7 +1500,7 @@ def submit_attempt(
             return None, err, code
         if att["status"] in ("submitted", "auto_submitted"):
             return None, "Attempt has already been submitted.", 409
-        if tab_token and att["active_tab_token"] and tab_token != att["active_tab_token"]:
+        if att["active_tab_token"] and tab_token != att["active_tab_token"]:
             return None, "Another browser tab is active for this attempt.", 409
         res = _finalize_attempt_locked(conn, att, auto_submitted=auto_submitted)
         return res, None, 200
@@ -1474,7 +1526,7 @@ def submit_section(
             return None, "Unauthorized guest session for this attempt.", 403
         if att["status"] != "in_progress":
             return None, f"Cannot submit section while attempt is '{att['status']}'.", 409
-        if tab_token and att["active_tab_token"] and tab_token != att["active_tab_token"]:
+        if att["active_tab_token"] and tab_token != att["active_tab_token"]:
             return None, "Another browser tab is active for this attempt.", 409
 
         snapshot = safe_json_loads(att["test_snapshot_json"], {})
@@ -1487,6 +1539,14 @@ def submit_section(
         submitted_set = _get_submitted_section_set(att, sections)
         if sid in submitted_set:
             return None, "Section has already been submitted.", 409
+        if int(snapshot.get("strict_section_order") or 0) == 1:
+            active_sid_now = int(att["active_section_id"]) if att.get("active_section_id") is not None else None
+            active_parent = None
+            if active_sid_now is not None and active_sid_now in sec_by_id:
+                p = sec_by_id[active_sid_now].get("parent_section_id")
+                active_parent = int(p) if p is not None else None
+            if active_sid_now is not None and sid not in (active_sid_now, active_parent):
+                return None, "Sections must be submitted strictly in order.", 409
 
         # Lock this section + any child sub-sections
         newly_locked = {sid}

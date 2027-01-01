@@ -84,7 +84,7 @@
           <input class="cmp-input" id="suInstShort" name="institute_name" required value="{{ cfg_data.INSTITUTE_NAME_EN or cfg_data.INSTITUTE_NAME or '' }}" data-auto-hi-target="suInstShortHi" placeholder="e.g. Bright Academy" />
         </div>
         <div class="cmp-field">
-          <label for="suInstShortHi" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>संस्थान का संक्षिप्त नाम (हिन्दी / Hinglish)</span><button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;flex-shrink:0;" data-auto-hi-refresh="suInstShort:suInstShortHi">↻</button></label>
+          <label for="suInstShortHi" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>संस्थान का संक्षिप्त नाम (हिन्दी / Hinglish)</span><button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;flex-shrink:0;" data-auto-hi-refresh="suInstShort:suInstShortHi" aria-label="Auto-transliterate to Hindi">↻</button></label>
           <input class="cmp-input" id="suInstShortHi" name="institute_name_hi" value="{{ cfg_data.INSTITUTE_NAME_HI or '' }}" placeholder="जैसे: केएम कैंपस" />
         </div>
         <div class="cmp-field">
@@ -92,7 +92,7 @@
           <input class="cmp-input" id="suInstFull" name="institute_full_name" required value="{{ cfg_data.INSTITUTE_FULL_NAME_EN or cfg_data.INSTITUTE_FULL_NAME or '' }}" data-auto-hi-target="suInstFullHi" placeholder="e.g. Bright Future Coaching Academy" />
         </div>
         <div class="cmp-field">
-          <label for="suInstFullHi" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>संस्थान का पूरा नाम (हिन्दी / Hinglish)</span><button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;flex-shrink:0;" data-auto-hi-refresh="suInstFull:suInstFullHi">↻</button></label>
+          <label for="suInstFullHi" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>संस्थान का पूरा नाम (हिन्दी / Hinglish)</span><button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;flex-shrink:0;" data-auto-hi-refresh="suInstFull:suInstFullHi" aria-label="Auto-transliterate to Hindi">↻</button></label>
           <input class="cmp-input" id="suInstFullHi" name="institute_full_name_hi" value="{{ cfg_data.INSTITUTE_FULL_NAME_HI or '' }}" placeholder="जैसे: केएम कैंपस, बनवारीपुर" />
         </div>
         <div class="cmp-field">
@@ -166,7 +166,7 @@
           <label for="suLogo">Institute Logo (PNG / JPG / WEBP — changeable anytime)</label>
           <div style="display:flex;align-items:center;gap:10px;">
             {% if cfg_data.LOGO_PATH %}
-              <img src="{{ url_for('static', filename=cfg_data.LOGO_PATH) }}" alt="Current Logo" style="width:42px;height:42px;border-radius:8px;object-fit:cover;border:1px solid var(--border-subtle);flex-shrink:0;" onerror="this.style.display='none'" />
+              <img src="{{ url_for('static', filename=cfg_data.LOGO_PATH) }}" alt="Current Logo" style="width:42px;height:42px;border-radius:8px;object-fit:cover;border:1px solid var(--border-subtle);flex-shrink:0;" data-hide-on-error="1" />
             {% endif %}
             <input class="cmp-input" id="suLogo" name="institute_logo" type="file" accept="image/png,image/jpeg,image/webp" />
           </div>
@@ -196,11 +196,11 @@
         <div class="cmp-field">
           <label>Brand Color Theme</label>
           <div class="setup-swatches">
-            {% for pname, phex in [('indigo','#5e35f2'), ('ocean','#0284c7'), ('emerald','#059669'), ('sunset','#ea580c'), ('rose','#e11d48')] %}
+            {% for pkey, pinfo in (as_theme_presets or {}).items() %}
             <label class="setup-swatch">
-              <input type="radio" name="theme_preset" value="{{ pname }}" {{ 'checked' if (as_appearance.theme_preset or 'indigo') == pname else '' }} />
-              <span style="background:{{ phex }};"></span>
-              <small>{{ pname|title }}</small>
+              <input type="radio" name="theme_preset" value="{{ pkey }}" {{ 'checked' if (as_appearance.theme_preset or 'indigo') == pkey else '' }} />
+              <span style="background:{{ pinfo.primary }};"></span>
+              <small>{{ pinfo.label }}</small>
             </label>
             {% endfor %}
           </div>

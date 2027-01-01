@@ -75,7 +75,16 @@
       var confirmMsg = "Revert " + info.month_year + " (" + currency + fmtAmt(info.amount) + ") back to Unpaid?" +
         (info.receipt_no ? "\nReceipt: " + info.receipt_no : "") +
         "\nIf other months share this receipt, they will remain Paid and the receipt total will update automatically.";
-      if (!window.confirm(confirmMsg)) return;
+      var ask = (window.ASUI && window.ASUI.confirm)
+        ? window.ASUI.confirm({ message: confirmMsg, danger: true })
+        : Promise.resolve(false);
+      ask.then(function (ok) {
+        if (!ok) return;
+        doRevertSingleMonthInline(info, triggerBtn);
+      });
+    }
+
+    function doRevertSingleMonthInline(info, triggerBtn) {
       var prevTxt = triggerBtn.textContent;
       triggerBtn.disabled = true;
       triggerBtn.textContent = "Reverting...";
@@ -546,10 +555,10 @@
         var layout = btn.getAttribute("data-batch-layout") || "2up";
         var ids = Array.prototype.slice.call(document.querySelectorAll(".fee-rcpt-chk:checked")).map(function (c) { return c.value; });
         if (!ids.length) {
-          alert("Select at least one paid receipt checkbox below to print together on A4 sheets.");
+          if (window.ASUI && window.ASUI.toast) window.ASUI.toast("Select at least one paid receipt checkbox below to print together on A4 sheets.", "warning");
           return;
         }
-        window.open(batchPrintUrl + "?layout=" + encodeURIComponent(layout) + "&ids=" + encodeURIComponent(ids.join(",")), "_blank");
+        window.open(batchPrintUrl + "?layout=" + encodeURIComponent(layout) + "&ids=" + encodeURIComponent(ids.join(",")), "_blank", "noopener,noreferrer");
       });
     });
 
@@ -557,7 +566,7 @@
       form.addEventListener("submit", function (e) {
         if (!studentIdInput || !studentIdInput.value) {
           e.preventDefault();
-          alert("Please search and select a student first.");
+          if (window.ASUI && window.ASUI.toast) window.ASUI.toast("Please search and select a student first.", "warning");
           var inp = document.getElementById("feePickerInput");
           if (inp) inp.focus();
           return;
@@ -565,26 +574,30 @@
         var checkedBoxes = Array.prototype.slice.call(document.querySelectorAll(".fee-m-chk:checked"));
         if (!checkedBoxes.length) {
           e.preventDefault();
-          alert("Please select at least one month first.");
+          if (window.ASUI && window.ASUI.toast) window.ASUI.toast("Please select at least one month first.", "warning");
           return;
         }
         var act = (actionInput && actionInput.value) || "save";
-        if (act === "clear_unpaid" || act === "revert_paid") {
+        if ((act === "clear_unpaid" || act === "revert_paid") && form.dataset.feeRevertConfirmed !== "1") {
           var paidSel = checkedBoxes
             .map(function (cb) { return currentStudentPeriods[cb.value]; })
             .filter(function (info) { return info && String(info.status || "").toLowerCase() === "paid"; });
           if (paidSel.length > 0 && revertUrl) {
+            e.preventDefault();
             var pNames = paidSel.map(function (r) { return r.month_year + " (" + currency + fmtAmt(r.amount) + ")"; }).join(", ");
-            var ok = window.confirm(
-              "Revert paid fee record(s) back to Unpaid?\n\n" + pNames +
-              "\n\nAny remaining months sharing the same receipt will stay Paid and recalculate automatically."
-            );
-            if (!ok) {
-              e.preventDefault();
-              return;
-            }
+            var msg = "Revert paid fee record(s) back to Unpaid?\n\n" + pNames +
+              "\n\nAny remaining months sharing the same receipt will stay Paid and recalculate automatically.";
+            var ask = (window.ASUI && window.ASUI.confirm) ? window.ASUI.confirm({ message: msg, danger: true }) : Promise.resolve(false);
+            ask.then(function (ok) {
+              if (!ok) return;
+              form.dataset.feeRevertConfirmed = "1";
+              if (typeof form.requestSubmit === "function") form.requestSubmit();
+              else form.submit();
+            });
+            return;
           }
         }
+        delete form.dataset.feeRevertConfirmed;
       });
     }
 

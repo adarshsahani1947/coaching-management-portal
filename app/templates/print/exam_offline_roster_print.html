@@ -57,8 +57,8 @@
       <strong>✍️ Offline Exam-Hall Candidate Attendance Sign-In Roster</strong> &mdash; {{ rooms_list|length }} Room Sheet(s) (1 Room / A4 Page)
     </div>
     <div style="display:flex;gap:8px;">
-      <button type="button" class="as-btn as-btn-primary" onclick="window.print()">🖨️ Print All Sign-In Sheets</button>
-      <button type="button" class="as-btn as-btn-outline" onclick="window.close()">Close</button>
+      <button type="button" class="as-btn as-btn-primary" data-print-page="1">🖨️ Print All Sign-In Sheets</button>
+      <button type="button" class="as-btn as-btn-outline" data-window-close="1">Close</button>
     </div>
   </div>
 
@@ -66,7 +66,7 @@
   <section class="or-page">
     <div class="or-hdr">
       <div style="display:flex;align-items:center;gap:10px;">
-        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:42px;height:42px;border-radius:7px;background:#fff;padding:2px;object-fit:cover;" onerror="this.style.display='none'" />
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:42px;height:42px;border-radius:7px;background:#fff;padding:2px;object-fit:cover;" data-hide-on-error="1" />
         <div>
           <div style="font-size:1.1rem;font-weight:900;">{{ cfg.INSTITUTE_FULL_NAME }}</div>
           <div style="font-size:0.78rem;color:#e0f2fe;">OFFLINE CANDIDATE ATTENDANCE SIGN-IN SHEET &mdash; {{ plan.exam.name }} ({{ plan.exam.academic_session }})</div>
@@ -129,5 +129,15 @@
   {% else %}
   <div class="or-page" style="text-align:center;color:#64748b;">No seating plan rooms found for this exam yet. Generate seating first.</div>
   {% endfor %}
+  <script nonce="{{ csp_nonce }}">
+    document.addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-print-page]')) { ev.preventDefault(); window.print(); }
+      else if (ev.target.closest('[data-window-close]')) { ev.preventDefault(); window.close(); }
+    });
+    document.addEventListener('error', function (ev) {
+      var t = ev.target;
+      if (t && t.tagName === 'IMG' && t.hasAttribute('data-hide-on-error')) t.style.display = 'none';
+    }, true);
+  </script>
 </body>
 </html>

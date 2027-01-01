@@ -1,10 +1,16 @@
 {% extends "layout/base.html" %}
 {% block title %}Registration Submitted{% endblock %}
 {% block content %}
-<div class="as-card" style="max-width:600px;margin:0 auto;text-align:center;">
+<div class="as-card" style="max-width:620px;margin:0 auto;text-align:center;">
   <h1>🎉 Application Submitted!</h1>
-  <p>Thank you, <strong>{{ student_name }}</strong>.</p>
+  <p>Thank you, <strong data-no-translate>{{ student_name }}</strong>.</p>
   <p>Your username is <code>{{ username }}</code> and provisional Admission No is <strong>{{ admission_number }}</strong>.</p>
+  <div class="as-alert as-alert-warning" style="text-align:left;margin:16px 0;">
+    <div>
+      <strong>🕒 Pending Administrator Approval</strong><br/>
+      Your application is under review by Institute Administration. Once approved, your account will be activated and your full Student Dashboard, Fee Ledger, Mock Tests, and Digital ID Card will be unlocked. You can sign in anytime to check your application status.
+    </div>
+  </div>
   <a class="as-btn as-btn-primary" href="{{ url_for('public.portal_home', role='student') }}">Go to Student Login</a>
 </div>
 {% endblock %}

@@ -63,7 +63,7 @@
       <label>Change Password (optional)</label>
       <div class="as-pw-wrap">
         <input id="asTchrProfPw" name="new_password" type="password" autocomplete="new-password" placeholder="Min 8 characters" />
-        <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asTchrProfPw', this)">👁️</button>
+        <button type="button" class="as-pw-eye" data-toggle-pw="asTchrProfPw" aria-label="Toggle password visibility">👁️</button>
       </div>
     </div>
     <h3 style="margin-top:14px;">Postal Address</h3>
@@ -136,7 +136,7 @@
         <button type="submit" class="as-btn as-btn-primary as-btn-sm">⬆️ Upload Signature</button>
       </form>
       {% if teacher.signature_path %}
-      <form method="POST" style="margin-top:8px;" onsubmit="return confirm('Remove your Fee Collector Signature?');">
+      <form method="POST" style="margin-top:8px;" data-confirm-submit="Remove your Fee Collector Signature?" data-confirm-danger="1">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
         <input type="hidden" name="action" value="remove_signature" />
         <button type="submit" class="as-btn as-btn-danger as-btn-sm">🗑️ Remove Signature</button>

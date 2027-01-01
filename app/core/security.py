@@ -90,11 +90,18 @@ def sanitize_csv_cell(value: Any) -> Any:
     return s
 
 
+def get_password_hash_method() -> str:
+    """Use fast PBKDF2 only under AS_ENV=testing; keep Werkzeug's strong default in production."""
+    if (os.environ.get("AS_ENV") or "").strip().lower() == "testing":
+        return "pbkdf2:sha256:10000"
+    return "pbkdf2:sha256"
+
+
 def hash_password(plain_password: str) -> str:
     """Hash a password with PBKDF2-SHA256 without stripping leading/trailing characters."""
     if not plain_password or not plain_password.strip():
         return ""
-    return generate_password_hash(plain_password, method="pbkdf2:sha256", salt_length=16)
+    return generate_password_hash(plain_password, method=get_password_hash_method(), salt_length=16)
 
 
 def verify_password(stored_hash: str, plain_password: str) -> bool:

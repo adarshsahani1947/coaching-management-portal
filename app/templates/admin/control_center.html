@@ -57,7 +57,7 @@
   <form method="POST" style="display:flex;gap:8px;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
     {% if mfa.enabled %}
-      <button type="submit" name="action" value="mfa_disable" class="cmp-btn cmp-btn-danger cmp-btn-sm" onclick="return confirm('Disable MFA on your administrator account?')">Disable MFA</button>
+      <button type="submit" name="action" value="mfa_disable" class="cmp-btn cmp-btn-danger cmp-btn-sm" data-confirm="Disable MFA on your administrator account?">Disable MFA</button>
     {% else %}
       <button type="submit" name="action" value="mfa_start" class="cmp-btn cmp-btn-primary cmp-btn-sm">Enable TOTP MFA</button>
     {% endif %}
@@ -206,7 +206,7 @@
       <strong class="tabular-nums" id="ccBarEnabled">{{ _ns.enabled }}</strong> of <strong class="tabular-nums">{{ _ns.total }}</strong> flags enabled
       <span id="ccUnsavedTag" class="cmp-badge cmp-badge-warning" style="display:none;margin-left:6px;">Unsaved changes</span>
     </div>
-    <button type="submit" class="cmp-btn cmp-btn-primary" onclick="return confirm('Save feature flag changes and apply immediately across Web and REST APIs?')">💾 Save All Feature Flags</button>
+    <button type="submit" class="cmp-btn cmp-btn-primary" data-confirm="Save feature flag changes and apply immediately across Web and REST APIs?">💾 Save All Feature Flags</button>
   </div>
 </form>
 

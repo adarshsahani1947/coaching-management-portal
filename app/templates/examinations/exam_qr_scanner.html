@@ -57,6 +57,7 @@
       <div id="asOfflinePackInfo" style="font-size:0.82rem;color:var(--as-muted);margin-top:3px;">
         Click "Download Offline Roster" before entering the exam hall so scanning continues smoothly even without internet.
       </div>
+      <div id="asOfflinePackErr" style="display:none;margin-top:6px;font-size:0.82rem;font-weight:700;color:#b91c1c;"></div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
       <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;font-weight:700;color:#0c4a6e;cursor:pointer;">
@@ -156,7 +157,7 @@
           <td>{{ r.room_no or '-' }}{% if r.seat_no %} / {{ r.seat_no }}{% endif %}</td>
           <td><span class="as-badge as-badge-success">Synced ({{ r.scanned_by_name }})</span></td>
           {% if is_admin %}
-          <td><button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="asAdminDirectMark({{ selected_exam_id }}, {{ r.student_id }}, 'unmark', this)">✕ Undo</button></td>
+          <td><button type="button" class="as-btn as-btn-outline as-btn-sm" data-direct-mark-exam="{{ selected_exam_id }}" data-direct-mark-student="{{ r.student_id }}" data-direct-mark-mode="unmark">✕ Undo</button></td>
           {% endif %}
         </tr>
         {% else %}
@@ -193,7 +194,7 @@
           <td>{{ u.school_class }} / {{ u.batch }}</td>
           <td>{{ u.room_no or '-' }}{% if u.seat_no %} / {{ u.seat_no }}{% endif %}</td>
           <td>
-            <button type="button" class="as-btn as-btn-success as-btn-sm" onclick="asAdminDirectMark({{ selected_exam_id }}, {{ u.student_id }}, 'present', this)">✅ Mark Present</button>
+            <button type="button" class="as-btn as-btn-success as-btn-sm" data-direct-mark-exam="{{ selected_exam_id }}" data-direct-mark-student="{{ u.student_id }}" data-direct-mark-mode="present">✅ Mark Present</button>
           </td>
         </tr>
         {% else %}
@@ -392,7 +393,7 @@
       var res = await fetch(CHECKIN_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: code, exam_date: scanDate, room_no: expectedRoom })
+        body: JSON.stringify({ code: code, exam_id: document.getElementById("asScanExamId")?.value || "", exam_date: scanDate, room_no: expectedRoom })
       });
       var d = await res.json();
       if (d.ok) {
@@ -426,6 +427,8 @@
     var eid = document.getElementById("asScanExamId")?.value || "";
     var dt = document.getElementById("asScanDate")?.value || "";
     var rm = document.getElementById("asScanRoom")?.value || "";
+    var errEl = document.getElementById("asOfflinePackErr");
+    if (errEl) { errEl.style.display = "none"; errEl.textContent = ""; }
     var url = PACK_URL + "?exam_id=" + encodeURIComponent(eid) + "&date=" + encodeURIComponent(dt) + "&room=" + encodeURIComponent(rm);
     try {
       var res = await fetch(url);
@@ -435,10 +438,10 @@
         refreshStatusUI();
         showResult(true, "Offline roster downloaded (" + (d.candidates ? d.candidates.length : 0) + " candidate(s)) for " + (d.exam ? d.exam.name : "exam") + ".", false);
       } else {
-        showResult(false, d.error || "Could not download offline pack.", false);
+        if (errEl) { errEl.textContent = d.error || "Could not download offline pack."; errEl.style.display = "block"; }
       }
     } catch (_e) {
-      showResult(false, "Unable to reach server to download offline roster.", false);
+      if (errEl) { errEl.textContent = "Unable to reach server to download offline roster."; errEl.style.display = "block"; }
     }
   });
 
@@ -579,14 +582,25 @@
       if (d.ok) {
         window.location.reload();
       } else {
-        alert(d.error || "Could not update attendance.");
+        if (window.ASUI && ASUI.toast) ASUI.toast(d.error || "Could not update attendance.", "danger");
         if (btn) btn.disabled = false;
       }
     } catch (_e) {
-      alert("Network error.");
+      if (window.ASUI && ASUI.toast) ASUI.toast("Network error.", "danger");
       if (btn) btn.disabled = false;
     }
   };
+
+  document.addEventListener("click", function (ev) {
+    var btn = ev.target.closest("[data-direct-mark-exam]");
+    if (!btn) return;
+    window.asAdminDirectMark(
+      parseInt(btn.getAttribute("data-direct-mark-exam"), 10),
+      parseInt(btn.getAttribute("data-direct-mark-student"), 10),
+      btn.getAttribute("data-direct-mark-mode") || "present",
+      btn
+    );
+  });
 
   refreshStatusUI();
 })();

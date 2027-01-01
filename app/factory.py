@@ -89,9 +89,12 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=0)  # type: ignore[method-assign]
     app.secret_key = resolve_flask_secret_key()
 
+    env_mode = (os.environ.get("AS_ENV") or os.environ.get("FLASK_ENV") or "").strip().lower()
+    raw_secure = os.environ.get("SESSION_COOKIE_SECURE", "").strip()
     is_https = (
-        os.environ.get("SESSION_COOKIE_SECURE", "").strip() == "1"
+        raw_secure == "1"
         or bool(os.environ.get("PYTHONANYWHERE_DOMAIN"))
+        or (env_mode == "production" and raw_secure != "0")
     )
     is_debug = os.environ.get("FLASK_DEBUG", "").strip() == "1"
     app.config.update(
@@ -191,9 +194,13 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
         g.csp_nonce = _sec.token_urlsafe(16)
         g.request_id = (request.headers.get("X-Request-ID") or "").strip()[:64] or _sec.token_hex(8)
 
-        # Validate Host header against ALLOWED_HOSTS when explicitly configured
+        # Validate Host header against ALLOWED_HOSTS when explicitly configured (exempt loopback health probes)
         allowed_hosts_raw = (app.config.get("ALLOWED_HOSTS") or os.environ.get("ALLOWED_HOSTS") or "").strip()
-        if allowed_hosts_raw:
+        is_loopback_probe = (
+            request.path in ("/healthz", "/readyz")
+            and (request.remote_addr or "") in ("127.0.0.1", "::1")
+        )
+        if allowed_hosts_raw and not is_loopback_probe:
             allowed_set = {h.strip().lower() for h in allowed_hosts_raw.split(",") if h.strip()}
             req_host = (request.host or "").split(":", 1)[0].strip().lower()
             if allowed_set and req_host not in allowed_set:
@@ -222,8 +229,15 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                 if is_api_request():
                     return jsonify({"ok": False, "error": "Invalid or missing CSRF token."}), 400
                 flash("Security token expired. Please submit the form again.", "danger")
-                ref = request.referrer or url_for("public.portal_home")
-                return redirect(ref if is_safe_redirect(ref) else url_for("public.portal_home"))
+                from urllib.parse import urlsplit
+                ref = request.referrer or ""
+                if ref:
+                    parts = urlsplit(ref)
+                    if not parts.netloc or parts.netloc == request.host:
+                        rel = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+                        if is_safe_redirect(rel):
+                            return redirect(rel)
+                return redirect(url_for("public.portal_home"))
 
         role, uid, tok_key, act_key, tbl = get_active_web_session()
         if not role or not act_key:
@@ -302,10 +316,12 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
             try:
                 conn = get_db_connection()
                 row = conn.execute(
-                    f"SELECT active_session_token, COALESCE(must_change_password, 0) AS must_change_password FROM {tbl} WHERE id = ?",  # nosec B608
+                    f"SELECT active_session_token, COALESCE(must_change_password, 0) AS must_change_password, COALESCE(status, 'Active') AS status FROM {tbl} WHERE id = ?",  # nosec B608
                     (uid,),
                 ).fetchone()
                 conn.close()
+                if row:
+                    g._as_session_status = str(row["status"] if row["status"] is not None else "Active")
                 db_tok = (row["active_session_token"] or "") if row else ""
                 sess_tok = session.get(tok_key) or ""
                 if not db_tok or not sess_tok or not hmac.compare_digest(db_tok, sess_tok):
@@ -329,7 +345,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                         "developer.developer_logout",
                         "public.session_clock",
                         "public.session_heartbeat",
-                        "health_check",
+                        "public.health_check",
                         "healthz",
                         "readyz",
                         "static",
@@ -364,7 +380,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                 "public.serve_private_media",
                 "public.serve_exam_media",
                 "switch_language",
-                "health_check",
+                "public.health_check",
                 "healthz",
                 "readyz",
                 "static",
@@ -395,9 +411,9 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
         response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=(self)")
         response.headers.setdefault("X-Request-ID", str(getattr(g, "request_id", "")))
         script_src = (
-            f"script-src 'self' 'nonce-{nonce}'; script-src-elem 'self' 'nonce-{nonce}'; script-src-attr 'unsafe-inline'; "
+            f"script-src 'self' 'nonce-{nonce}'; script-src-elem 'self' 'nonce-{nonce}'; script-src-attr 'none'; "
             if nonce
-            else "script-src 'self'; script-src-elem 'self'; script-src-attr 'unsafe-inline'; "
+            else "script-src 'self'; script-src-elem 'self'; script-src-attr 'none'; "
         )
         response.headers.setdefault(
             "Content-Security-Policy",
@@ -602,12 +618,27 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
             return safe_student_contact(rec_or_self, "national_id", is_self=bool(is_self), allow_reveal=bool(allow_reveal))
         return format_aadhaar_grouped(val_or_rec)
 
+    def _is_teacher_class_teacher(teacher_id: int) -> bool:
+        try:
+            conn = get_db_connection()
+            try:
+                return bool(
+                    conn.execute(
+                        "SELECT 1 FROM class_teacher_assignments WHERE teacher_id = ? LIMIT 1",
+                        (int(teacher_id),),
+                    ).fetchone()
+                )
+            finally:
+                conn.close()
+        except Exception:
+            return False
+
     @app.context_processor
     def _inject_globals() -> Dict[str, Any]:
         cfg = get_institute_config()
         settings = get_all_settings()
         modules = get_module_flags()
-        role, _, _, act_key, _ = get_active_web_session()
+        role, uid, _, act_key, _ = get_active_web_session()
         timeout_sec = int(cfg.get("INACTIVITY_TIMEOUT_SEC", 600))
         rem_sec = timeout_sec
         if role and act_key:
@@ -629,13 +660,21 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
         )
         cur_lang = normalize_lang(session.get("lang") or "en")
         now = now_in_timezone()
+        _is_prod = os.environ.get("AS_ENV", "").strip().lower() == "production"
+        _sv_cache: Dict[str, Tuple[float, str]] = app.extensions.setdefault("static_v_cache", {})
+
         def _static_v(filename: str) -> str:
+            now_mono = time.monotonic()
+            cached_sv = _sv_cache.get(filename)
+            if cached_sv is not None and (_is_prod or (now_mono - cached_sv[0]) < 60.0):
+                return url_for("static", filename=filename, v=cached_sv[1])
             try:
                 fp = os.path.join(app.static_folder or "", *filename.replace("\\", "/").split("/"))
                 mt = int(os.path.getmtime(fp))
                 ver = f"{APP_VERSION}.{mt}"
             except OSError:
                 ver = APP_VERSION
+            _sv_cache[filename] = (now_mono, ver)
             return url_for("static", filename=filename, v=ver)
 
         from app.config.settings import build_effective_cfg
@@ -670,6 +709,7 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
             "server_time_str": now.strftime("%I:%M:%S %p"),
             "is_logged_in": bool(role),
             "active_role": role or "",
+            "teacher_is_class_teacher": _is_teacher_class_teacher(uid) if role == "teacher" and uid else False,
             "inactivity_timeout_sec": timeout_sec,
             "session_remaining_sec": rem_sec,
             "public_notices": cached_notices,

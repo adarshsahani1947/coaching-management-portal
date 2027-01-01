@@ -1386,7 +1386,34 @@ def _run_legacy_migrations(cur: sqlite3.Cursor, now_str: str) -> None:
                 )
 
 
-def sync_schema(conn: Optional[sqlite3.Connection] = None, db_path: Optional[str] = None) -> Dict[str, List[str]]:
+CURRENT_SCHEMA_VERSION = "2.1.0"
+
+
+def _is_schema_current(cur: sqlite3.Cursor) -> bool:
+    """Fast-path check to skip redundant DDL/backfills once CURRENT_SCHEMA_VERSION is applied."""
+    try:
+        row = cur.execute(
+            "SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1",
+            (CURRENT_SCHEMA_VERSION,),
+        ).fetchone()
+        if not row:
+            return False
+        tbls = {
+            str(r[0])
+            for r in cur.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        }
+        required = {"admins", "students", "teachers", "feature_flags", "institute_settings", "system_meta"}
+        return required.issubset(tbls)
+    except sqlite3.OperationalError:
+        return False
+
+
+def sync_schema(
+    conn: Optional[sqlite3.Connection] = None,
+    db_path: Optional[str] = None,
+    *,
+    force: bool = False,
+) -> Dict[str, List[str]]:
     """Create missing tables, add missing columns, run legacy backfills, and ensure indexes."""
     owns = conn is None
     active = conn or get_db_connection(db_path=db_path)
@@ -1394,6 +1421,9 @@ def sync_schema(conn: Optional[sqlite3.Connection] = None, db_path: Optional[str
     now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
     try:
         cur = active.cursor()
+        if not force and _is_schema_current(cur):
+            return added_by_table
+
         for table_name, spec in SCHEMA_TABLES.items():
             _validate_identifier(table_name, "table")
             col_lines = [f"{c} {_validate_col_type(d)}" for c, d in spec["columns"]]
@@ -1417,6 +1447,11 @@ def sync_schema(conn: Optional[sqlite3.Connection] = None, db_path: Optional[str
 
         from app.database.migrations import apply_migrations
         apply_migrations(active)
+
+        cur.execute(
+            "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at_utc, checksum) VALUES (?, ?, ?, ?)",
+            (CURRENT_SCHEMA_VERSION, "sync_schema_v2_1_fast_gate", now_str, "builtin"),
+        )
 
         if owns:
             active.commit()
@@ -1498,11 +1533,14 @@ def init_db(db_path: Optional[str] = None) -> None:
             )
 
         # STRICT ONE-TIME INITIAL ADMIN SEEDING
+        from app.core.security import get_password_hash_method
+
+        pw_method = get_password_hash_method()
         seeded_flag = get_system_meta(conn, "initial_admin_seeded", "0")
         admin_count = int(cur.execute("SELECT COUNT(*) FROM admins").fetchone()[0])
         if seeded_flag != "1" and admin_count == 0:
             creds = get_bootstrap_credentials()
-            pw_hash = generate_password_hash(creds["admin_password"], method="pbkdf2:sha256", salt_length=16)
+            pw_hash = generate_password_hash(creds["admin_password"], method=pw_method, salt_length=16)
             cur.execute(
                 """
                 INSERT INTO admins (username, password_hash, full_name, email, country, profile_completed, created_at, updated_at)
@@ -1528,7 +1566,7 @@ def init_db(db_path: Optional[str] = None) -> None:
         dev_count = int(cur.execute("SELECT COUNT(*) FROM developers").fetchone()[0])
         if dev_seeded != "1" and dev_count == 0:
             creds = get_bootstrap_credentials()
-            dev_hash = generate_password_hash(creds["coder_password"], method="pbkdf2:sha256", salt_length=16)
+            dev_hash = generate_password_hash(creds["coder_password"], method=pw_method, salt_length=16)
             cur.execute(
                 """
                 INSERT INTO developers (username, password_hash, full_name, email, created_at, updated_at)
@@ -1689,34 +1727,59 @@ def get_all_settings(conn: Optional[sqlite3.Connection] = None) -> Dict[str, Any
 
 def create_online_backup_zip(db_path: Optional[str] = None) -> Tuple[bytes, str]:
     """
-    Create a transaction-safe hot SQLite backup ZIP archive using `sqlite3.Connection.backup()`
-    so active users are never locked out.
+    Create a transaction-safe hot SQLite backup ZIP archive containing BOTH
+    `as_institute.sqlite3` and `as_exams.sqlite3` (verified with PRAGMA integrity_check).
     """
     target = db_path or get_db_path()
     if not os.path.isfile(target):
         raise FileNotFoundError("Database file has not been initialized yet.")
 
+    from exam_system.database.connection import get_exam_db_path
+    exam_target = get_exam_db_path()
+
     stamp = now_in_timezone().strftime("%Y%m%d_%H%M%S")
     fd, tmp_db = tempfile.mkstemp(suffix=".sqlite3")
     os.close(fd)
+    tmp_exam = ""
     try:
         src = sqlite3.connect(target, timeout=30.0)
         dst = sqlite3.connect(tmp_db)
         try:
             src.backup(dst)
+            chk = dst.execute("PRAGMA integrity_check;").fetchall()
+            if not (len(chk) == 1 and str(chk[0][0]).lower() == "ok"):
+                raise RuntimeError(f"Main DB backup integrity check failed: {chk}")
         finally:
             dst.close()
             src.close()
 
+        if exam_target and os.path.isfile(exam_target):
+            efd, tmp_exam = tempfile.mkstemp(suffix=".sqlite3")
+            os.close(efd)
+            esrc = sqlite3.connect(exam_target, timeout=30.0)
+            edst = sqlite3.connect(tmp_exam)
+            try:
+                esrc.backup(edst)
+                echk = edst.execute("PRAGMA integrity_check;").fetchall()
+                if not (len(echk) == 1 and str(echk[0][0]).lower() == "ok"):
+                    raise RuntimeError(f"Exam DB backup integrity check failed: {echk}")
+            finally:
+                edst.close()
+                esrc.close()
+
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.write(tmp_db, arcname=f"as_institute_{stamp}.sqlite3")
+            if tmp_exam and os.path.isfile(tmp_exam):
+                zf.write(tmp_exam, arcname=f"as_exams_{stamp}.sqlite3")
             cfg_path = os.path.join(os.path.dirname(STORAGE_DIR), "config", "institute.cfg")
             if os.path.isfile(cfg_path):
                 zf.write(cfg_path, arcname="institute.cfg")
         return buf.getvalue(), f"as_institute_backup_{stamp}.zip"
     finally:
-        try:
-            os.remove(tmp_db)
-        except OSError:
-            pass
+        for p in (tmp_db, tmp_exam):
+            if p:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass

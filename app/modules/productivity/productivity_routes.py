@@ -48,11 +48,13 @@ from app.config.settings import (
     now_in_timezone,
     validate_configured_class_batch,
 )
+from app.core.decorators import admin_permission_required
 from app.core.security import (
     admin_required,
     get_actor_label,
     get_active_web_session,
     hash_password,
+    require_module,
     student_required,
     teacher_required,
 )
@@ -222,6 +224,7 @@ def get_backup_health_summary() -> Dict[str, Any]:
 # ------------------------------------------------------------------------------
 @productivity_bp.route("/admin/academic-structure", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_academics")
 def academic_structure() -> Any:
     actor, _ = get_actor_label("admin")
     conn = get_db_connection()
@@ -335,6 +338,8 @@ def academic_structure() -> Any:
 # ------------------------------------------------------------------------------
 @productivity_bp.route("/admin/finance/defaulters", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_fees")
+@require_module("module_fees")
 def fee_defaulters() -> Any:
     now = now_in_timezone()
     sel_month = (request.args.get("month") or now.strftime("%B")).strip()
@@ -479,6 +484,8 @@ def fee_defaulters() -> Any:
 # ------------------------------------------------------------------------------
 @productivity_bp.route("/admin/finance/cash-register", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_fees")
+@require_module("module_fees")
 def cash_register() -> Any:
     now = now_in_timezone()
     today_iso = now.strftime("%Y-%m-%d")
@@ -595,6 +602,8 @@ def cash_register() -> Any:
 # ------------------------------------------------------------------------------
 @productivity_bp.route("/admin/enquiries", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_admissions")
+@require_module("module_admissions")
 def admission_enquiries() -> Any:
     actor, _ = get_actor_label("admin")
     today_iso = now_in_timezone().strftime("%Y-%m-%d")
@@ -713,6 +722,7 @@ _BULK_HEADERS = [
 
 @productivity_bp.route("/admin/students/bulk-import", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_academics")
 def bulk_student_import() -> Any:
     if request.args.get("sample") == "1":
         buf = io.StringIO()
@@ -896,6 +906,7 @@ def bulk_student_import() -> Any:
 # ------------------------------------------------------------------------------
 @productivity_bp.route("/admin/study-materials", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_academics")
 def admin_study_materials() -> Any:
     actor, _ = get_actor_label("admin")
     conn = get_db_connection()
@@ -943,6 +954,8 @@ def admin_study_materials() -> Any:
         where = "WHERE LOWER(TRIM(school_class)) = LOWER(?)" if cls_filter else ""
         params = (cls_filter,) if cls_filter else ()
         materials = [dict(r) for r in conn.execute(f"SELECT * FROM study_materials {where} ORDER BY id DESC LIMIT 100", params).fetchall()]
+        allowed_classes = get_admin_filter_class_options(conn)
+        allowed_batches = get_configured_batch_options(get_all_settings(conn))
     finally:
         conn.close()
     return render_template(
@@ -953,8 +966,8 @@ def admin_study_materials() -> Any:
         material_types=_MATERIAL_TYPES,
         cls_filter=cls_filter,
         can_upload=True,
-        allowed_classes=get_admin_filter_class_options(get_db_connection()),
-        allowed_batches=get_configured_batch_options(get_all_settings()),
+        allowed_classes=allowed_classes,
+        allowed_batches=allowed_batches,
     )
 
 
@@ -1135,6 +1148,7 @@ def download_study_material(material_id: int) -> Any:
 # ------------------------------------------------------------------------------
 @productivity_bp.route("/mocktest/insights")
 @productivity_bp.route("/mocktest/insights/<int:test_id>")
+@require_module("module_exams")
 def cbt_insights(test_id: Optional[int] = None) -> Any:
     role, _, _, _, _ = get_active_web_session()
     if role not in ("admin", "teacher"):
@@ -1162,14 +1176,23 @@ def cbt_insights(test_id: Optional[int] = None) -> Any:
             q_rows = ec.execute(
                 """
                 SELECT q.id, q.question_text_en, q.question_text_hi, q.subject, q.topic,
-                       COUNT(a.id) AS seen_cnt,
-                       SUM(CASE WHEN a.is_correct = 1 THEN 1 ELSE 0 END) AS correct_cnt,
-                       SUM(CASE WHEN a.is_correct = 0 THEN 1 ELSE 0 END) AS wrong_cnt,
-                       SUM(CASE WHEN a.is_correct IS NULL THEN 1 ELSE 0 END) AS skip_cnt
+                       COALESCE(agg.seen_cnt, 0) AS seen_cnt,
+                       COALESCE(agg.correct_cnt, 0) AS correct_cnt,
+                       COALESCE(agg.wrong_cnt, 0) AS wrong_cnt,
+                       COALESCE(agg.skip_cnt, 0) AS skip_cnt
                 FROM mock_test_questions mtq
                 JOIN mock_questions q ON q.id = mtq.question_id
-                LEFT JOIN mock_test_answers a ON a.question_id = q.id
-                LEFT JOIN mock_test_attempts att ON att.id = a.attempt_id AND att.test_id = ? AND att.status = 'submitted'
+                LEFT JOIN (
+                    SELECT a.question_id,
+                           COUNT(a.id) AS seen_cnt,
+                           SUM(CASE WHEN a.is_correct = 1 THEN 1 ELSE 0 END) AS correct_cnt,
+                           SUM(CASE WHEN a.is_correct = 0 THEN 1 ELSE 0 END) AS wrong_cnt,
+                           SUM(CASE WHEN a.is_correct IS NULL THEN 1 ELSE 0 END) AS skip_cnt
+                    FROM mock_test_answers a
+                    INNER JOIN mock_test_attempts att ON att.id = a.attempt_id
+                    WHERE att.test_id = ? AND att.status IN ('submitted', 'auto_submitted')
+                    GROUP BY a.question_id
+                ) agg ON agg.question_id = q.id
                 WHERE mtq.test_id = ?
                 GROUP BY q.id
                 """,
@@ -1245,6 +1268,7 @@ def cbt_insights(test_id: Optional[int] = None) -> Any:
 # ------------------------------------------------------------------------------
 @productivity_bp.route("/student/mistakes")
 @student_required
+@require_module("module_exams")
 def student_mistakes() -> Any:
     sid = int(session.get("student_id") or 0)
     subj_filter = (request.args.get("subject") or "").strip()
@@ -1398,6 +1422,7 @@ def student_progress_card() -> Any:
 # ------------------------------------------------------------------------------
 @productivity_bp.route("/admin/diagnostics", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_settings")
 def system_diagnostics() -> Any:
     if request.method == "POST" and (request.form.get("action") or "") == "run_backup":
         try:

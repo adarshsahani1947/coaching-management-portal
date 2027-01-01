@@ -228,6 +228,38 @@ def get_exam_with_questions(
                 ).fetchall()
             ]
             qd["options"] = opts
+            # Load attached tables & figures for accurate PDF/preview rendering
+            import json as _json
+            t_rows = conn.execute(
+                "SELECT id, lang, title, headers_json FROM mock_question_tables WHERE question_id = ? ORDER BY display_order ASC, id ASC",
+                (qd["id"],),
+            ).fetchall()
+            tables_out: List[Dict[str, Any]] = []
+            for tr in t_rows:
+                try:
+                    hdrs = _json.loads(tr["headers_json"] or "[]")
+                except Exception:
+                    hdrs = []
+                r_rows = conn.execute(
+                    "SELECT cells_json FROM mock_question_table_rows WHERE table_id = ? ORDER BY row_index ASC, id ASC",
+                    (tr["id"],),
+                ).fetchall()
+                parsed_rows = []
+                for rr in r_rows:
+                    try:
+                        parsed_rows.append(_json.loads(rr["cells_json"] or "[]"))
+                    except Exception:
+                        pass
+                if parsed_rows:
+                    tables_out.append({"lang": tr["lang"] or "en", "title": tr["title"] or "", "headers": hdrs if isinstance(hdrs, list) else [], "rows": parsed_rows})
+            qd["tables"] = tables_out
+            qd["figures"] = [
+                dict(fr)
+                for fr in conn.execute(
+                    "SELECT figure_role, option_key, caption_en, caption_hi, mime_type, image_url FROM mock_question_figures WHERE question_id = ? ORDER BY display_order ASC, id ASC",
+                    (qd["id"],),
+                ).fetchall()
+            ]
             qd["question_number"] = int(qd.get("question_order") or idx)
             qd["marks"] = float(qd["pos_marks_override"] if qd["pos_marks_override"] is not None else exam.get("default_pos_marks") or 4.0)
             qd["negative_marks"] = float(qd["neg_marks_override"] if qd["neg_marks_override"] is not None else exam.get("default_neg_marks") or 0.0)
@@ -239,6 +271,10 @@ def get_exam_with_questions(
                 qd.pop("explanation_hi", None)
                 qd.pop("solution_en", None)
                 qd.pop("solution_hi", None)
+                qd.pop("numeric_answer", None)
+                qd.pop("numeric_tolerance", None)
+                qd.pop("solution_image_url", None)
+                qd.pop("match_pairs_json", None)
             questions.append(qd)
         exam["questions"] = questions
         exam["question_count"] = len(questions)

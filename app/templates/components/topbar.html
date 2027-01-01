@@ -6,15 +6,25 @@
       {% if effective_nav_role == 'admin' %}
         <a href="{{ url_for('admin.admin_dashboard') }}" class="cmp-top-pill {{ 'is-active' if ep == 'admin.admin_dashboard' else '' }}">Dashboard</a>
         <a href="{{ url_for('admin.admin_students') }}" class="cmp-top-pill {{ 'is-active' if ep.startswith('admin.admin_student') else '' }}">Students</a>
-        <a href="{{ url_for('mocktest.manage_console') }}" class="cmp-top-pill {{ 'is-active' if ep.startswith('mocktest.') else '' }}">Online CBT</a>
+        {% if modules.module_exams %}
+          <a href="{{ url_for('mocktest.manage_console') }}" class="cmp-top-pill {{ 'is-active' if ep.startswith('mocktest.') else '' }}">Online CBT</a>
+        {% endif %}
       {% elif effective_nav_role == 'teacher' %}
         <a href="{{ url_for('teacher.teacher_dashboard') }}" class="cmp-top-pill {{ 'is-active' if ep == 'teacher.teacher_dashboard' else '' }}">Dashboard</a>
-        <a href="{{ url_for('teacher.teacher_attendance') }}" class="cmp-top-pill {{ 'is-active' if ep == 'teacher.teacher_attendance' else '' }}">Attendance</a>
-        <a href="{{ url_for('mocktest.manage_console') }}" class="cmp-top-pill {{ 'is-active' if ep.startswith('mocktest.') else '' }}">Online CBT</a>
+        {% if modules.module_attendance %}
+          <a href="{{ url_for('teacher.teacher_attendance') }}" class="cmp-top-pill {{ 'is-active' if ep == 'teacher.teacher_attendance' else '' }}">Attendance</a>
+        {% endif %}
+        {% if modules.module_exams %}
+          <a href="{{ url_for('mocktest.manage_console') }}" class="cmp-top-pill {{ 'is-active' if ep.startswith('mocktest.') else '' }}">Online CBT</a>
+        {% endif %}
       {% elif effective_nav_role == 'student' %}
         <a href="{{ url_for('student.student_dashboard') }}" class="cmp-top-pill {{ 'is-active' if ep == 'student.student_dashboard' else '' }}">Dashboard</a>
-        <a href="{{ url_for('mocktest.student_dashboard') }}" class="cmp-top-pill {{ 'is-active' if ep.startswith('mocktest.') else '' }}">Mock Tests</a>
-        <a href="{{ url_for('student.student_fees') }}" class="cmp-top-pill {{ 'is-active' if ep == 'student.student_fees' else '' }}">Fees</a>
+        {% if modules.module_exams %}
+          <a href="{{ url_for('mocktest.student_dashboard') }}" class="cmp-top-pill {{ 'is-active' if ep.startswith('mocktest.') else '' }}">Mock Tests</a>
+        {% endif %}
+        {% if modules.module_fees %}
+          <a href="{{ url_for('student.student_fees') }}" class="cmp-top-pill {{ 'is-active' if ep == 'student.student_fees' else '' }}">Fees</a>
+        {% endif %}
       {% else %}
         <a href="{{ url_for('developer.developer_console') }}" class="cmp-top-pill {{ 'is-active' if ep == 'developer.developer_console' else '' }}">Console</a>
         <a href="{{ url_for('developer.developer_logs') }}" class="cmp-top-pill {{ 'is-active' if ep == 'developer.developer_logs' else '' }}">Logs</a>
@@ -46,14 +56,15 @@
     {% endif %}
     <button type="button" class="cmp-icon-btn" id="cmpThemeToggleBtn" title="Toggle Dark Mode" aria-label="Toggle Dark Mode">🌙</button>
 
+    {% set _disp_name = (session.get(effective_nav_role ~ '_name') or session.get(effective_nav_role ~ '_username') or effective_nav_role or 'User')|string %}
     <div class="cmp-dropdown">
-      <button type="button" class="cmp-avatar-btn" data-dropdown-toggle="1" aria-label="Account menu" title="{{ effective_nav_role|title }}">
-        {{ (effective_nav_role or 'U')[:1]|upper }}
+      <button type="button" class="cmp-avatar-btn" data-dropdown-toggle="1" aria-label="Account menu" title="{{ _disp_name }} ({{ effective_nav_role|title }})">
+        {{ (_disp_name[:1] or 'U')|upper }}
       </button>
       <div class="cmp-dropdown-menu">
         <div style="padding:8px 12px;border-bottom:1px solid var(--border-subtle);margin-bottom:4px;">
-          <div style="font-size:0.82rem;font-weight:800;color:var(--text-primary);">{{ effective_nav_role|title }} Workspace</div>
-          <div style="font-size:0.74rem;color:var(--text-muted);">{{ cfg.INSTITUTE_NAME }}</div>
+          <div style="font-size:0.84rem;font-weight:800;color:var(--text-primary);" data-no-translate>{{ _disp_name }}</div>
+          <div style="font-size:0.74rem;color:var(--text-muted);">{{ effective_nav_role|title }} &bull; {{ cfg.INSTITUTE_NAME }}</div>
         </div>
         {% if effective_nav_role == 'admin' %}
           <a href="{{ url_for('admin.admin_profile') }}">👤 Profile</a>

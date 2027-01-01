@@ -14,7 +14,7 @@
       <button type="submit" class="cmp-btn cmp-btn-secondary">🏛️ Principal Bridge</button>
     </form>
     <a class="cmp-btn cmp-btn-outline" href="{{ url_for('developer.developer_logs') }}">📜 View Logs</a>
-    <a class="cmp-btn cmp-btn-mint" href="/health" target="_blank">❤️ /health</a>
+    <a class="cmp-btn cmp-btn-mint" href="/health" target="_blank" rel="noopener noreferrer">❤️ /health</a>
   </div>
 </div>
 
@@ -50,8 +50,8 @@
 
   <div class="cmp-kpi-card">
     <div class="cmp-kpi-top"><span class="cmp-kpi-label">Security Locks</span><span class="cmp-kpi-icon is-pink">🛡</span></div>
-    <div class="cmp-kpi-value tabular-nums">{{ rate_locks|length }}</div>
-    <div class="cmp-kpi-sub">Active rate/bruteforce locks</div>
+    <div class="cmp-kpi-value tabular-nums">{{ active_rate_lock_cnt }}</div>
+    <div class="cmp-kpi-sub">Rate-limit bucket rows</div>
     <form method="POST" style="margin-top:8px;">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
       <input type="hidden" name="action" value="purge_expired_security" />
@@ -148,8 +148,8 @@
               placeholder="SELECT key, value FROM settings LIMIT 20">{{ sql_query }}</textarea>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
       <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-sm">Run Read-Only Query</button>
-      <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" onclick="document.getElementById('asSqlBox').value='PRAGMA integrity_check'">PRAGMA integrity_check</button>
-      <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" onclick="document.getElementById('asSqlBox').value='SELECT key, value, updated_by FROM settings ORDER BY key'">Settings</button>
+      <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" data-set-value-target="asSqlBox" data-set-value="PRAGMA integrity_check">PRAGMA integrity_check</button>
+      <button type="button" class="cmp-btn cmp-btn-outline cmp-btn-sm" data-set-value-target="asSqlBox" data-set-value="SELECT key, value, updated_by FROM settings ORDER BY key">Settings</button>
     </div>
   </form>
   {% if sql_result %}
@@ -194,6 +194,48 @@
       </table>
     </div>
     {% with pager=browse_data.pager, page_param='browse_page' %}{% include "layout/_pagination.html" %}{% endwith %}
+  {% endif %}
+</div>
+
+<div class="cmp-card">
+  <div class="cmp-card-title">
+    <h2>🔐 Developer Authenticator MFA (TOTP)</h2>
+    <span class="cmp-badge cmp-badge-{{ 'success' if dev_mfa_enabled else 'warning' }}">{{ 'Enabled' if dev_mfa_enabled else 'Not Enrolled' }}</span>
+  </div>
+  {% if dev_recovery_codes %}
+    <div class="as-alert as-alert-success" style="margin-bottom:10px;">
+      <strong>Save these one-time recovery codes safely (shown once):</strong>
+      <div style="font-family:monospace;margin-top:6px;display:flex;flex-wrap:wrap;gap:8px;">
+        {% for rc in dev_recovery_codes %}<code>{{ rc }}</code>{% endfor %}
+      </div>
+    </div>
+  {% endif %}
+  {% if dev_mfa_setup_data %}
+    <p style="font-size:0.86rem;">Add this secret key in Google Authenticator / Authy / 1Password, then enter the 6-digit code to activate MFA:</p>
+    <p>Secret: <code style="font-size:1rem;font-weight:700;">{{ dev_mfa_setup_data.secret }}</code></p>
+    <p style="font-size:0.76rem;word-break:break-all;color:var(--text-muted);">URI: <code>{{ dev_mfa_setup_data.otpauth_uri }}</code></p>
+    <form method="POST" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="dev_mfa_confirm" />
+      <input class="cmp-input" type="text" name="totp_code" placeholder="6-digit code" maxlength="8" required style="max-width:160px;" />
+      <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-sm">✅ Verify &amp; Enable MFA</button>
+    </form>
+  {% elif not dev_mfa_enabled %}
+    <p style="font-size:0.86rem;color:var(--text-secondary);">Mandatory TOTP MFA is required before using Principal Bridge, adding developers, changing OTP delivery, or unlocking rate limits.</p>
+    <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="dev_mfa_start" />
+      <button type="submit" class="cmp-btn cmp-btn-primary cmp-btn-sm">🔐 Enroll Authenticator App</button>
+    </form>
+  {% else %}
+    <p style="font-size:0.86rem;color:var(--text-secondary);">Your Developer account is protected with TOTP MFA. Disabling MFA requires <strong>both</strong> your current password and a valid 6-digit authenticator/recovery code.</p>
+    <form method="POST" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="dev_mfa_disable" />
+      <input class="cmp-input" type="password" name="current_password" placeholder="Current password" required style="max-width:180px;" />
+      <input class="cmp-input" type="text" name="totp_code" placeholder="6-digit TOTP / recovery" required style="max-width:180px;" />
+      <button type="submit" class="cmp-btn cmp-btn-danger cmp-btn-sm">Disable MFA</button>
+    </form>
   {% endif %}
 </div>
 

@@ -4,7 +4,7 @@
 {% block content %}
 <div class="cmp-page-head">
   <div>
-    <h1>Administrator Control Center</h1>
+    <h1>Admin Dashboard</h1>
     <p class="cmp-page-sub">{{ cfg.INSTITUTE_FULL_NAME }} &bull; Session {{ default_academic_session }} &bull; {{ today_str }}</p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -250,8 +250,8 @@
           <td style="white-space:nowrap;">
             <button type="button" class="cmp-btn cmp-btn-primary cmp-btn-sm" data-reveal-student="{{ s.id }}">👁 View</button>
             <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('admin.admin_student_dossier', student_id=s.id) }}">Dossier</a>
-            <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('admin.admin_student_selective_print', student_id=s.id) }}" target="_blank">🖨 Print</a>
-            <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('admin.admin_student_id_card', student_id=s.id) }}" target="_blank">ID</a>
+            <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('admin.admin_student_selective_print', student_id=s.id) }}" target="_blank" rel="noopener noreferrer">🖨 Print</a>
+            <a class="cmp-btn cmp-btn-outline cmp-btn-sm" href="{{ url_for('admin.admin_student_id_card', student_id=s.id) }}" target="_blank" rel="noopener noreferrer">ID</a>
             {% if modules.module_fees %}
               <a class="cmp-btn cmp-btn-secondary cmp-btn-sm" href="{{ url_for('admin.admin_fees', q=s.name) }}">Fees</a>
             {% endif %}

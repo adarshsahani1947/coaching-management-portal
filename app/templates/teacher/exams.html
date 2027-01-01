@@ -8,8 +8,8 @@
   </div>
   {% if marks_sheet %}
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
-    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('teacher.teacher_seating_plan_print', exam_id=marks_sheet.exam.id) }}" target="_blank">🪑 Notice-Board Seating</a>
-    <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('teacher.teacher_exam_report_cards', exam_id=marks_sheet.exam.id) }}" target="_blank">📜 Print Report Cards</a>
+    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('teacher.teacher_seating_plan_print', exam_id=marks_sheet.exam.id) }}" target="_blank" rel="noopener noreferrer">🪑 Notice-Board Seating</a>
+    <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('teacher.teacher_exam_report_cards', exam_id=marks_sheet.exam.id) }}" target="_blank" rel="noopener noreferrer">📜 Print Report Cards</a>
   </div>
   {% endif %}
 </div>
@@ -59,7 +59,7 @@
 
 <div class="as-card">
   <form method="GET" style="display:flex;gap:8px;margin-bottom:14px;">
-    <select name="exam_id" onchange="this.form.submit()" style="padding:8px 10px;border:1px solid var(--border-subtle);border-radius:8px;">
+    <select name="exam_id" data-autosubmit="1" style="padding:8px 10px;border:1px solid var(--border-subtle);border-radius:8px;">
       {% for e in exams %}<option value="{{ e.id }}" {{ 'selected' if e.id == selected_exam_id else '' }}>{{ e.name }} ({{ e.status }})</option>{% endfor %}
     </select>
   </form>
@@ -110,7 +110,7 @@
   </form>
   {% endif %}
   {% else %}
-  <p style="color:var(--as-muted);">No exams or subjects scheduled yet.</p>
+  <p style="color:var(--as-muted);">No exams or assigned subjects are scheduled for you yet. Exams appear here once Administration schedules an exam and assigns your subject or class.</p>
   {% endif %}
 </div>
 {% endblock %}

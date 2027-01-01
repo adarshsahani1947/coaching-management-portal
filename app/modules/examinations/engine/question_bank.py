@@ -85,8 +85,10 @@ def _resolve_media_or_svg(raw_url: Any, *svg_candidates: Any, persist_to_disk: b
     if u:
         if u.lower().startswith("<svg"):
             resolved = svg_to_safe_data_uri(u)
-        else:
+        elif u.startswith(("/exam-media/", "/static/", "https://", "http://", "data:image/")):
             resolved = u
+        else:
+            resolved = ""
     else:
         for cand in svg_candidates:
             if cand and "<svg" in str(cand).lower():
@@ -857,14 +859,43 @@ def list_questions(
             total = len(scored)
             page_ids = [qid for _, qid in scored[offset : offset + per_page]]
             rows = [{"id": qid} for qid in page_ids]
+        ordered_ids = [int(r["id"]) for r in rows]
+        items: List[Dict[str, Any]] = []
+        if ordered_ids:
+            ph = ",".join("?" for _ in ordered_ids)
+            q_by_id: Dict[int, Dict[str, Any]] = {}
+            for qr in conn.execute(f"SELECT * FROM mock_questions WHERE id IN ({ph})", ordered_ids).fetchall():  # nosec B608
+                qd = dict(qr)
+                qd["options"] = []
+                qd["tags"] = []
+                q_by_id[int(qd["id"])] = qd
+            for op in conn.execute(
+                f"SELECT * FROM mock_question_options WHERE question_id IN ({ph}) ORDER BY display_order ASC, id ASC",  # nosec B608
+                ordered_ids,
+            ).fetchall():
+                od = dict(op)
+                parent_q = q_by_id.get(int(od["question_id"]))
+                if parent_q is not None:
+                    parent_q["options"].append(od)
+            for tg in conn.execute(
+                f"SELECT question_id, tag_name FROM mock_question_tags WHERE question_id IN ({ph}) ORDER BY tag_name ASC",  # nosec B608
+                ordered_ids,
+            ).fetchall():
+                parent_q = q_by_id.get(int(tg["question_id"]))
+                if parent_q is not None:
+                    parent_q["tags"].append(str(tg["tag_name"]))
+            for qd in q_by_id.values():
+                if not include_answers:
+                    qd.pop("explanation_en", None)
+                    qd.pop("explanation_hi", None)
+                    for o in qd["options"]:
+                        o.pop("is_correct", None)
+                else:
+                    qd["correct_options"] = [o["option_key"] for o in qd["options"] if int(o.get("is_correct") or 0) == 1]
+            hydrate_questions_media(conn, q_by_id, include_solution_figures=include_answers)
+            items = [q_by_id[qid] for qid in ordered_ids if qid in q_by_id]
     finally:
         conn.close()
-
-    items = []
-    for r in rows:
-        item = get_question(int(r["id"]), include_answers=include_answers)
-        if item:
-            items.append(item)
 
     total_pages = max(1, (total + per_page - 1) // per_page)
     page = min(page, total_pages)

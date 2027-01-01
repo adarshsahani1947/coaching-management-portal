@@ -58,7 +58,7 @@
             <td style="white-space:nowrap;">
               <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('productivity.download_study_material', material_id=m.id) }}" target="_blank" rel="noopener">📄 Open</a>
               {% if portal_role == 'admin' or (portal_role == 'teacher' and m.uploaded_by_role == 'teacher' and m.uploaded_by_id == session.get('teacher_id')) %}
-              <form method="POST" action="{{ post_url }}" style="display:inline;" onsubmit="return confirm('Delete this material?');">
+              <form method="POST" action="{{ post_url }}" style="display:inline;" data-confirm-submit="Delete this material?" data-confirm-danger="1">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
                 <input type="hidden" name="action" value="delete" />
                 <input type="hidden" name="id" value="{{ m.id }}" />

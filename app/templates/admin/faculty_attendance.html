@@ -24,7 +24,7 @@
       {% for yr in year_options %}<option value="{{ yr }}" {{ 'selected' if yr == rep_year else '' }}>{{ yr }}</option>{% endfor %}
     </select>
     <button type="submit" class="as-btn as-btn-primary as-btn-sm">Load Monthly Report</button>
-    <button type="button" class="as-btn as-btn-outline as-btn-sm as-no-print" onclick="window.print()">🖨️ Print</button>
+    <button type="button" class="as-btn as-btn-outline as-btn-sm as-no-print" data-print-page="1">🖨️ Print</button>
   </form>
   <div class="as-table-wrap">
     <table class="as-table">
@@ -71,10 +71,10 @@
           <td>{{ t.subject }}</td>
           <td>
             <div class="as-att-btn-group" data-f-row="{{ t.id }}">
-              <button type="button" class="as-att-btn as-att-btn-p {{ 'is-active' if st == 'Present' else '' }}" onclick="asMarkFaculty({{ t.id }}, 'Present')" title="Present">P</button>
-              <button type="button" class="as-att-btn as-att-btn-a {{ 'is-active' if st == 'Absent' else '' }}" onclick="asMarkFaculty({{ t.id }}, 'Absent')" title="Absent">A</button>
-              <button type="button" class="as-att-btn as-att-btn-l {{ 'is-active' if st == 'Leave' else '' }}" onclick="asMarkFaculty({{ t.id }}, 'Leave')" title="Leave">L</button>
-              <button type="button" class="as-att-btn as-att-btn-h {{ 'is-active' if st == 'Half-Day' else '' }}" onclick="asMarkFaculty({{ t.id }}, 'Half-Day')" title="Half-Day">H</button>
+              <button type="button" class="as-att-btn as-att-btn-p {{ 'is-active' if st == 'Present' else '' }}" data-fac-mark-id="{{ t.id }}" data-fac-mark-status="Present" title="Present">P</button>
+              <button type="button" class="as-att-btn as-att-btn-a {{ 'is-active' if st == 'Absent' else '' }}" data-fac-mark-id="{{ t.id }}" data-fac-mark-status="Absent" title="Absent">A</button>
+              <button type="button" class="as-att-btn as-att-btn-l {{ 'is-active' if st == 'Leave' else '' }}" data-fac-mark-id="{{ t.id }}" data-fac-mark-status="Leave" title="Leave">L</button>
+              <button type="button" class="as-att-btn as-att-btn-h {{ 'is-active' if st == 'Half-Day' else '' }}" data-fac-mark-id="{{ t.id }}" data-fac-mark-status="Half-Day" title="Half-Day">H</button>
               <span class="as-save-chip {{ f_chip }}" id="facChip_{{ t.id }}">{{ '✓ ' + st if st else 'Not Marked' }}</span>
             </div>
           </td>
@@ -121,6 +121,11 @@ function asMarkFaculty(tid, status) {
     }
   });
 }
+document.addEventListener("click", function(ev) {
+  var btn = ev.target.closest("[data-fac-mark-id]");
+  if (!btn) return;
+  asMarkFaculty(parseInt(btn.getAttribute("data-fac-mark-id"), 10), btn.getAttribute("data-fac-mark-status") || "Present");
+});
 </script>
 {% endif %}
 {% endblock %}

@@ -608,10 +608,11 @@ def api_ai_server_chat() -> Any:
     query = str(body.get("query") or body.get("message") or "").strip()[:1000]
     lang = str(body.get("lang") or "hi").strip().lower()
     raw_history = body.get("history") if isinstance(body.get("history"), list) else []
+    # Only accept user turns from client history to prevent forged assistant prompt injection
     history = [
-        {"role": "assistant" if str(h.get("role") or "").lower() in ("assistant", "bot", "model") else "user", "text": str(h.get("text") or h.get("content") or "")[:300]}
+        {"role": "user", "text": str(h.get("text") or h.get("content") or "")[:300]}
         for h in raw_history[-4:]
-        if isinstance(h, dict)
+        if isinstance(h, dict) and str(h.get("role") or "").lower() not in ("assistant", "bot", "model")
     ]
     if lang not in ("hi", "en", "both"):
         lang = "hi"
@@ -634,7 +635,7 @@ def api_ai_server_chat() -> Any:
             level="warning",
         )
         return jsonify({"ok": True, "data": {"mode": "blocked", "blocked": True, "badge": "VidyaAI • Security Guard", "reply": blocked_msg, "actions": [], "sources": []}, "error": None})
-    res = server_ai.answer_query(query, lang=lang, ctx=ctx, history=history)
+    res = server_ai.answer_query(query, lang=lang, ctx=ctx, history=history, allow_paid_llm=(not is_guest_only))
     return jsonify({"ok": True, "data": res, "error": None})
 
 

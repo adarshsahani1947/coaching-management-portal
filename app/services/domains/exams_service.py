@@ -114,15 +114,17 @@ def generate_blueprint_questions(
                 if val:
                     where.append(f"LOWER({col}) = LOWER(?)")
                     params.append(val)
+            if chosen_set:
+                ph = ",".join("?" for _ in chosen_set)
+                where.append(f"id NOT IN ({ph})")
+                params.extend(sorted(chosen_set))
             sql = f"SELECT id FROM mock_questions WHERE {' AND '.join(where)} ORDER BY RANDOM() LIMIT ?"  # nosec B608
-            params.append(cnt + len(chosen_set))
+            params.append(cnt)
             for r in c.execute(sql, tuple(params)).fetchall():
                 qid = int(r["id"])
                 if qid not in chosen_set:
                     chosen.append(qid)
                     chosen_set.add(qid)
-                    if len([x for x in chosen]) >= sum(max(0, int(b.get("count") or 0)) for b in blueprint):
-                        break
                     cnt -= 1
                     if cnt <= 0:
                         break
@@ -133,7 +135,7 @@ def generate_blueprint_questions(
 
 
 def analyze_test_items(test_id: int, *, conn: Any = None) -> List[Dict[str, Any]]:
-    """Compute per-question difficulty index (% correct), skip rate, and distractor frequency."""
+    """Compute per-question difficulty index (% correct), skip rate, and average time spent."""
     owns = conn is None
     c = conn or get_exam_db_connection(reuse_request=False)
     try:
@@ -146,10 +148,12 @@ def analyze_test_items(test_id: int, *, conn: Any = None) -> List[Dict[str, Any]
                    COUNT(*) AS total_seen,
                    SUM(CASE WHEN a.is_correct = 1 THEN 1 ELSE 0 END) AS correct_cnt,
                    SUM(CASE WHEN TRIM(COALESCE(a.selected_options_json, '[]')) IN ('', '[]') THEN 1 ELSE 0 END) AS skipped_cnt,
-                   AVG(COALESCE(a.time_spent_sec, 0)) AS avg_time_sec
-            FROM mock_attempt_answers a
+                   AVG(COALESCE(v.total_time_sec, 0)) AS avg_time_sec
+            FROM mock_test_answers a
             JOIN mock_test_attempts att ON att.id = a.attempt_id
             JOIN mock_questions q ON q.id = a.question_id
+            LEFT JOIN mock_test_question_visits v
+                   ON v.attempt_id = a.attempt_id AND v.question_id = a.question_id
             WHERE att.test_id = ? AND att.status IN ('submitted', 'auto_submitted')
             GROUP BY a.question_id
             ORDER BY (CAST(correct_cnt AS REAL) / MAX(1, COUNT(*))) ASC

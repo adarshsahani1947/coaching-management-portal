@@ -23,10 +23,12 @@ from app.config.settings import (
     now_in_timezone,
 )
 from app.core.audit.service import record_audit_event
+from app.core.decorators import admin_permission_required
 from app.core.security import admin_required
 from app.core.security import (
     hash_password,
     is_api_request,
+    is_rate_limited,
     rotate_csrf_token,
     verify_password,
 )
@@ -390,7 +392,10 @@ def _apply_setup_submission(*, is_authenticated_admin: bool) -> Tuple[bool, str,
             _upsert_setting(conn, mkey, "1" if enabled else "0")
 
         try:
-            conn.execute("UPDATE coaching_centres SET name=?, email=?, phone=?, address=? WHERE id=1", (inst_full, inst_email, inst_phone, inst_addr))
+            conn.execute(
+                "UPDATE coaching_centres SET name=?, full_name=?, tagline=? WHERE id=1",
+                (inst_name, inst_full, tagline),
+            )
         except Exception:
             pass
 
@@ -399,10 +404,48 @@ def _apply_setup_submission(*, is_authenticated_admin: bool) -> Tuple[bool, str,
     finally:
         conn.close()
 
-    # Sync live appearance service cache
+    # Sync live appearance service cache without clobbering custom appearance fields
     try:
-        from app.modules.administration.theme_appearance_service import save_institute_appearance
-        save_institute_appearance({"theme_mode": theme_mode, "theme_preset": theme_preset}, updated_by=f"setup:{target_username}")
+        from app.modules.administration.theme_appearance_service import (
+            ALLOWED_PRESETS,
+            get_institute_appearance,
+            save_institute_appearance,
+        )
+        cur_app = get_institute_appearance()
+        merged_app = {
+            "theme_mode": theme_mode,
+            "theme_preset": theme_preset,
+            "theme_font": cur_app.get("theme_font", "system"),
+            "theme_spacing": cur_app.get("theme_spacing", "comfortable"),
+            "theme_radius": cur_app.get("theme_radius", "16"),
+            "theme_sidebar_state": cur_app.get("theme_sidebar_state", "expanded"),
+            "theme_allow_user_override": cur_app.get("theme_allow_user_override", "1"),
+        }
+        if theme_preset != cur_app.get("theme_preset") and theme_preset in ALLOWED_PRESETS:
+            p_cols = ALLOWED_PRESETS[theme_preset]
+            merged_app.update({
+                "theme_primary": p_cols["primary"],
+                "theme_secondary": p_cols["secondary"],
+                "theme_accent": p_cols["accent"],
+                "theme_sidebar": p_cols["sidebar"],
+                "theme_bg": p_cols["bg"],
+            })
+        else:
+            merged_app.update({
+                "theme_primary": cur_app.get("theme_primary", "#5e35f2"),
+                "theme_secondary": cur_app.get("theme_secondary", "#3ed598"),
+                "theme_accent": cur_app.get("theme_accent", "#ff5c8d"),
+                "theme_sidebar": cur_app.get("theme_sidebar", "#5e35f2"),
+                "theme_bg": cur_app.get("theme_bg", "#f4f6fc"),
+            })
+        save_institute_appearance(merged_app, updated_by=f"setup:{target_username}")
+    except Exception:
+        pass
+    try:
+        from app.core.cache import ttl_invalidate
+        from app.services.portal_helpers import invalidate_search_cache
+        ttl_invalidate()
+        invalidate_search_cache()
     except Exception:
         pass
 
@@ -462,6 +505,12 @@ def public_setup_wizard() -> Any:
         return redirect(url_for("public.portal_home", role="admin"))
 
     if request.method == "POST":
+        if is_rate_limited("public_setup_wizard", max_attempts=10, window_sec=900):
+            err_msg = "Too many setup attempts from this IP. Please wait 15 minutes and try again."
+            if request.is_json or is_api_request():
+                return jsonify({"ok": False, "error": err_msg}), 429
+            flash(err_msg, "danger")
+            return redirect(url_for("setup.public_setup_wizard"))
         ok, msg, code = _apply_setup_submission(is_authenticated_admin=False)
         if request.is_json or is_api_request():
             return jsonify({"ok": ok, "message": msg if ok else None, "error": None if ok else msg}), code
@@ -486,6 +535,7 @@ def public_setup_wizard() -> Any:
 
 @setup_bp.route("/admin/setup", methods=["GET", "POST"])
 @admin_required
+@admin_permission_required("manage_settings")
 def admin_setup_wizard() -> Any:
     """Authenticated Admin 4-step setup & reconfiguration wizard."""
     if request.method == "POST":

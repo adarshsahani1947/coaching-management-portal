@@ -115,7 +115,7 @@ def test_cbt_exam_grading_with_negative_marking(app: Any) -> None:
     att, err, code = start_attempt(tid, "student", 1, "AMIT KUMAR")
     assert code in (200, 201) and att and not err
     auid = att["attempt_uid"]
-    tab_tok = att.get("active_tab_token") or ""
+    tab_tok = att.get("tab_token") or att.get("active_tab_token") or ""
 
     # Q1 correct (+4), Q2 wrong (-1), Q3 unattempted (0) -> Net score = 3.0 / 12.0
     _, e1, c1 = save_answer(auid, "student", 1, q_ids[0], selected_options=["A"], tab_token=tab_tok)

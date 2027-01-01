@@ -218,7 +218,7 @@
           <td>#{{ t.id }}</td>
           <td><span class="cmp-badge cmp-badge-primary">{{ t.category_name or 'General' }}</span></td>
           <td>
-            <strong>{{ t.title }}</strong><br/>
+            <strong data-no-translate>{{ t.title }}</strong><br/>
             <span style="font-size:0.78rem;color:var(--text-muted);">{{ t.subject }} &bull; v{{ t.version }}</span>
           </td>
           <td>{{ t.test_type|replace('_',' ')|title }}</td>

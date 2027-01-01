@@ -19,6 +19,8 @@ storage/*.sqlite3*
 storage/*.db*
 storage/private_docs/*
 !storage/private_docs/.gitkeep
+storage/private_photos/*
+!storage/private_photos/.gitkeep
 storage/logs/*
 !storage/logs/.gitkeep
 storage/office_receipts/*

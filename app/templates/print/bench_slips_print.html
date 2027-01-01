@@ -112,8 +112,8 @@
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
       <button type="button" class="as-btn as-btn-outline" id="bsColsToggle">Layout: 2 / Row (Switch to 3)</button>
-      <button type="button" class="as-btn as-btn-primary" onclick="window.print()">🖨️ Print Bench Slips</button>
-      <button type="button" class="as-btn as-btn-outline" onclick="window.close()">Close</button>
+      <button type="button" class="as-btn as-btn-primary" data-print-page="1">🖨️ Print Bench Slips</button>
+      <button type="button" class="as-btn as-btn-outline" data-window-close="1">Close</button>
     </div>
   </div>
 
@@ -168,6 +168,10 @@
         btn.textContent = is3 ? 'Layout: 3 / Row (Switch to 2)' : 'Layout: 2 / Row (Switch to 3)';
       });
     })();
+    document.addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-print-page]')) { ev.preventDefault(); window.print(); }
+      else if (ev.target.closest('[data-window-close]')) { ev.preventDefault(); window.close(); }
+    });
   </script>
 </body>
 </html>

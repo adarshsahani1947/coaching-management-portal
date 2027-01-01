@@ -24,7 +24,7 @@
 
   function toast(msg, kind) {
     if (window.CMPUI && window.CMPUI.toast) window.CMPUI.toast(msg, kind || 'info');
-    else alert(msg);
+    else if (window.console && console.warn) console.warn('[mocktest]', kind || 'info', msg);
   }
 
   function bind(id, ev, fn) {
@@ -556,7 +556,7 @@
         '<input class="cmp-input" data-eq-opt-en="' + k + '" placeholder="Option ' + k + ' (English)' + (k === 'E' ? ' — optional' : '') + '" value="' + esc(o.option_text_en || '') + '" />' +
         '<input class="cmp-input" data-eq-opt-hi="' + k + '" placeholder="विकल्प ' + k + ' (हिन्दी)" value="' + esc(o.option_text_hi || '') + '" />' +
         '<label style="font-size:0.8rem;font-weight:700;white-space:nowrap;cursor:pointer;"><input type="checkbox" data-eq-opt-ok="' + k + '"' + (isCor ? ' checked' : '') + ' /> Correct</label>' +
-        '<div style="grid-column:2 / -1;display:flex;gap:8px;align-items:center;"><input class="cmp-input" style="font-size:0.78rem;padding:6px 10px;" data-eq-opt-img="' + k + '" placeholder="Optional Option ' + k + ' Image URL / data:image/..." value="' + esc(o.image_url || '') + '" />' + (o.image_url ? '<img src="' + esc(o.image_url) + '" alt="' + k + '" style="height:34px;max-width:60px;object-fit:contain;border:1px solid var(--border-subtle);border-radius:4px;background:#fff;" />' : '') + '</div>' +
+        '<div style="grid-column:2 / -1;display:flex;gap:8px;align-items:center;"><input class="cmp-input" style="font-size:0.78rem;padding:6px 10px;" data-eq-opt-img="' + k + '" placeholder="Optional Option ' + k + ' Image URL / data:image/..." value="' + esc(o.image_url || '') + '" />' + ((o.image_url && window.CBTCommon && window.CBTCommon.safeUrl(o.image_url)) ? '<img src="' + esc(window.CBTCommon.safeUrl(o.image_url)) + '" alt="' + k + '" style="height:34px;max-width:60px;object-fit:contain;border:1px solid var(--border-subtle);border-radius:4px;background:#fff;" />' : '') + '</div>' +
         '</div>';
     }).join('');
   }

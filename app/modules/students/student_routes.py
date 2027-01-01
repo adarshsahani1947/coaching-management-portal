@@ -127,12 +127,29 @@ def student_dashboard() -> Any:
         published_exams_count = 0
         available_sessions: List[str] = []
         fees_paid_count = 0
+        fees_receipt_count = 0
+        fees_months_covered = 0
 
         if is_pending:
             fees, att_summary, released_admits = [], {"present": 0, "absent": 0, "leave": 0, "total": 0, "pct": 0.0}, 0
         else:
             fees = [dict(r) for r in conn.execute("SELECT * FROM fees WHERE student_id=? ORDER BY id DESC LIMIT 10", (sid,)).fetchall()]
-            fees_paid_count = int(conn.execute("SELECT COUNT(*) FROM fees WHERE student_id=? AND status='Paid'", (sid,)).fetchone()[0])
+            paid_rows_dash = conn.execute("SELECT id, receipt_no, month_year, covered_months FROM fees WHERE student_id=? AND status='Paid'", (sid,)).fetchall()
+            fees_paid_count = len(paid_rows_dash)
+            seen_r: set = set()
+            months_set: set = set()
+            for pr in paid_rows_dash:
+                rno = str(pr["receipt_no"] or "").strip() or f"__row_{pr['id']}"
+                seen_r.add(rno)
+                if pr["covered_months"]:
+                    for tok in str(pr["covered_months"]).split(","):
+                        t_clean = tok.strip()
+                        if t_clean:
+                            months_set.add(t_clean)
+                elif pr["month_year"]:
+                    months_set.add(str(pr["month_year"]).strip())
+            fees_receipt_count = len(seen_r)
+            fees_months_covered = max(len(months_set), fees_paid_count)
             att = conn.execute("SELECT status FROM attendance WHERE student_id=?", (sid,)).fetchall()
             p = sum(1 for r in att if r["status"] == "Present")
             a = sum(1 for r in att if r["status"] == "Absent")
@@ -157,6 +174,8 @@ def student_dashboard() -> Any:
         is_pending=is_pending,
         fees=fees,
         fees_paid_count=fees_paid_count,
+        fees_receipt_count=fees_receipt_count,
+        fees_months_covered=fees_months_covered,
         att_summary=att_summary,
         released_admits=released_admits,
         published_exams_count=published_exams_count,
@@ -313,6 +332,14 @@ def student_request_edit() -> Any:
     return redirect(url_for("student.student_profile"))
 
 
+def _compact_period_label(raw_covered: str) -> str:
+    """Compact long comma-separated month lists (4+ months) to 'Start – End (N Months)'."""
+    parts = [p.strip() for p in str(raw_covered or "").split(",") if p.strip()]
+    if len(parts) >= 4:
+        return f"{parts[0]} – {parts[-1]} ({len(parts)} Months)"
+    return ", ".join(parts)
+
+
 @student_bp.route("/fees")
 @student_required
 @require_module("module_fees")
@@ -323,7 +350,10 @@ def student_fees() -> Any:
     sid = int(session["student_id"])
     conn = get_db_connection()
     try:
-        stu = dict(conn.execute("SELECT * FROM students WHERE id=?", (sid,)).fetchone())
+        srow = conn.execute("SELECT * FROM students WHERE id=?", (sid,)).fetchone()
+        if not srow:
+            return redirect(url_for("public.logout"))
+        stu = dict(srow)
         raw_fees = [dict(r) for r in conn.execute("SELECT * FROM fees WHERE student_id=? ORDER BY id DESC", (sid,)).fetchall()]
         seen_rcpt: set = set()
         fees: List[Dict[str, Any]] = []
@@ -334,9 +364,11 @@ def student_fees() -> Any:
                     continue
                 seen_rcpt.add(rno)
                 if f.get("covered_months"):
-                    f["display_period"] = f["covered_months"]
+                    f["display_period"] = _compact_period_label(f["covered_months"])
+                    f["full_period"] = f["covered_months"]
                 else:
                     f["display_period"] = f.get("month_year") or ""
+                    f["full_period"] = f["display_period"]
                 ctot = float(f.get("combined_total") or 0)
                 f["display_amount"] = ctot if ctot > 0 else float(f.get("amount") or 0)
             else:
@@ -392,7 +424,10 @@ def student_exams() -> Any:
 
     conn = get_db_connection()
     try:
-        stu = dict(conn.execute("SELECT * FROM students WHERE id=?", (sid,)).fetchone())
+        srow = conn.execute("SELECT * FROM students WHERE id=?", (sid,)).fetchone()
+        if not srow:
+            return redirect(url_for("public.logout"))
+        stu = dict(srow)
         all_pub = [
             dict(r)
             for r in conn.execute(
@@ -550,7 +585,8 @@ def student_exam_marksheet_pdf(exam_id: int) -> Any:
     if not ds or not ds["entries"]:
         flash("No marks available to generate PDF.", "warning")
         return redirect(url_for("student.student_exams"))
-    pdf = build_student_marksheet_pdf(dict(ex), ds["entries"][0], admit_card=dict(ac) if ac else None)
+    verify_url = url_for("student.student_exam_marksheet_pdf", exam_id=exam_id, _external=True)
+    pdf = build_student_marksheet_pdf(dict(ex), ds["entries"][0], admit_card=dict(ac) if ac else None, verify_url=verify_url)
     safe_name = f"marksheet_exam_{exam_id}_student_{sid}.pdf"
     return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="{safe_name}"'})
 

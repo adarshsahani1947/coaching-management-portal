@@ -19,8 +19,8 @@
         <span class="as-badge as-badge-muted" style="font-size:0.86rem;padding:4px 10px;">Seat: <strong>{{ item.admit.seat_no or '-' }}</strong></span>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
-        <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('student.student_admit_card_print', exam_id=item.exam.id) }}" target="_blank">🖨️ Print / Download Admit Card</a>
-        <a class="as-btn as-btn-outline as-btn-sm" href="{{ item.verify_url }}" target="_blank">✅ Public QR Verify</a>
+        <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('student.student_admit_card_print', exam_id=item.exam.id) }}" target="_blank" rel="noopener noreferrer">🖨️ Print / Download Admit Card</a>
+        <a class="as-btn as-btn-outline as-btn-sm" href="{{ item.verify_url }}" target="_blank" rel="noopener noreferrer">✅ Public QR Verify</a>
       </div>
     </div>
     <div>{{ item.qr_svg|safe }}</div>

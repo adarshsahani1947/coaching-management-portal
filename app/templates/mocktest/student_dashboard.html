@@ -30,7 +30,7 @@
         {% if rem_s > 0 %}<span class="cmp-badge tabular-nums">⏱ {{ "%02d:%02d"|format(rem_s // 60, rem_s % 60) }}</span>{% endif %}
       </div>
       <div class="cbt-series-body">
-        <h3 style="margin:0;font-size:1rem;">{{ t.title }}</h3>
+        <h3 style="margin:0;font-size:1rem;" data-no-translate>{{ t.title }}</h3>
         <div style="font-size:0.8rem;color:var(--text-secondary);">{{ t.subject }} &bull; {{ t.total_questions }} Qs</div>
         <a class="cmp-btn cmp-btn-mint" style="width:100%;margin-top:auto;" href="{{ url_for('mocktest.take_test_view', test_id=t.id, resume=1) }}">▶ Resume Test</a>
       </div>

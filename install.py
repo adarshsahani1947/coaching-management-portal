@@ -44,6 +44,7 @@ REQUIRED_MODULES: Tuple[str, ...] = (
     "jinja2",
     "cryptography",
     "reportlab",
+    "PIL",
     "openpyxl",
     "tzdata",
     "pypdf",

@@ -184,6 +184,20 @@ def test_homework_doubts_leaves_timetable_and_pending_student_blocked(login_as):
     )
     assert r_tt.status_code == 302
 
+    # Assign tch1 as Class Teacher for Class 10 Morning (now strictly enforced to prevent IDOR)
+    conn_assign = get_db_connection()
+    tch_id = int(conn_assign.execute("SELECT id FROM teachers WHERE username='tch1'").fetchone()["id"])
+    conn_assign.execute(
+        "UPDATE teachers SET classes_assigned='Class 10', batches_assigned='Morning', can_manage_mock_tests=1 WHERE id=?",
+        (tch_id,),
+    )
+    conn_assign.execute(
+        "INSERT OR IGNORE INTO class_teacher_assignments (teacher_id, school_class, batch, assigned_at) VALUES (?, 'Class 10', 'Morning', '2026-01-01 00:00:00')",
+        (tch_id,),
+    )
+    conn_assign.commit()
+    conn_assign.close()
+
     # 2. Teacher publishes homework & checks blueprint/duplicate preview
     c_tch = login_as("teacher", "tch1", "UserPass!2026")
     t_csrf = _session_csrf(c_tch)
@@ -270,11 +284,11 @@ def test_homework_doubts_leaves_timetable_and_pending_student_blocked(login_as):
 
 
 def test_pwa_service_worker_excludes_private_media_and_apis(client):
-    """Service worker caches offline student pages/assets while never caching /media/ or /api/."""
+    """Service worker must NEVER cache authenticated /student/* pages, /media/, or /api/."""
     r = client.get("/sw.js")
     assert r.status_code == 200
     body = r.data.decode("utf-8")
-    assert "/student/timetable" in body
+    assert "/student/" not in body
     assert "/media/" in body
     assert "/api/" in body
 

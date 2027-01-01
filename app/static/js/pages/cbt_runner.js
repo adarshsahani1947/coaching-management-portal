@@ -992,8 +992,17 @@
 
   document.addEventListener('keydown', function (ev) {
     if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA' || ev.target.tagName === 'SELECT')) return;
-    if (ev.key === 'ArrowRight') navigateTo(curIdx + 1);
-    else if (ev.key === 'ArrowLeft') navigateTo(curIdx - 1);
+    if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
+      var step = ev.key === 'ArrowRight' ? 1 : -1;
+      var target = curIdx + step;
+      while (target >= 0 && target < QUESTIONS.length) {
+        if (typeof isSecSubmitted !== 'function' || !isSecSubmitted(QUESTIONS[target].section_id)) {
+          navigateTo(target);
+          break;
+        }
+        target += step;
+      }
+    }
   });
 
   // Boot

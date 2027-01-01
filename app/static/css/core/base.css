@@ -56,10 +56,11 @@ html[data-theme="dark"] select optgroup {
   color: #f1f5f9;
 }
 
-/* Readable high-contrast disabled buttons (especially OTP & submit gates) */
-button:disabled,
-.as-btn:disabled,
-.cmp-btn:disabled {
+/* Readable high-contrast disabled primary/submit buttons (especially OTP & submit gates) */
+.as-btn-primary:disabled,
+.cmp-btn-primary:disabled,
+.as-btn-otp-locked:disabled,
+button[type="submit"]:disabled {
   background-color: #e2e8f0 !important;
   color: #334155 !important;
   border-color: #cbd5e1 !important;
@@ -67,9 +68,10 @@ button:disabled,
   cursor: not-allowed !important;
   box-shadow: none !important;
 }
-html[data-theme="dark"] button:disabled,
-html[data-theme="dark"] .as-btn:disabled,
-html[data-theme="dark"] .cmp-btn:disabled {
+html[data-theme="dark"] .as-btn-primary:disabled,
+html[data-theme="dark"] .cmp-btn-primary:disabled,
+html[data-theme="dark"] .as-btn-otp-locked:disabled,
+html[data-theme="dark"] button[type="submit"]:disabled {
   background-color: #1e293b !important;
   color: #94a3b8 !important;
   border-color: #334155 !important;
@@ -124,6 +126,24 @@ html[data-theme="dark"] .cmp-btn:disabled {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+.cmp-skip-link {
+  position: fixed;
+  top: -100px;
+  left: 12px;
+  z-index: 2000;
+  background: var(--primary);
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  font-weight: 700;
+  box-shadow: var(--shadow-dropdown);
+  transition: top var(--transition-fast);
+}
+.cmp-skip-link:focus {
+  top: 12px;
+  color: #fff;
 }
 
 .maint-banner, .as-maint-bar {

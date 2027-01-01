@@ -63,6 +63,19 @@ from app.services.portal_helpers import (
 
 developer_bp = Blueprint("developer", __name__)
 
+_DEV_ALLOWED_TABLES = {
+    "schema_migrations",
+    "feature_flags",
+    "system_meta",
+    "academic_classes",
+    "academic_batches",
+    "subjects_catalog",
+    "coaching_centres",
+    "branches",
+    "privacy_policy_versions",
+    "retention_policies",
+}
+
 _DEV_BLOCKED_TABLES = {
     "fees",
     "teacher_payments",
@@ -87,6 +100,16 @@ _DEV_BLOCKED_TABLES = {
     "data_breach_incidents",
     "emergency_access_grants",
     "guest_exam_sessions",
+    "institute_settings",
+    "admission_enquiries",
+    "fee_reversals",
+    "cash_register_shifts",
+    "payment_webhook_events",
+    "student_marks",
+    "attendance",
+    "teacher_attendance",
+    "marks_audit_log",
+    "audit_events",
 }
 
 _REDACTED_COLS = {
@@ -264,7 +287,7 @@ def _run_safe_readonly_sql(
     if blocked_norm:
         for tbl_match in _SQL_TABLE_REF_RE.findall(q):
             tbl_name = tbl_match.strip('"`[]').lower()
-            if tbl_name in blocked_norm:
+            if tbl_name in blocked_norm or (first_word == "SELECT" and tbl_name not in _DEV_ALLOWED_TABLES and tbl_name in SCHEMA_TABLES):
                 return {"ok": False, "error": f"Access to sensitive table '{tbl_name}' is blocked in Developer SQL Explorer."}
 
     raw_conn = getattr(conn, "_conn", conn)
@@ -273,7 +296,7 @@ def _run_safe_readonly_sql(
         if action_code == sqlite3.SQLITE_READ:
             tbl = str(arg1 or "").lower()
             col = str(arg2 or "").lower()
-            if tbl in blocked_norm:
+            if tbl in blocked_norm or (tbl and tbl not in _DEV_ALLOWED_TABLES):
                 return sqlite3.SQLITE_DENY
             if col in _REDACTED_COLS:
                 return sqlite3.SQLITE_IGNORE
@@ -393,6 +416,8 @@ def developer_login() -> Any:
         try:
             dev = conn.execute("SELECT * FROM developers WHERE LOWER(TRIM(username)) = LOWER(?)", (username,)).fetchone()
             if dev and verify_password(dev["password_hash"], password):
+                if str(dev["status"] if "status" in dev.keys() and dev["status"] is not None else "Active") != "Active":
+                    return render_template("developer/login.html", error="This Developer account is disabled or suspended."), 403
                 if is_mfa_enabled("developer", int(dev["id"]), conn=conn):
                     if not mfa_code or not verify_mfa_challenge("developer", int(dev["id"]), mfa_code):
                         record_bruteforce_failure("dev_login", username)
@@ -505,11 +530,43 @@ def developer_console() -> Any:
         except (ImportError, OSError, ValueError):
             pass
 
+    dev_mfa_setup_data: Dict[str, Any] | None = None
+    dev_recovery_codes: List[str] | None = None
     conn = get_db_connection()
     try:
         if request.method == "POST":
             action = (request.form.get("action") or "").strip()
             now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+
+            if action == "dev_mfa_start":
+                from app.core.authentication.mfa import begin_mfa_enrollment
+                dev_mfa_setup_data = begin_mfa_enrollment("developer", did, account_name=dev_user)
+                record_audit_event("developer_mfa_enroll_started", actor_role="developer", actor_id=did, actor_name=dev_user, summary="Started Developer TOTP MFA enrollment.")
+            elif action == "dev_mfa_confirm":
+                from app.core.authentication.mfa import confirm_mfa_enrollment
+                code = (request.form.get("totp_code") or "").strip()
+                ok, codes, msg = confirm_mfa_enrollment("developer", did, code)
+                if ok:
+                    dev_recovery_codes = codes
+                    record_audit_event("developer_mfa_enabled", actor_role="developer", actor_id=did, actor_name=dev_user, summary="Enabled Developer TOTP MFA.")
+                    flash("Developer TOTP MFA enabled! Save your recovery codes now.", "success")
+                else:
+                    flash(msg, "danger")
+            elif action == "dev_mfa_disable":
+                from app.core.authentication.mfa import disable_mfa
+                cur_pw = (request.form.get("current_password") or "").strip()
+                totp_code = (request.form.get("totp_code") or "").strip()
+                drow = conn.execute("SELECT password_hash FROM developers WHERE id = ?", (did,)).fetchone()
+                pw_ok = bool(drow and cur_pw and verify_password(drow["password_hash"], cur_pw))
+                mfa_on = is_mfa_enabled("developer", did, conn=conn)
+                totp_ok = (not mfa_on) or bool(totp_code and verify_mfa_challenge("developer", did, totp_code))
+                if not (pw_ok and totp_ok):
+                    flash("Enter BOTH your current password and a valid 6-digit authenticator/recovery code to disable Developer MFA.", "danger")
+                else:
+                    disable_mfa("developer", did)
+                    record_audit_event("developer_mfa_disabled", actor_role="developer", actor_id=did, actor_name=dev_user, summary="Disabled Developer TOTP MFA.")
+                    flash("Developer MFA disabled.", "warning")
+                return redirect(url_for("developer.developer_console"))
 
             if action == "open_principal_bridge":
                 import secrets as _sec
@@ -741,7 +798,7 @@ def developer_console() -> Any:
         browse_page = max(1, request.args.get("browse_page", 1, type=int) or 1)
         browse_data: Dict[str, Any] | None = None
         browse_blocked = ""
-        if browse_table and browse_table.lower() in _DEV_BLOCKED_TABLES:
+        if browse_table and browse_table.lower() not in _DEV_ALLOWED_TABLES:
             browse_blocked = browse_table
         elif browse_table and browse_table in SCHEMA_TABLES:
             total_b = int(conn.execute(f"SELECT COUNT(*) FROM {browse_table}").fetchone()[0])  # nosec B608
@@ -773,7 +830,13 @@ def developer_console() -> Any:
             }
 
         # Strip password_hash, active_session_token, and internal secrets before passing dev dict to template
-        dev_raw = dict(conn.execute("SELECT id, username, full_name, email, phone, status, last_login, created_at, updated_at FROM developers WHERE id = ?", (did,)).fetchone())
+        drow_cur = conn.execute("SELECT id, username, full_name, email, phone, status, last_login, created_at, updated_at FROM developers WHERE id = ?", (did,)).fetchone()
+        if not drow_cur:
+            clear_web_role_session("developer")
+            flash("Developer account not found.", "warning")
+            return redirect(url_for("developer.developer_login"))
+        dev_raw = dict(drow_cur)
+        dev_mfa_enabled = is_mfa_enabled("developer", did, conn=conn)
         dev = {k: v for k, v in dev_raw.items() if k not in _REDACTED_COLS and not k.endswith("_enc")}
         all_devs = [dict(r) for r in conn.execute("SELECT id, username, full_name, email, status, last_login, created_at FROM developers ORDER BY id ASC").fetchall()]
         table_counts: Dict[str, int] = {}
@@ -783,10 +846,8 @@ def developer_console() -> Any:
             except sqlite3.Error:
                 table_counts[tbl] = 0
         settings = get_all_settings(conn)
-        rate_locks = [
-            dict(r)
-            for r in conn.execute("SELECT * FROM auth_rate_limits ORDER BY updated_at DESC LIMIT 30").fetchall()
-        ]
+        active_rate_lock_cnt = int(conn.execute("SELECT COUNT(*) FROM auth_rate_limits").fetchone()[0])
+        rate_locks = []
         security_audit = _build_security_audit(conn)
     finally:
         conn.close()
@@ -829,6 +890,11 @@ def developer_console() -> Any:
         recent_errors=recent_errors,
         cache_stats=get_search_cache_stats(),
         rate_locks=rate_locks,
+        active_rate_lock_cnt=active_rate_lock_cnt,
+        dev_mfa_enabled=dev_mfa_enabled,
+        dev_mfa_setup_data=dev_mfa_setup_data,
+        dev_recovery_codes=dev_recovery_codes,
+        allowed_tables=sorted(_DEV_ALLOWED_TABLES),
         security_audit=security_audit,
         masked_config=masked_config,
         browse_data=browse_data,

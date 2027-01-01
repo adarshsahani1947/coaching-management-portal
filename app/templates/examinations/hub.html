@@ -76,7 +76,7 @@
           <td><span class="as-badge">{{ e.status }}</span></td>
           <td style="display:flex;gap:6px;flex-wrap:wrap;">
             <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('exams_hub.paper_preview', exam_id=e.id) }}">Preview</a>
-            <a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=e.id, lang='both', cols='auto') }}">PDF</a>
+            <a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="{{ url_for('exams_hub.paper_pdf', exam_id=e.id, lang='both', cols='auto') }}" rel="noopener noreferrer">PDF</a>
             <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('exams_hub.export_json', exam_id=e.id) }}">JSON</a>
           </td>
         </tr>

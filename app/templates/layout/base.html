@@ -8,6 +8,14 @@
   data-as-sidebar="{{ as_appearance.theme_sidebar_state if as_appearance is defined else 'expanded' }}"
   data-allow-user-theme="{{ '1' if (as_appearance is defined and as_appearance.theme_allow_user_override == '1') else '0' }}"
 >
+{% set ep = request.endpoint or '' %}
+{% set effective_nav_role = 'developer' if (session.get('developer_logged_in') and ep.startswith('developer.')) else active_role %}
+{% set show_app_shell = (is_logged_in and ep not in ('public.portal_home', 'developer.developer_login', 'student.student_register_step1', 'student.student_register_step2', 'student.student_register_complete', 'teacher.teacher_self_register', 'public.mfa_verify')) %}
+{% set is_cbt_page = ep.startswith(('mocktest.', 'exams_hub.')) or ep in ('productivity.cbt_insights', 'productivity.student_mistakes') %}
+{% set is_auth_page = (not show_app_shell) or ep.startswith('public.') or ep == 'developer.developer_login' %}
+{% set needs_charts = ep in ('admin.admin_dashboard', 'teacher.teacher_dashboard', 'student.student_dashboard', 'productivity.cbt_insights', 'productivity.student_progress_card', 'mocktest.result_view', 'developer.developer_console') %}
+{% set needs_address = ep in ('admin.admin_student_form', 'admin.admin_faculty', 'admin.admin_profile', 'admin.admin_admissions', 'teacher.teacher_student_enroll', 'teacher.teacher_profile', 'student.student_register_step1', 'student.student_register_step2', 'student.student_profile', 'public.teacher_self_register', 'setup.admin_setup_wizard', 'setup.public_setup_wizard') %}
+{% set needs_translit = (lang == 'hi') or needs_address %}
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -20,8 +28,8 @@
   <link rel="stylesheet" href="{{ static_v('css/core/base.css') }}" />
   <link rel="stylesheet" href="{{ static_v('css/core/layout.css') }}" />
   <link rel="stylesheet" href="{{ static_v('css/components/ui.css') }}" />
-  <link rel="stylesheet" href="{{ static_v('css/pages/auth.css') }}" />
-  <link rel="stylesheet" href="{{ static_v('css/pages/cbt.css') }}" />
+  {% if is_auth_page %}<link rel="stylesheet" href="{{ static_v('css/pages/auth.css') }}" />{% endif %}
+  {% if is_cbt_page %}<link rel="stylesheet" href="{{ static_v('css/pages/cbt.css') }}" />{% endif %}
   <link rel="stylesheet" href="{{ static_v('css/core/print.css') }}" media="print" />
   {% if as_appearance is defined and as_appearance.tokens %}
   {% set _tk = as_appearance.tokens %}
@@ -70,9 +78,6 @@
   {% endif %}
   {% block extra_head %}{% endblock %}
 </head>
-{% set ep = request.endpoint or '' %}
-{% set effective_nav_role = 'developer' if (session.get('developer_logged_in') and ep.startswith('developer.')) else active_role %}
-{% set show_app_shell = (is_logged_in and ep not in ('public.portal_home', 'developer.developer_login', 'student.student_register_step1', 'student.student_register_step2', 'student.student_register_complete', 'teacher.teacher_self_register', 'public.mfa_verify')) %}
 <body
   data-is-logged-in="{{ '1' if show_app_shell else '0' }}"
   data-active-role="{{ effective_nav_role or '' }}"
@@ -82,6 +87,7 @@
   data-logout-url="{{ url_for('public.logout', role=effective_nav_role, reason='timeout') if effective_nav_role else url_for('public.logout', reason='timeout') }}"
   data-login-url="{{ url_for('public.portal_home') }}"
 >
+  <a href="#mainContent" class="cmp-skip-link as-no-print">Skip to main content</a>
   {% if maintenance_mode %}
   <div class="as-alert as-alert-warning as-no-print" style="margin:0;border-radius:0;border-left:0;border-right:0;justify-content:center;">
     🛠️ <strong>Maintenance Notice:</strong> {{ maintenance_message or 'Scheduled system maintenance is in progress.' }}
@@ -116,7 +122,7 @@
       <a href="{{ url_for('public.portal_home') }}" class="cmp-public-brand">
         <span class="cmp-brand-badge" style="width:36px;height:36px;">
           {% if cfg.LOGO_PATH %}
-            <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.remove();" />
+            <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" data-remove-on-error="1" />
           {% else %}
             {{ (cfg.INSTITUTE_NAME or 'C')[:1]|upper }}
           {% endif %}
@@ -224,7 +230,7 @@
     <div class="cmp-modal-box" role="dialog" aria-modal="true" aria-labelledby="asAboutTitle">
       <button type="button" class="cmp-modal-close" data-close-modal="asAboutInstituteModal">✕ Close</button>
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;padding-right:70px;">
-        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:52px;height:52px;border-radius:14px;object-fit:cover;border:1px solid var(--border-subtle);" onerror="this.style.display='none'" />
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:52px;height:52px;border-radius:14px;object-fit:cover;border:1px solid var(--border-subtle);" data-hide-on-error="1" />
         <div>
           <h2 id="asAboutTitle" style="margin:0;font-size:1.18rem;">{{ cfg.INSTITUTE_FULL_NAME }}</h2>
           <div style="font-size:0.84rem;font-weight:700;color:var(--primary);">{{ cfg.INSTITUTE_TAGLINE }}</div>
@@ -245,13 +251,15 @@
   </div>
 
   <script src="{{ static_v('js/core/app.js') }}"></script>
-  <script src="{{ static_v('js/core/hi_transliterate.js') }}"></script>
+  {% if needs_translit %}<script src="{{ static_v('js/core/hi_transliterate.js') }}"></script>{% endif %}
+  {% if lang == 'hi' %}
   <script src="{{ static_v('js/core/i18n_hi.js') }}"></script>
+  {% endif %}
   {% if show_app_shell %}
   <script src="{{ static_v('js/core/sidebar.js') }}"></script>
   {% endif %}
-  <script src="{{ static_v('js/components/charts.js') }}"></script>
-  <script src="{{ static_v('js/address.js') }}"></script>
+  {% if needs_charts %}<script src="{{ static_v('js/components/charts.js') }}"></script>{% endif %}
+  {% if needs_address %}<script src="{{ static_v('js/address.js') }}"></script>{% endif %}
   {% block extra_js %}{% endblock %}
 
   {% if show_app_shell and feature_flags.get('ai_assistant', True) and active_role in ('student', 'teacher', 'admin', 'developer') and ep not in ('mocktest.take_test_view', 'public.portal_home') %}

@@ -48,7 +48,7 @@
       <div class="lp-hero-top">
         <div class="lp-logo">
           {% if cfg.LOGO_PATH %}
-            <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.remove();" />
+            <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" data-remove-on-error="1" />
           {% else %}
             {{ (cfg.INSTITUTE_NAME or 'C')[:1]|upper }}
           {% endif %}
@@ -140,7 +140,7 @@
           <label for="loginPassword">{% if lang == 'hi' %}पासवर्ड{% else %}Password{% endif %}</label>
           <div class="as-pw-wrap">
             <input id="loginPassword" name="password" type="password" class="cmp-input" required autocomplete="current-password" placeholder="{% if lang == 'hi' %}अपना पासवर्ड दर्ज करें{% else %}Enter your password{% endif %}" />
-            <button type="button" class="as-pw-eye" onclick="CMPUI.togglePassword('loginPassword', this)" aria-label="Toggle password visibility">👁</button>
+            <button type="button" class="as-pw-eye" data-toggle-pw="loginPassword" aria-label="Toggle password visibility" aria-label="Toggle password visibility">👁</button>
           </div>
         </div>
 

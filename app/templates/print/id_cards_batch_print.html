@@ -382,7 +382,7 @@
       <div class="as-id-mini">
         <div class="as-id-mini-head">
           <div style="display:flex;align-items:center;gap:1.5mm;min-width:0;">
-            <img class="as-id-logo" src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.style.display='none'" />
+            <img class="as-id-logo" src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" data-hide-on-error="1" />
             <div style="overflow:hidden;min-width:0;">
               <div style="font-size:1.12em;font-weight:900;line-height:1.08;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ cfg.INSTITUTE_NAME }}</div>
               <div style="font-size:0.78em;color:#e0f2fe;line-height:1.08;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ (cfg.INSTITUTE_TAGLINE or '')[:38] }}</div>

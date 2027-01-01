@@ -112,7 +112,7 @@ def api_list_students() -> Any:
 
 
 @api_v1_ext_bp.route("/teachers")
-@roles_required("admin", "developer")
+@roles_required("admin")
 def api_list_teachers() -> Any:
     if is_rate_limited("api_v1_teachers", max_attempts=120, window_sec=60):
         return jsonify({"ok": False, "error": "Rate limit exceeded."}), 429

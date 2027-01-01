@@ -1,30 +1,110 @@
 {% extends "layout/base.html" %}
 {% block title %}Bus / Transport Service — {{ cfg.INSTITUTE_NAME }}{% endblock %}
 {% block content %}
-<div class="as-page-head"><div><h1>🚌 Transport &amp; Bus Routes</h1></div></div>
+<div class="as-page-head"><div><h1>🚌 Transport &amp; Bus Routes</h1><p class="as-page-sub">Add, edit, or remove routes and assign active students with optional fee overrides.</p></div></div>
+
 <form method="POST" class="as-card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="add_route" />
   <h2>Add Transport Route</h2>
   <div class="as-form-grid">
-    <div class="as-field"><label>Route Name *</label><input name="route_name" required placeholder="Route 1 — North Sector" /></div>
-    <div class="as-field"><label>Vehicle Number</label><input name="bus_number" placeholder="BR-01-XX-0001" /></div>
-    <div class="as-field"><label>Driver Name</label><input name="driver_name" /></div>
-    <div class="as-field"><label>Driver Phone</label><input name="driver_phone" /></div>
-    <div class="as-field"><label>Monthly Fee ({{ currency_symbol }})</label><input name="monthly_fee" type="number" step="0.01" value="0" /></div>
-    <div class="as-field"><label>Stops (comma separated)</label><input name="stops" /></div>
+    <div class="as-field"><label for="trRouteName">Route Name *</label><input id="trRouteName" name="route_name" required placeholder="Route 1 — North Sector" /></div>
+    <div class="as-field"><label for="trBusNum">Vehicle Number</label><input id="trBusNum" name="bus_number" placeholder="BR-01-XX-0001" /></div>
+    <div class="as-field"><label for="trDriverName">Driver Name</label><input id="trDriverName" name="driver_name" /></div>
+    <div class="as-field"><label for="trDriverPhone">Driver Phone</label><input id="trDriverPhone" name="driver_phone" /></div>
+    <div class="as-field"><label for="trMonthlyFee">Monthly Fee ({{ currency_symbol }})</label><input id="trMonthlyFee" name="monthly_fee" type="number" step="0.01" value="0" /></div>
+    <div class="as-field"><label for="trStops">Stops (comma separated)</label><input id="trStops" name="stops" /></div>
+    <div class="as-field"><label for="trMorning">Morning Time</label><input id="trMorning" name="morning_time" placeholder="07:30 AM" /></div>
+    <div class="as-field"><label for="trAfternoon">Afternoon Time</label><input id="trAfternoon" name="afternoon_time" placeholder="02:00 PM" /></div>
   </div>
   <button type="submit" class="as-btn as-btn-primary" style="margin-top:8px;">➕ Add Route</button>
 </form>
+
+<form method="POST" class="as-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="action" value="assign_student" />
+  <h2>Assign Student to Bus Route</h2>
+  <div class="as-form-grid">
+    <div class="as-field">
+      <label for="trAssignStu">Active Student *</label>
+      <select id="trAssignStu" name="student_id" required>
+        <option value="">-- Select Student --</option>
+        {% for s in students %}
+        <option value="{{ s.id }}">{{ s.name }} (#{{ s.admission_number }} · {{ s.school_class }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label for="trAssignRoute">Route (select None to remove)</label>
+      <select id="trAssignRoute" name="route_id">
+        <option value="">-- Remove from Transport --</option>
+        {% for r in routes %}
+        <option value="{{ r.id }}">{{ r.route_name }} ({{ currency_symbol }}{{ "%.0f"|format(r.monthly_fee) }}/mo)</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="as-field"><label for="trAssignStop">Boarding Stop</label><input id="trAssignStop" name="bus_stop" placeholder="e.g. Main Chowk" /></div>
+    <div class="as-field"><label for="trAssignFee">Fee Override ({{ currency_symbol }}, optional)</label><input id="trAssignFee" name="bus_monthly_fee" type="number" step="0.01" placeholder="Default route fee" /></div>
+  </div>
+  <button type="submit" class="as-btn as-btn-secondary" style="margin-top:8px;">✅ Save Student Assignment</button>
+</form>
+
 <div class="as-card">
-  <table class="as-table">
-    <thead><tr><th>Route</th><th>Vehicle</th><th>Driver</th><th>Fee</th><th>Stops</th></tr></thead>
-    <tbody>
-      {% for r in routes %}
-      <tr><td><strong>{{ r.route_name }}</strong></td><td>{{ r.bus_number }}</td><td>{{ r.driver_name }} ({{ r.driver_phone }})</td><td>{{ currency_symbol }}{{ "%.2f"|format(r.monthly_fee) }}</td><td>{{ r.stops }}</td></tr>
-      {% else %}
-      <tr><td colspan="5" style="color:var(--as-muted);">No transport routes configured.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <h2>Configured Routes ({{ routes|length }})</h2>
+  <div class="as-table-wrap">
+    <table class="as-table">
+      <thead><tr><th>Route</th><th>Vehicle</th><th>Driver</th><th>Fee</th><th>Riders</th><th>Stops</th><th>Actions</th></tr></thead>
+      <tbody>
+        {% for r in routes %}
+        <tr>
+          <td><strong>{{ r.route_name }}</strong></td>
+          <td>{{ r.bus_number or '—' }}</td>
+          <td>{{ r.driver_name or '—' }}{% if r.driver_phone %} ({{ r.driver_phone }}){% endif %}</td>
+          <td>{{ currency_symbol }}{{ "%.2f"|format(r.monthly_fee) }}</td>
+          <td><span class="as-badge as-badge-info">{{ r.rider_count or 0 }}</span></td>
+          <td>{{ r.stops or '—' }}</td>
+          <td>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="as-btn as-btn-outline as-btn-sm" data-open-modal="trEditModal{{ r.id }}">✏️ Edit</button>
+              <form method="POST" style="display:inline;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                <input type="hidden" name="action" value="delete_route" />
+                <input type="hidden" name="route_id" value="{{ r.id }}" />
+                <button type="submit" class="as-btn as-btn-danger as-btn-sm" data-confirm="Delete route '{{ r.route_name }}' and unassign its riders?">🗑️ Delete</button>
+              </form>
+            </div>
+            <div id="trEditModal{{ r.id }}" class="cmp-modal-backdrop" aria-hidden="true">
+              <div class="cmp-modal-box" role="dialog" aria-modal="true" style="max-width:600px;">
+                <button type="button" class="cmp-modal-close" data-close-modal="trEditModal{{ r.id }}">✕ Close</button>
+                <h3>Edit Route: {{ r.route_name }}</h3>
+                <form method="POST">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                  <input type="hidden" name="action" value="edit_route" />
+                  <input type="hidden" name="route_id" value="{{ r.id }}" />
+                  <div class="as-form-grid">
+                    <div class="as-field"><label for="erName{{ r.id }}">Route Name *</label><input id="erName{{ r.id }}" name="route_name" required value="{{ r.route_name }}" /></div>
+                    <div class="as-field"><label for="erBus{{ r.id }}">Vehicle Number</label><input id="erBus{{ r.id }}" name="bus_number" value="{{ r.bus_number or '' }}" /></div>
+                    <div class="as-field"><label for="erDrv{{ r.id }}">Driver Name</label><input id="erDrv{{ r.id }}" name="driver_name" value="{{ r.driver_name or '' }}" /></div>
+                    <div class="as-field"><label for="erPh{{ r.id }}">Driver Phone</label><input id="erPh{{ r.id }}" name="driver_phone" value="{{ r.driver_phone or '' }}" /></div>
+                    <div class="as-field"><label for="erFee{{ r.id }}">Monthly Fee</label><input id="erFee{{ r.id }}" name="monthly_fee" type="number" step="0.01" value="{{ r.monthly_fee or 0 }}" /></div>
+                    <div class="as-field"><label for="erSt{{ r.id }}">Stops</label><input id="erSt{{ r.id }}" name="stops" value="{{ r.stops or '' }}" /></div>
+                    <div class="as-field"><label for="erMt{{ r.id }}">Morning Time</label><input id="erMt{{ r.id }}" name="morning_time" value="{{ r.morning_time or '' }}" /></div>
+                    <div class="as-field"><label for="erAt{{ r.id }}">Afternoon Time</label><input id="erAt{{ r.id }}" name="afternoon_time" value="{{ r.afternoon_time or '' }}" /></div>
+                  </div>
+                  <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+                    <button type="button" class="as-btn as-btn-outline as-btn-sm" data-close-modal="trEditModal{{ r.id }}">Cancel</button>
+                    <button type="submit" class="as-btn as-btn-primary as-btn-sm">💾 Save Changes</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" style="color:var(--as-muted);">No transport routes configured.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
 {% endblock %}

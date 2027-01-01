@@ -23,9 +23,9 @@
       {% set cur = latest_consents.get(pkey) %}
       {% set status = cur.status if cur else 'not_set' %}
       <tr>
-        <td><strong>{{ plabel }}</strong><br><small class="as-page-sub"><code>{{ pkey }}</code></small></td>
-        <td><code>{{ pbasis }}</code></td>
-        <td><span class="as-badge {{ 'as-badge-success' if status == 'granted' else ('as-badge-warning' if status == 'withdrawn' else 'as-badge-info') }}">{{ status|title }}</span></td>
+        <td><strong>{{ plabel }}</strong></td>
+        <td>{{ pbasis|replace('_', ' ')|title }}</td>
+        <td><span class="as-badge {{ 'as-badge-success' if status == 'granted' else ('as-badge-warning' if status == 'withdrawn' else 'as-badge-info') }}">{{ status|replace('_', ' ')|title }}</span></td>
         <td>
           <form method="POST" style="display:inline-flex;gap:6px;">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />

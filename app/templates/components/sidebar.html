@@ -1,23 +1,33 @@
 {# Vibrant Electric Indigo Customizable Sidebar (`components/sidebar.html`) #}
 {% macro nav_item(id, href, icon, label, is_active=false) %}
-<a class="cmp-nav-item cmp-nav-item-src {{ 'is-active' if is_active else '' }}"
-   href="{{ href }}" data-nav-id="{{ id }}" data-tooltip="{{ label }}" title="{{ label }}">
-  <span class="cmp-nav-icon" aria-hidden="true">{{ icon }}</span>
-  <span class="cmp-nav-label">{{ label }}</span>
-  <button type="button" class="cmp-nav-pin-btn" aria-label="Pin {{ label }}" title="Pin item">☆</button>
-</a>
+<div class="cmp-nav-row cmp-nav-item-src {{ 'is-active' if is_active else '' }}" data-nav-id="{{ id }}" data-tooltip="{{ label }}">
+  <a class="cmp-nav-item {{ 'is-active' if is_active else '' }}"
+     href="{{ href }}" data-nav-id="{{ id }}" data-tooltip="{{ label }}" title="{{ label }}">
+    <span class="cmp-nav-icon" aria-hidden="true">{{ icon }}</span>
+    <span class="cmp-nav-label">{{ label }}</span>
+  </a>
+  <button type="button" class="cmp-nav-pin-btn" data-pin-nav-id="{{ id }}" aria-label="Pin {{ label }}" title="Pin item">☆</button>
+</div>
 {% endmacro %}
 
+{% set brand_home = (
+  url_for('admin.admin_dashboard') if effective_nav_role == 'admin'
+  else url_for('teacher.teacher_dashboard') if effective_nav_role == 'teacher'
+  else url_for('student.student_dashboard') if effective_nav_role == 'student'
+  else url_for('developer.developer_console') if effective_nav_role == 'developer'
+  else url_for('student.application_status') if effective_nav_role == 'pending_student'
+  else url_for('public.portal_home')
+) %}
 <aside class="cmp-sidebar as-no-print" id="cmpSidebar" aria-label="Primary Navigation">
   <div class="cmp-sidebar-brand">
-    <a href="{{ url_for('public.portal_home') }}" class="cmp-brand-badge" aria-label="{{ cfg.INSTITUTE_NAME }}">
+    <a href="{{ brand_home }}" class="cmp-brand-badge" aria-label="{{ cfg.INSTITUTE_NAME }}">
       {% if cfg.LOGO_PATH %}
-        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" onerror="this.remove();" />
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" data-remove-on-error="1" />
       {% else %}
         {{ (cfg.INSTITUTE_NAME or 'C')[:1]|upper }}
       {% endif %}
     </a>
-    <a href="{{ url_for('public.portal_home') }}" class="cmp-brand-box" title="{{ cfg.INSTITUTE_FULL_NAME }}">
+    <a href="{{ brand_home }}" class="cmp-brand-box" title="{{ cfg.INSTITUTE_FULL_NAME }}">
       {{ cfg.INSTITUTE_NAME }}
     </a>
   </div>
@@ -117,7 +127,9 @@
         <div class="cmp-nav-group-items">
           {{ nav_item('adm_setup', url_for('setup.admin_setup_wizard'), '🧙', 'Setup Wizard', ep == 'setup.admin_setup_wizard') }}
           {{ nav_item('adm_cc', url_for('control_center.admin_control_center'), '🎛️', 'Control Center', ep == 'control_center.admin_control_center') }}
-          {{ nav_item('adm_centres', url_for('tenants.manage_centres'), '🏢', 'Centres', ep == 'tenants.manage_centres') }}
+          {% if feature_flags.get('multi_centre_switching', False) %}
+            {{ nav_item('adm_centres', url_for('tenants.manage_centres'), '🏢', 'Centres', ep == 'tenants.manage_centres') }}
+          {% endif %}
           {{ nav_item('adm_mods', url_for('admin.admin_modules'), '⚙️', 'Modules', ep == 'admin.admin_modules') }}
           {{ nav_item('adm_acad', url_for('productivity.academic_structure'), '🏫', 'Classes & Batches', ep == 'productivity.academic_structure') }}
           {{ nav_item('adm_diag', url_for('productivity.system_diagnostics'), '🩺', 'Diagnostics', ep == 'productivity.system_diagnostics') }}
@@ -143,7 +155,9 @@
           {{ nav_item('tch_hw', url_for('upgrades.teacher_homework'), '📚', 'Homework', ep == 'upgrades.teacher_homework') }}
           {{ nav_item('tch_doubts', url_for('upgrades.teacher_doubts'), '💬', 'Doubt Queue', ep == 'upgrades.teacher_doubts') }}
           {{ nav_item('tch_docs', url_for('teacher.teacher_documents'), '🗂️', 'Student Documents', ep == 'teacher.teacher_documents') }}
-          {{ nav_item('tch_mats', url_for('productivity.teacher_study_materials'), '📘', 'Study Materials', ep == 'productivity.teacher_study_materials') }}
+          {% if teacher_is_class_teacher %}
+            {{ nav_item('tch_mats', url_for('productivity.teacher_study_materials'), '📘', 'Study Materials', ep == 'productivity.teacher_study_materials') }}
+          {% endif %}
           {% if modules.module_fees %}
             {{ nav_item('tch_fees', url_for('teacher.teacher_fees'), '💳', 'Fees & Receipts', ep == 'teacher.teacher_fees') }}
           {% endif %}
@@ -240,7 +254,7 @@
       <a class="cmp-sidebar-cta-btn" href="{{ url_for('student.application_status') }}">Status</a>
     {% elif effective_nav_role == 'developer' %}
       <span class="cmp-sidebar-cta-title" title="Inspect database diagnostics &amp; runtime telemetry.">🩺 Health</span>
-      <a class="cmp-sidebar-cta-btn" href="/readyz" target="_blank">/readyz</a>
+      <a class="cmp-sidebar-cta-btn" href="/readyz" target="_blank" rel="noopener noreferrer">/readyz</a>
     {% endif %}
   </div>
 

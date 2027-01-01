@@ -896,16 +896,18 @@ def create_error_report(
         if err_cat not in VALID_ERROR_CATEGORIES:
             err_cat = "question_error"
         with db_transaction(immediate=True) as conn:
-            # Resolve attempt_id/test_id from attempt_uid if supplied
+            # Resolve attempt_id/test_id from attempt_uid ONLY if owned by caller (or staff)
             if attempt_id is None and payload.get("attempt_uid"):
                 arow = conn.execute(
-                    "SELECT id, test_id FROM mock_test_attempts WHERE attempt_uid = ?",
+                    "SELECT id, test_id, user_role, user_id FROM mock_test_attempts WHERE attempt_uid = ?",
                     (str(payload["attempt_uid"]).strip(),),
                 ).fetchone()
                 if arow:
-                    attempt_id = int(arow["id"])
-                    if test_id is None:
-                        test_id = int(arow["test_id"])
+                    is_owner = (str(arow["user_role"]) == str(actor_role) and int(arow["user_id"]) == int(actor_id))
+                    if is_owner or actor_role in ("admin", "teacher"):
+                        attempt_id = int(arow["id"])
+                        if test_id is None:
+                            test_id = int(arow["test_id"])
             cur = conn.execute(
                 """
                 INSERT INTO question_reports (

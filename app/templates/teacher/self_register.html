@@ -15,15 +15,22 @@
       <input id="regTchrNameEn" name="full_name" required value="{{ form_data.get('full_name', '') }}" data-auto-hi-target="regTchrNameHi" placeholder="e.g., Manoj Kumar" />
     </div>
     <div class="as-field">
-      <label for="regTchrNameHi">पूरा नाम (हिन्दी — Auto, Editable) <button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;" data-auto-hi-refresh="regTchrNameEn:regTchrNameHi" title="Auto-translate from English">↻</button></label>
+      <label for="regTchrNameHi">पूरा नाम (हिन्दी — Auto, Editable) <button type="button" class="as-btn as-btn-outline as-btn-sm" style="padding:1px 6px;font-size:0.7rem;" data-auto-hi-refresh="regTchrNameEn:regTchrNameHi" title="Auto-translate from English" aria-label="Auto-transliterate to Hindi">↻</button></label>
       <input id="regTchrNameHi" name="full_name_hi" value="{{ form_data.get('full_name_hi', '') }}" placeholder="जैसे: मनोज कुमार" />
     </div>
     <div class="as-field"><label>Username *</label><input name="username" required value="{{ form_data.get('username', '') }}" /></div>
     <div class="as-field">
-      <label>Password (min 6 chars) *</label>
+      <label for="asRegTchrPw">Password (min 6 chars) *</label>
       <div class="as-pw-wrap">
-        <input id="asRegTchrPw" name="password" type="password" required />
-        <button type="button" class="as-pw-eye" onclick="ASUI.togglePassword('asRegTchrPw', this)">👁️</button>
+        <input id="asRegTchrPw" name="password" type="password" minlength="6" required />
+        <button type="button" class="as-pw-eye" data-toggle-pw="asRegTchrPw" aria-label="Toggle password visibility">👁️</button>
+      </div>
+    </div>
+    <div class="as-field">
+      <label for="asRegTchrPwConfirm">Confirm Password *</label>
+      <div class="as-pw-wrap">
+        <input id="asRegTchrPwConfirm" name="confirm_password" type="password" minlength="6" required />
+        <button type="button" class="as-pw-eye" data-toggle-pw="asRegTchrPwConfirm" aria-label="Toggle password visibility">👁️</button>
       </div>
     </div>
     <div class="as-field">
@@ -40,13 +47,14 @@
     <div class="as-field"><label>Qualification</label><input name="qualification" value="{{ form_data.get('qualification', '') }}" /></div>
   </div>
 
-  <!-- Live Contact OTP Verification (Always Active Input + Red-Locked Submit Until Verified) -->
+  <!-- Live Contact OTP Verification (Rendered only when require_reg_otp is enabled) -->
   {% set otp_required = settings.get('require_reg_otp') %}
+  {% if otp_required %}
   <div style="margin-top:12px;padding:12px 14px;background:var(--primary-soft);border:1.5px solid #bae6fd;border-radius:10px;">
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
       <div>
-        <strong style="font-size:0.86rem;color:#0c4a6e;">📱 Contact OTP Verification {% if otp_required %}<span class="as-badge as-badge-danger">Required</span>{% else %}<span class="as-badge as-badge-info">Active</span>{% endif %}</strong>
-        <span id="asTchrOtpStatus" style="margin-left:8px;font-size:0.8rem;color:var(--as-muted);">OTP field is active now &mdash; click Send OTP and verify your 6-digit code.</span>
+        <strong style="font-size:0.86rem;color:var(--text-primary);">📱 Contact OTP Verification <span class="as-badge as-badge-danger">Required</span></strong>
+        <span id="asTchrOtpStatus" style="margin-left:8px;font-size:0.8rem;color:var(--as-muted);">Click Send OTP and verify your 6-digit code.</span>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
         <button type="button" class="as-btn as-btn-outline as-btn-sm" id="asTchrSendOtpBtn">Send OTP</button>
@@ -55,6 +63,7 @@
       </div>
     </div>
   </div>
+  {% endif %}
 
   <h2 style="margin-top:16px;">Postal Address</h2>
   {% set addr_obj = form_data %}
@@ -76,7 +85,19 @@
 
 <script nonce="{{ csp_nonce }}">
 (function(){
-  const requireOtp = {{ 'true' if settings.get('require_reg_otp') else 'false' }};
+  const pw = document.getElementById("asRegTchrPw");
+  const pwc = document.getElementById("asRegTchrPwConfirm");
+  function checkPwMatch() {
+    if (!pw || !pwc) return;
+    pwc.setCustomValidity(pwc.value && pw.value !== pwc.value ? "Passwords do not match." : "");
+  }
+  if (pw && pwc) { pw.addEventListener("input", checkPwMatch); pwc.addEventListener("input", checkPwMatch); }
+})();
+</script>
+{% if otp_required %}
+<script nonce="{{ csp_nonce }}">
+(function(){
+  const requireOtp = true;
   let otpVerified = false;
   let otpLockActive = requireOtp;
   const sendBtn = document.getElementById("asTchrSendOtpBtn");
@@ -153,4 +174,5 @@
   });
 })();
 </script>
+{% endif %}
 {% endblock %}

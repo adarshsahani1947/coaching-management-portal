@@ -15,7 +15,7 @@
   var PREF_URL = '/api/ui/sidebar-prefs';
   var html = document.documentElement;
   var sidebar, roleKey, storageKey;
-  var prefs = { collapsed: true, pinnedExpanded: false, pinned: [], hidden: [], order: [], collapsedGroups: [] };
+  var prefs = { collapsed: false, pinnedExpanded: true, pinned: [], hidden: [], order: [], collapsedGroups: [] };
   var hasStoredLocal = false;
 
   function loadLocal() {
@@ -79,7 +79,7 @@
     var pinnedSection = document.getElementById('cmpPinnedSection');
     if (pinnedWrap) pinnedWrap.innerHTML = '';
 
-    var items = Array.prototype.slice.call(sidebar.querySelectorAll('.cmp-nav-item[data-nav-id]'));
+    var items = Array.prototype.slice.call(sidebar.querySelectorAll('.cmp-nav-row[data-nav-id]'));
     items.forEach(function (item) {
       var id = item.getAttribute('data-nav-id');
       var isHidden = prefs.hidden.indexOf(id) !== -1;
@@ -108,7 +108,7 @@
     // Ordering within each group
     if (prefs.order && prefs.order.length) {
       sidebar.querySelectorAll('.cmp-nav-group-items').forEach(function (container) {
-        var children = Array.prototype.slice.call(container.querySelectorAll('.cmp-nav-item[data-nav-id]'));
+        var children = Array.prototype.slice.call(container.querySelectorAll('.cmp-nav-row[data-nav-id]'));
         children.sort(function (a, b) {
           var ia = prefs.order.indexOf(a.getAttribute('data-nav-id'));
           var ib = prefs.order.indexOf(b.getAttribute('data-nav-id'));
@@ -132,7 +132,7 @@
 
   function initDragAndDrop() {
     var dragged = null;
-    sidebar.querySelectorAll('.cmp-nav-item[data-nav-id]').forEach(function (item) {
+    sidebar.querySelectorAll('.cmp-nav-row[data-nav-id]').forEach(function (item) {
       item.setAttribute('draggable', 'true');
       item.addEventListener('dragstart', function (ev) {
         dragged = item;
@@ -142,7 +142,7 @@
       item.addEventListener('dragend', function () {
         item.classList.remove('is-dragging');
         dragged = null;
-        prefs.order = Array.prototype.slice.call(sidebar.querySelectorAll('.cmp-nav-group-items .cmp-nav-item[data-nav-id]')).map(function (el) {
+        prefs.order = Array.prototype.slice.call(sidebar.querySelectorAll('.cmp-nav-group-items .cmp-nav-row[data-nav-id]')).map(function (el) {
           return el.getAttribute('data-nav-id');
         });
         savePrefs();
@@ -165,7 +165,7 @@
       var q = (search.value || '').trim().toLowerCase();
       sidebar.querySelectorAll('[data-nav-group]').forEach(function (grp) {
         var visibleInGrp = 0;
-        grp.querySelectorAll('.cmp-nav-item[data-nav-id]').forEach(function (item) {
+        grp.querySelectorAll('.cmp-nav-row[data-nav-id]').forEach(function (item) {
           var id = item.getAttribute('data-nav-id');
           if (prefs.hidden.indexOf(id) !== -1) { item.style.display = 'none'; return; }
           var text = (item.textContent || '').toLowerCase();
@@ -184,7 +184,7 @@
     var listEl = document.getElementById('cmpCustomizeNavList');
     if (!listEl || !sidebar) return;
     listEl.innerHTML = '';
-    sidebar.querySelectorAll('.cmp-nav-group-items .cmp-nav-item[data-nav-id]').forEach(function (item) {
+    sidebar.querySelectorAll('.cmp-nav-group-items .cmp-nav-row[data-nav-id]').forEach(function (item) {
       var id = item.getAttribute('data-nav-id');
       var label = (item.getAttribute('data-tooltip') || item.textContent || id).trim();
       var row = document.createElement('label');
@@ -225,7 +225,7 @@
   }
 
   function restoreDefaults() {
-    prefs = { collapsed: true, pinnedExpanded: false, pinned: [], hidden: [], order: [], collapsedGroups: [] };
+    prefs = { collapsed: false, pinnedExpanded: true, pinned: [], hidden: [], order: [], collapsedGroups: [] };
     try { localStorage.removeItem(storageKey); } catch (e) {}
     applyPrefsToDom();
     savePrefs();
@@ -244,8 +244,9 @@
       html.classList.remove('cmp-mobile-nav-open');
       html.classList.remove('cmp-sidebar-collapsed');
     } else if (!hasStoredLocal) {
-      prefs.collapsed = true;
-      prefs.pinnedExpanded = false;
+      var serverPrefCollapsed = (html.getAttribute('data-as-sidebar') || '').toLowerCase() === 'collapsed';
+      prefs.collapsed = serverPrefCollapsed;
+      prefs.pinnedExpanded = !serverPrefCollapsed;
     }
     applyPrefsToDom();
 
@@ -257,7 +258,11 @@
           if (d && d.ok && d.prefs && typeof d.prefs === 'object') {
             var serverHasCollapsed = Object.prototype.hasOwnProperty.call(d.prefs, 'collapsed');
             prefs = Object.assign(prefs, d.prefs);
-            if (!serverHasCollapsed && !hasStoredLocal) prefs.collapsed = true;
+            if (!serverHasCollapsed && !hasStoredLocal) {
+              var cfgCollapsed = (html.getAttribute('data-as-sidebar') || '').toLowerCase() === 'collapsed';
+              prefs.collapsed = cfgCollapsed;
+              prefs.pinnedExpanded = !cfgCollapsed;
+            }
             applyPrefsToDom();
           }
         }).catch(function () {});
@@ -325,8 +330,12 @@
       btn.addEventListener('click', function (ev) {
         ev.preventDefault();
         ev.stopPropagation();
-        var item = btn.closest('.cmp-nav-item[data-nav-id]');
-        if (item) togglePin(item.getAttribute('data-nav-id'));
+        var navId = btn.getAttribute('data-pin-nav-id');
+        if (!navId) {
+          var item = btn.closest('.cmp-nav-row[data-nav-id], .cmp-nav-item[data-nav-id]');
+          navId = item ? item.getAttribute('data-nav-id') : '';
+        }
+        if (navId) togglePin(navId);
       });
     });
 

@@ -12,7 +12,7 @@
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
     <a class="as-tab {{ 'is-active' if view_mode == 'daily' else '' }}" href="{{ url_for('admin.admin_attendance', view='daily', date=att_date, school_class=cls_filter, batch=batch_filter) }}">📅 Daily Register</a>
     <a class="as-tab {{ 'is-active' if view_mode == 'monthly' else '' }}" href="{{ url_for('admin.admin_attendance', view='monthly', year=rep_year, month=rep_month, school_class=cls_filter, batch=batch_filter) }}">📊 Monthly / Yearly Report</a>
-    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_attendance_pdf', date=att_date, school_class=cls_filter, batch=batch_filter) }}" target="_blank">📄 Daily Register PDF</a>
+    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_attendance_pdf', date=att_date, school_class=cls_filter, batch=batch_filter) }}" target="_blank" rel="noopener noreferrer">📄 Daily Register PDF</a>
   </div>
 </div>
 
@@ -80,6 +80,7 @@
       <option value="single">Single Page (Small Lists ≤22 Students)</option>
     </select>
     <button type="submit" class="as-btn as-btn-primary as-btn-sm">🖨️ Open Print Sheet</button>
+    <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_attendance_monthly_pdf', year=rep_year, month=rep_month, school_class=cls_filter, batch=batch_filter, q=search_q) }}" target="_blank" rel="noopener noreferrer">📄 Download Monthly PDF</a>
   </form>
 
   <div class="as-table-wrap">
@@ -109,8 +110,8 @@
           <td>{{ r.total }}</td>
           <td><strong>{{ r.pct }}%</strong></td>
           <td style="white-space:nowrap;">
-            <button type="button" class="as-btn as-btn-outline as-btn-sm" onclick="asToggleStudentMonthRow({{ r.id }})">📅 Expand {{ 'Year' if monthly_matrix.is_whole_year else 'Month' }}</button>
-            <a class="as-btn as-btn-secondary as-btn-sm" target="_blank" href="{{ url_for('admin.admin_attendance_monthly_print', year=rep_year, month=rep_month, student_id=r.id, mode='full', fit='single') }}">🖨️ Print</a>
+            <button type="button" class="as-btn as-btn-outline as-btn-sm" data-toggle-display="asStuMonthRow_{{ r.id }}" data-toggle-display-mode="table-row">📅 Expand {{ 'Year' if monthly_matrix.is_whole_year else 'Month' }}</button>
+            <a class="as-btn as-btn-secondary as-btn-sm" target="_blank" href="{{ url_for('admin.admin_attendance_monthly_print', year=rep_year, month=rep_month, student_id=r.id, mode='full', fit='single') }}" rel="noopener noreferrer">🖨️ Print</a>
           </td>
         </tr>
         <tr id="asStuMonthRow_{{ r.id }}" style="display:none;background:var(--bg-surface-alt);">
@@ -193,7 +194,7 @@ function asToggleStudentMonthRow(sid) {
       <span class="as-hub-metric">Unmarked: <strong id="attCntU">0</strong></span>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-      <button type="button" class="as-btn as-btn-success as-btn-sm" onclick="asAttBulkMark('Present')">✅ Mark All Present (Then Tap Absentees)</button>
+      <button type="button" class="as-btn as-btn-success as-btn-sm" id="asAttBulkPresentBtn" data-att-bulk-mark="Present">✅ Mark All Present (Then Tap Absentees)</button>
       <span id="attGlobalStatus" class="as-save-chip is-saved" style="display:none;">✓ Auto-saved</span>
     </div>
   </div>
@@ -353,6 +354,9 @@ function asToggleStudentMonthRow(sid) {
       updateCounters();
     });
   };
+  document.querySelectorAll("[data-att-bulk-mark]").forEach(function(btn){
+    btn.addEventListener("click", function(){ window.asAttBulkMark(btn.getAttribute("data-att-bulk-mark") || "Present"); });
+  });
   updateCounters();
 })();
 </script>

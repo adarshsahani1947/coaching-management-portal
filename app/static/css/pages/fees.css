@@ -356,6 +356,22 @@
   border-color: rgba(239, 68, 68, 0.5);
   color: #fecaca;
 }
+[data-theme="dark"] .fee-month-pill.is-paid {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: #34d399;
+  color: #d1fae5;
+}
+[data-theme="dark"] .fee-month-pill.is-paid .fee-pill-sub {
+  color: #6ee7b7;
+}
+[data-theme="dark"] .fee-month-pill.is-break {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: #fbbf24;
+  color: #fef3c7;
+}
+[data-theme="dark"] .fee-month-pill.is-break .fee-pill-sub {
+  color: #fde68a;
+}
 
 /* Segmented Mode Toggle & Payment Mode Pills */
 .fee-segmented {

@@ -33,14 +33,14 @@
   {% for n in notices %}
   <div class="as-list-row" style="display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--as-border);">
     <div>
-      <strong>{{ n.title }}</strong>
+      <strong data-no-translate>{{ n.title }}</strong>
       <span class="as-badge as-badge-info">{{ n.target_audience }}</span>
-      <p style="margin:6px 0 4px;">{{ n.message }}</p>
-      <small style="color:var(--as-muted);">{{ n.created_at }} by {{ n.created_by_name }} ({{ n.created_by_role }})</small>
+      <p style="margin:6px 0 4px;" data-no-translate>{{ n.message }}</p>
+      <small style="color:var(--as-muted);">{{ n.created_at }} by <span data-no-translate>{{ n.created_by_name }}</span> ({{ n.created_by_role }})</small>
     </div>
     <div style="display:flex;gap:6px;align-items:flex-start;flex-wrap:wrap;">
       {% set _nwa_msg = '📢 Notice — ' ~ cfg.INSTITUTE_NAME ~ '\n*' ~ n.title ~ '*\n' ~ n.message %}
-      <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" data-wa-text="{{ _nwa_msg }}" onclick="CMPUI.shareWhatsApp({text:this.dataset.waText})">💬 WhatsApp</button>
+      <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" data-wa-text="{{ _nwa_msg }}" data-wa-share="1">💬 WhatsApp</button>
       <form method="POST">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
         <input type="hidden" name="action" value="delete" />

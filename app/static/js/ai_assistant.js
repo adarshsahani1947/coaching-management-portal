@@ -15,7 +15,7 @@
   const DOCK_KEY = 'cmp_ai_dock_v1';
   const IDLE_MS = 3500;
 
-  let currentLang = 'hi';
+  let currentLang = (document.documentElement.lang || '').toLowerCase() === 'hi' ? 'hi' : 'en';
   let idleTimer = null;
   let isBusy = false;
   let ctxLoaded = false;
@@ -162,42 +162,64 @@
     }
 
     if (role !== 'user' && Array.isArray(sources) && sources.length) {
+      const safeExternalUrl = (raw) => {
+        const s = String(raw || '').trim();
+        try {
+          const parsed = new URL(s, window.location.origin);
+          return (parsed.protocol === 'https:' || parsed.protocol === 'http:') ? parsed.href : '';
+        } catch (_) {
+          return '';
+        }
+      };
       const sBox = document.createElement('div');
       sBox.className = 'as-ai-sources';
       sources.slice(0, 4).forEach(s => {
         if (!s || !s.url) return;
+        const safeU = safeExternalUrl(s.url);
+        if (!safeU) return;
         const a = document.createElement('a');
-        a.href = s.url;
+        a.href = safeU;
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
         a.textContent = '🔗 ' + (s.title || s.url);
         sBox.appendChild(a);
       });
-      card.appendChild(sBox);
+      if (sBox.children.length > 0) card.appendChild(sBox);
     }
 
     if (role !== 'user' && (googleAiUrl || googleSearchUrl)) {
+      const safeExt = (raw) => {
+        const s = String(raw || '').trim();
+        try {
+          const parsed = new URL(s, window.location.origin);
+          return (parsed.protocol === 'https:' || parsed.protocol === 'http:') ? parsed.href : '';
+        } catch (_) {
+          return '';
+        }
+      };
       const gRow = document.createElement('div');
       gRow.className = 'as-ai-google-row';
-      if (googleAiUrl) {
+      const safeGa = safeExt(googleAiUrl);
+      if (safeGa) {
         const ga = document.createElement('a');
         ga.className = 'as-ai-google-btn';
-        ga.href = googleAiUrl;
+        ga.href = safeGa;
         ga.target = '_blank';
         ga.rel = 'noopener noreferrer';
         ga.textContent = '🔍 Google AI Mode';
         gRow.appendChild(ga);
       }
-      if (googleSearchUrl) {
+      const safeGs = safeExt(googleSearchUrl);
+      if (safeGs) {
         const gs = document.createElement('a');
         gs.className = 'as-ai-google-btn';
-        gs.href = googleSearchUrl;
+        gs.href = safeGs;
         gs.target = '_blank';
         gs.rel = 'noopener noreferrer';
         gs.textContent = '🌐 Google Search';
         gRow.appendChild(gs);
       }
-      card.appendChild(gRow);
+      if (gRow.children.length > 0) card.appendChild(gRow);
     }
 
     if (role !== 'user') {
@@ -247,11 +269,11 @@
     if (inp) inp.value = '';
     appendMsg('user', q);
 
-    if (/\b(d\/dx|derivative|integrate)\b/i.test(q) && window.ASMathEngine && typeof window.ASMathEngine.solveMathQuery === 'function') {
+    if (/\b(d\/dx|derivative)\b/i.test(q) && window.ASMathEngine && typeof window.ASMathEngine.solveMathQuery === 'function') {
       try {
         const mRes = window.ASMathEngine.solveMathQuery(q);
-        if (mRes && mRes.ok && mRes.formatted) {
-          appendMsg('bot', mRes.formatted, 'Math Engine • Step-by-Step');
+        if (mRes && mRes.reply && mRes.kind !== 'error') {
+          appendMsg('bot', mRes.reply, mRes.label || 'Math Engine • Step-by-Step');
           return;
         }
       } catch (_) {}
@@ -435,7 +457,8 @@
     const drawer = document.getElementById('asAiDrawer');
     if (!fab || !drawer) return;
 
-    setLang(loadPref(LANG_KEY, 'hi'));
+    var portalLang = (document.documentElement.lang || '').toLowerCase() === 'hi' ? 'hi' : 'en';
+    setLang(loadPref(LANG_KEY, portalLang));
     initDraggableFab(fab, drawer);
     initDraggableDrawer(drawer);
 

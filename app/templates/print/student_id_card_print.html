@@ -47,8 +47,8 @@
         <option value="preview">Large Screen Width (111 mm)</option>
       </select>
     </label>
-    <button type="button" class="as-btn as-btn-primary" onclick="window.print()">🖨️ Print ID Card</button>
-    <button type="button" class="as-btn as-btn-outline" onclick="window.history.back()">&larr; Back</button>
+    <button type="button" class="as-btn as-btn-primary" data-print-page="1">🖨️ Print ID Card</button>
+    <button type="button" class="as-btn as-btn-outline" data-history-back="1">&larr; Back</button>
   </div>
 </div>
 
@@ -56,7 +56,7 @@
   <div class="as-card as-print-keep-border as-sid-card" id="sidCardEl" style="font-size:9pt;">
     <div style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;padding:6px 10px;border-bottom:1.5px solid #0369a1;display:flex;align-items:center;justify-content:space-between;gap:6px;">
       <div style="display:flex;align-items:center;gap:6px;min-width:0;">
-        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:24px;height:24px;border-radius:4px;background:#fff;padding:1px;object-fit:cover;flex-shrink:0;" onerror="this.style.display='none'" />
+        <img src="{{ url_for('static', filename=cfg.LOGO_PATH) }}" alt="{{ cfg.LOGO_ALT }}" style="width:24px;height:24px;border-radius:4px;background:#fff;padding:1px;object-fit:cover;flex-shrink:0;" data-hide-on-error="1" />
         <div style="min-width:0;">
           <div style="font-size:0.82em;font-weight:900;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ cfg.INSTITUTE_NAME }}</div>
           <div style="font-size:0.56em;font-weight:600;color:#e0f2fe;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ cfg.INSTITUTE_FULL_NAME }}</div>
@@ -88,7 +88,7 @@
       <span>Session: {{ student.academic_session or default_academic_session }} &bull; {{ cfg.INSTITUTE_PHONE or cfg.SUITE_NAME }}</span>
       <div style="text-align:center;">
         {% if principal_signature_path %}
-        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" onerror="this.style.display='none';" style="max-height:16px;max-width:64px;object-fit:contain;display:block;margin:0 auto 1px;" />
+        <img src="{{ url_for('public.serve_private_media', filename=principal_signature_path) }}" alt="Principal Signature" data-hide-on-error="1" style="max-height:16px;max-width:64px;object-fit:contain;display:block;margin:0 auto 1px;" />
         {% endif %}
         <div style="border-top:1px solid #0284c7;padding-top:1px;">Principal</div>
       </div>

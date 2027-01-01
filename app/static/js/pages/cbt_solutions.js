@@ -165,16 +165,7 @@
         curSecFilter = sid === 'all' ? null : sid;
         var first = QUESTIONS.findIndex(function (q) { return matchesFilter(q); });
         if (first >= 0) curIdx = first;
-        // Always start with mobile solutions palette collapsed on <= 900px
-  (function () {
-    var wsInit = document.getElementById('solWorkspace');
-    if (wsInit) wsInit.classList.remove('is-mobile-palette-open');
-    window.addEventListener('resize', function () {
-      if (wsInit && window.innerWidth <= 900) wsInit.classList.remove('is-mobile-palette-open');
-    });
-  })();
-
-  renderAll();
+        renderAll();
       });
     });
   }
@@ -212,16 +203,7 @@
       btn.setAttribute('aria-label', 'Question ' + item.number + ' ' + cat);
       btn.addEventListener('click', function () {
         curIdx = idx;
-        // Always start with mobile solutions palette collapsed on <= 900px
-  (function () {
-    var wsInit = document.getElementById('solWorkspace');
-    if (wsInit) wsInit.classList.remove('is-mobile-palette-open');
-    window.addEventListener('resize', function () {
-      if (wsInit && window.innerWidth <= 900) wsInit.classList.remove('is-mobile-palette-open');
-    });
-  })();
-
-  renderAll();
+        renderAll();
         var ws = document.getElementById('solWorkspace');
         if (ws) ws.classList.remove('is-mobile-palette-open');
       });
@@ -473,16 +455,7 @@
     filterMode = ev.target.value || 'all';
     var first = QUESTIONS.findIndex(function (q) { return matchesFilter(q); });
     if (first >= 0) curIdx = first;
-    // Always start with mobile solutions palette collapsed on <= 900px
-  (function () {
-    var wsInit = document.getElementById('solWorkspace');
-    if (wsInit) wsInit.classList.remove('is-mobile-palette-open');
-    window.addEventListener('resize', function () {
-      if (wsInit && window.innerWidth <= 900) wsInit.classList.remove('is-mobile-palette-open');
-    });
-  })();
-
-  renderAll();
+    renderAll();
   });
   bind('solReattemptToggle', 'change', function (ev) {
     reattemptOn = !!ev.target.checked;

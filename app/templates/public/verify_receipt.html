@@ -42,7 +42,7 @@
     </table>
     {% set _vr_msg = '✅ Verified Fee Receipt — ' ~ cfg.INSTITUTE_FULL_NAME ~ '\nReceipt No: ' ~ receipt.receipt_no ~ '\nStudent: ' ~ receipt.student_name ~ ' (Adm #' ~ (receipt.admission_number or '-') ~ ')\nPeriod:\n' ~ ('\n'.join(_months) if _months|length > 1 else _months[0]) ~ '\nAmount: ' ~ currency_symbol ~ ('%.2f'|format(receipt.amount)) ~ (' (Combined Lumpsum)' if receipt.is_lumpsum else '') ~ ' (' ~ receipt.payment_mode ~ ')\n📄 Download PDF Receipt: ' ~ _pdf_url ~ '\n🔍 Verify Online: ' ~ request.url %}
     <div class="as-no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;">
-      <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('public.verify_receipt_pdf', token=token) }}" target="_blank">🎓 Download Student Copy PDF</a>
+      <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('public.verify_receipt_pdf', token=token) }}" target="_blank" rel="noopener noreferrer">🎓 Download Student Copy PDF</a>
       <button type="button" class="as-btn as-btn-secondary as-btn-sm" id="vrPrintBtn">🖨️ Print Verification</button>
       <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" id="vrWaBtn"
               data-wa-text="{{ _vr_msg }}"

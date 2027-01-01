@@ -19,7 +19,7 @@ from flask import Blueprint, flash, jsonify, redirect, render_template, request,
 from app.config.feature_catalog import FEATURE_FLAG_MAP, POLICY_DEFINITIONS
 from app.core.audit.service import record_audit_event
 from app.core.authentication.mfa import begin_mfa_enrollment, confirm_mfa_enrollment, disable_mfa, get_mfa_status
-from app.core.decorators import get_current_actor, roles_required
+from app.core.decorators import admin_permission_required, get_current_actor, roles_required
 from app.core.features import get_all_feature_flags, get_feature_flag_history, set_feature_flag
 from app.database.schema import get_db_connection, set_setting
 
@@ -53,6 +53,7 @@ def _validate_policy_value(spec: Dict[str, Any], raw: Any) -> str:
 
 @control_bp.route("/admin/control-center", methods=["GET", "POST"])
 @roles_required("admin")
+@admin_permission_required("manage_settings")
 def admin_control_center() -> Any:
     from urllib.parse import urlsplit
     from app.config.feature_catalog import ALL_ROLES
@@ -120,18 +121,16 @@ def admin_control_center() -> Any:
                 return redirect(url_for("control_center.admin_control_center"))
             cur_pw = (request.form.get("current_password") or "").strip()
             totp_code = (request.form.get("totp_code") or "").strip()
-            verified = False
-            if totp_code and is_mfa_enabled("admin", admin_id):
-                verified = verify_mfa_challenge("admin", admin_id, totp_code)
-            elif cur_pw:
-                conn = get_db_connection()
-                try:
-                    arow = conn.execute("SELECT password_hash FROM admins WHERE id = ?", (admin_id,)).fetchone()
-                finally:
-                    conn.close()
-                verified = bool(arow and verify_password(arow["password_hash"], cur_pw))
-            if not verified:
-                flash("Enter your current password or valid 6-digit authenticator code to disable MFA.", "danger")
+            conn = get_db_connection()
+            try:
+                arow = conn.execute("SELECT password_hash FROM admins WHERE id = ?", (admin_id,)).fetchone()
+            finally:
+                conn.close()
+            pw_ok = bool(arow and cur_pw and verify_password(arow["password_hash"], cur_pw))
+            mfa_on = is_mfa_enabled("admin", admin_id)
+            totp_ok = (not mfa_on) or bool(totp_code and verify_mfa_challenge("admin", admin_id, totp_code))
+            if not (pw_ok and totp_ok):
+                flash("Enter BOTH your current password and a valid 6-digit authenticator/recovery code to disable MFA.", "danger")
                 return redirect(url_for("control_center.admin_control_center"))
             disable_mfa("admin", admin_id)
             record_audit_event("admin_mfa_disabled", actor_role="admin", actor_id=admin_id, actor_name=admin_name, summary="Disabled TOTP MFA.")
@@ -146,12 +145,23 @@ def admin_control_center() -> Any:
             model = (request.form.get("ai_model") or "").strip()[:120]
             base_url = (request.form.get("ai_base_url") or "").strip()[:240]
             if base_url:
+                import ipaddress, os
                 parsed_u = urlsplit(base_url)
                 host_l = (parsed_u.hostname or "").lower()
                 is_https = parsed_u.scheme.lower() == "https" and bool(host_l)
-                is_local = parsed_u.scheme.lower() == "http" and host_l in ("localhost", "127.0.0.1")
-                if not (is_https or is_local):
-                    flash("Custom AI Base URL must use https:// (or exact localhost/127.0.0.1).", "danger")
+                allow_local = os.environ.get("ALLOW_LOCAL_OLLAMA", "").strip() == "1"
+                is_local = allow_local and parsed_u.scheme.lower() == "http" and host_l in ("localhost", "127.0.0.1")
+                is_blocked_ip = False
+                if host_l and not is_local:
+                    try:
+                        ip_obj = ipaddress.ip_address(host_l)
+                        if not ip_obj.is_global:
+                            is_blocked_ip = True
+                    except ValueError:
+                        if host_l in ("localhost", "localhost.localdomain") or host_l.endswith(".local"):
+                            is_blocked_ip = True
+                if (not (is_https or is_local)) or is_blocked_ip:
+                    flash("Custom AI Base URL must be a public https:// endpoint (localhost requires ALLOW_LOCAL_OLLAMA=1).", "danger")
                     return redirect(url_for("control_center.admin_control_center"))
             google_grounding = "1" if request.form.get("ai_google_grounding") == "1" else "0"
             free_open = "1" if request.form.get("ai_free_open_llm") == "1" else "0"
@@ -226,6 +236,7 @@ def api_list_features() -> Any:
 
 @control_bp.route("/api/v1/admin/features/<flag_key>", methods=["POST", "PATCH"])
 @roles_required("admin")
+@admin_permission_required("manage_settings")
 def api_toggle_feature(flag_key: str) -> Any:
     if flag_key not in FEATURE_FLAG_MAP:
         return jsonify({"ok": False, "data": None, "error": f"Unknown feature flag '{flag_key}'."}), 404

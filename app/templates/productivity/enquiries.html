@@ -63,7 +63,7 @@
             {% if e.status != 'Joined' %}
               <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_student_form', prefill_name=e.student_name, prefill_name_hi=e.student_name_hi, prefill_father=e.parent_name, prefill_phone=e.phone, prefill_class=e.school_class, prefill_batch=e.batch) }}">Enroll →</a>
             {% endif %}
-            <form method="POST" style="display:inline;" onsubmit="return confirm('Delete enquiry?');">
+            <form method="POST" style="display:inline;" data-confirm-submit="Delete enquiry?" data-confirm-danger="1">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
               <input type="hidden" name="action" value="delete" />
               <input type="hidden" name="id" value="{{ e.id }}" />

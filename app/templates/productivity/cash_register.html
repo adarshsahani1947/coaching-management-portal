@@ -10,7 +10,7 @@
     <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('productivity.cash_register') }}">Today</a>
     <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('productivity.cash_register', preset='week') }}">Last 7 Days</a>
     <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('productivity.cash_register', preset='month') }}">This Month</a>
-    <button type="button" class="as-btn as-btn-secondary as-btn-sm" onclick="window.print()">🖨 Print Closing Sheet</button>
+    <button type="button" class="as-btn as-btn-secondary as-btn-sm" data-print-page="1">🖨 Print Closing Sheet</button>
   </div>
 </div>
 
@@ -87,7 +87,7 @@
           <td class="tabular-nums"><strong>{{ currency_symbol }}{{ "%.0f"|format(e.amount) }}</strong></td>
           <td><small>{{ e.recorded_by }}</small></td>
           <td class="as-no-print">
-            <form method="POST" onsubmit="return confirm('Delete this expense?');">
+            <form method="POST" data-confirm-submit="Delete this expense?" data-confirm-danger="1">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
               <input type="hidden" name="action" value="delete_expense" />
               <input type="hidden" name="expense_id" value="{{ e.id }}" />

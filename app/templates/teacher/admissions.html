@@ -64,7 +64,7 @@
           <td>{{ r.post_office or '-' }}</td>
           <td>{{ r.phone|priv_phone(r) or '-' }}</td>
           <td>
-            <button type="button" class="as-btn as-btn-primary as-btn-sm" data-preview='{{ r.preview|tojson|forceescape }}' onclick="asOpenTeacherPreview(this)">👁️ Preview &amp; Decide</button>
+            <button type="button" class="as-btn as-btn-primary as-btn-sm" data-preview='{{ r.preview|tojson|forceescape }}' data-open-teacher-preview="1">👁️ Preview &amp; Decide</button>
           </td>
         </tr>
         {% else %}
@@ -92,7 +92,7 @@
           </td>
           <td><small>{{ e.requested_at }}</small></td>
           <td>
-            <button type="button" class="as-btn as-btn-primary as-btn-sm" data-preview='{{ e.preview|tojson|forceescape }}' onclick="asOpenTeacherPreview(this)">👁️ Preview &amp; Decide</button>
+            <button type="button" class="as-btn as-btn-primary as-btn-sm" data-preview='{{ e.preview|tojson|forceescape }}' data-open-teacher-preview="1">👁️ Preview &amp; Decide</button>
           </td>
         </tr>
         {% else %}
@@ -105,9 +105,9 @@
 </div>
 {% endif %}
 
-<div id="asTchrPrevModal" class="as-modal-backdrop" onclick="if(event.target===this) ASUI.closeModal('asTchrPrevModal')">
+<div id="asTchrPrevModal" class="as-modal-backdrop" data-close-modal="asTchrPrevModal">
   <div class="as-modal-box" role="dialog" aria-modal="true" style="max-width:700px;max-height:90vh;overflow-y:auto;">
-    <button type="button" class="as-modal-close" onclick="ASUI.closeModal('asTchrPrevModal')">✕ Close</button>
+    <button type="button" class="as-modal-close" data-close-modal="asTchrPrevModal">✕ Close</button>
     <h2 id="asTPTitle" style="margin-top:0;padding-right:70px;">Application Preview</h2>
     <p id="asTPSub" class="as-page-sub" style="margin-bottom:12px;"></p>
     <div id="asTPChangesWrap" style="display:none;margin-bottom:14px;background:#fefce8;border:2px solid #f59e0b;border-radius:10px;padding:12px;">
@@ -121,7 +121,7 @@
       <input type="hidden" name="item_type" id="asTPItemType" />
       <input type="hidden" name="item_id" id="asTPItemId" />
       <input type="hidden" name="return_expand" value="{{ expand }}" />
-      <button type="button" class="as-btn as-btn-outline" onclick="ASUI.closeModal('asTchrPrevModal')">Cancel</button>
+      <button type="button" class="as-btn as-btn-outline" data-close-modal="asTchrPrevModal">Cancel</button>
       <button type="submit" name="decision" value="reject" class="as-btn as-btn-danger">✕ Reject</button>
       <button type="submit" name="decision" value="approve" class="as-btn as-btn-success">✅ Confirm &amp; Approve</button>
     </form>
@@ -147,9 +147,9 @@ function asOpenTeacherPreview(btn) {
   var docsWrap = document.getElementById("asTPDocsWrap");
   var mediaBase = "{{ url_for('public.serve_private_media', filename='__F__') }}";
   var docHtml = "";
-  if (data.photo) docHtml += '<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="' + mediaBase.replace("__F__", encodeURIComponent(data.photo)) + '">🖼️ Photo</a>';
-  if (data.id_doc) docHtml += '<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="' + mediaBase.replace("__F__", encodeURIComponent(data.id_doc)) + '">📄 ID Doc</a>';
-  if (data.proof_doc) docHtml += '<a class="as-btn as-btn-secondary as-btn-sm" target="_blank" href="' + mediaBase.replace("__F__", encodeURIComponent(data.proof_doc)) + '">📎 Proof</a>';
+  if (data.photo) docHtml += '<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="' + mediaBase.replace("__F__", encodeURIComponent(data.photo)) + '" rel="noopener noreferrer">🖼️ Photo</a>';
+  if (data.id_doc) docHtml += '<a class="as-btn as-btn-outline as-btn-sm" target="_blank" href="' + mediaBase.replace("__F__", encodeURIComponent(data.id_doc)) + '" rel="noopener noreferrer">📄 ID Doc</a>';
+  if (data.proof_doc) docHtml += '<a class="as-btn as-btn-secondary as-btn-sm" target="_blank" href="' + mediaBase.replace("__F__", encodeURIComponent(data.proof_doc)) + '" rel="noopener noreferrer">📎 Proof</a>';
   docsWrap.innerHTML = docHtml;
   docsWrap.style.display = docHtml ? "flex" : "none";
   document.getElementById("asTPFieldsBody").innerHTML = (data.fields || []).map(function(f){
@@ -157,5 +157,9 @@ function asOpenTeacherPreview(btn) {
   }).join("");
   ASUI.openModal("asTchrPrevModal");
 }
+document.addEventListener("click", function(ev) {
+  var btn = ev.target.closest("[data-open-teacher-preview]");
+  if (btn) { ev.preventDefault(); asOpenTeacherPreview(btn); }
+});
 </script>
 {% endblock %}

@@ -372,11 +372,21 @@
         }
         if (Array.isArray(d.subjects) && d.subjects.length) {
           html += '<h4 style="margin:12px 0 6px;">Subjects</h4><div class="cbt-syl-chips">' +
-            d.subjects.map(function (s) { return '<span class="cmp-badge">' + esc(s) + '</span>'; }).join(' ') + '</div>';
+            d.subjects.map(function (s) {
+              var lbl = (s && typeof s === 'object')
+                ? String(s.subject || s.name || s.title || '') + (s.count ? ' (' + s.count + ')' : '')
+                : String(s || '');
+              return '<span class="cmp-badge">' + esc(lbl) + '</span>';
+            }).join(' ') + '</div>';
         }
         if (Array.isArray(d.topics) && d.topics.length) {
           html += '<h4 style="margin:12px 0 6px;">Topics Covered</h4><div class="cbt-syl-chips">' +
-            d.topics.map(function (t) { return '<span class="cmp-badge cmp-badge-primary">' + esc(t) + '</span>'; }).join(' ') + '</div>';
+            d.topics.map(function (t) {
+              var lbl = (t && typeof t === 'object')
+                ? String(t.topic || t.name || t.title || '') + (t.count ? ' (' + t.count + ')' : '')
+                : String(t || '');
+              return '<span class="cmp-badge cmp-badge-primary">' + esc(lbl) + '</span>';
+            }).join(' ') + '</div>';
         }
         if (d.instructions) {
           html += '<div style="margin-top:12px;padding:10px;border-radius:8px;background:var(--bg-surface-alt);font-size:0.84rem;">' + esc(d.instructions) + '</div>';

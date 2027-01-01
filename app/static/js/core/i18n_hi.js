@@ -156,7 +156,7 @@
     'Online Mock Tests': 'ऑनलाइन मॉक टेस्ट',
     'Results & Marks': 'परिणाम व अंक',
     'System Logs': 'सिस्टम लॉग्स',
-    'Diagnostics': 'डायग्नोस्टिक्स (जाँच)',
+    'Diagnostics': 'डायग्नोस्टिक्स',
     'Account Recovery & Tools': 'खाता रिकवरी व टूल्स',
     'Recover User ID': 'यूज़र ID रिकवर करें',
     'Reset Password': 'पासवर्ड रीसेट करें',
@@ -182,7 +182,6 @@
     'CBT Insights': 'CBT विश्लेषण व कमज़ोर टॉपिक',
     'Study Materials': 'स्टडी नोट्स व होमवर्क',
     'Classes & Batches': 'कक्षाएँ व बैच सेटअप',
-    'Diagnostics': 'सिस्टम जाँच व बैकअप',
     'Mistake Notebook': 'गलती नोटबुक (Mistakes)',
     'Progress Card': 'प्रोग्रेस कार्ड व स्ट्रीक',
     'Daily Cash Register & Expense Ledger': 'दैनिक कैश रजिस्टर व खर्च खाता',
@@ -456,6 +455,12 @@
     'Student Name (Typo Search)': 'छात्र नाम (त्वरित खोज)',
     'Quick Search (Optional)': 'त्वरित खोज (वैकल्पिक)',
     'Institute Operations Snapshot': 'संस्थान संचालन झलक',
+    'Ask a Doubt': 'संदेह पूछें',
+    'Leave Requests': 'अवकाश आवेदन',
+    'Class Timetable': 'कक्षा समय-सारिणी',
+    'Homework': 'गृहकार्य',
+    'Pending Administrator Approval': 'प्रशासक अनुमोदन लंबित',
+    'Manage Online CBT': 'ऑनलाइन CBT प्रबंधन',
     'Total': 'कुल',
     'Remarks': 'टिप्पणी',
     'Reason': 'कारण',
@@ -475,7 +480,6 @@
     'Password *': 'पासवर्ड *',
     'Forgot Password?': 'पासवर्ड भूल गए?',
     'Recover ID': 'आईडी पुनः प्राप्त करें',
-    'Reset Password': 'पासवर्ड रीसेट करें',
     'Back to Login': 'लॉगिन पर वापस जाएँ',
     '← Back to Login': '← लॉगिन पर वापस जाएँ',
     'Continue': 'आगे बढ़ें',
@@ -701,9 +705,6 @@
     'Undergraduate': 'स्नातक',
     'Postgraduate': 'स्नातकोत्तर',
     'Competitive': 'प्रतियोगी परीक्षा',
-    'Morning': 'प्रातः बैच',
-    'Afternoon': 'दोपहर बैच',
-    'Evening': 'सायं बैच',
     'Foundation': 'फाउंडेशन',
     'Target': 'टारगेट',
     'All Tests': 'सभी टेस्ट',
@@ -718,8 +719,6 @@
     'Bilingual (English / हिन्दी) competitive exams with server-authoritative timers — open to Registered & Walk-In Guests.': 'सर्वर-सिंक टाइमर के साथ द्विभाषी (English / हिन्दी) प्रतियोगी परीक्षाएँ — नामांकित व अतिथि छात्रों के लिए उपलब्ध।',
     'Choose Registered Student (Admission No + DOB) or Walk-In Guest to attempt eligible CBT mock tests.': 'CBT मॉक टेस्ट देने के लिए नामांकित छात्र (प्रवेश संख्या + जन्म तिथि) या अतिथि विकल्प चुनें।',
     'Admission Number (5 or 6 Digits) *': 'प्रवेश संख्या (5 या 6 अंक) *',
-    'Date of Birth (DD-MM-YYYY or YYYY-MM-DD) *': 'जन्म तिथि (DD-MM-YYYY या YYYY-MM-DD) *',
-    'Verify Candidate Identity →': 'अभ्यर्थी पहचान सत्यापित करें →',
     'Student Full Name (English) *': 'छात्र का पूरा नाम (English) *',
     'Password (min 6 chars) *': 'पासवर्ड (कम से कम 6 अक्षर) *',
     'Mobile Number *': 'मोबाइल नंबर *',
@@ -731,7 +730,6 @@
     'First-Time Setup Incomplete': 'प्रारंभिक सेटअप अधूरा है',
     'Needs Attention Today': 'आज ध्यान देने योग्य कार्य',
     'Daily Health Rings': 'दैनिक प्रगति रिंग',
-    'Institute Operations Snapshot': 'संस्थान संचालन झलक',
     'Backup: No Backup Yet': 'बैकअप: अभी कोई बैकअप नहीं',
     'Backup: Healthy': 'बैकअप: सुरक्षित',
     'Fee Breakdown': 'शुल्क विवरण',
@@ -970,24 +968,34 @@
 
     var pending = false;
     var mutating = false;
+    var pendingNodes = new Set();
     var obs = new MutationObserver(function (mutations) {
-      if (pending || mutating) return;
+      if (mutating) return;
+      for (var i = 0; i < mutations.length; i++) {
+        var m = mutations[i];
+        if (m.type === 'childList') {
+          for (var j = 0; j < m.addedNodes.length; j++) {
+            pendingNodes.add(m.addedNodes[j]);
+          }
+        }
+      }
+      if (pending || pendingNodes.size === 0) return;
       pending = true;
       requestAnimationFrame(function () {
         pending = false;
         mutating = true;
+        var batch = Array.from(pendingNodes);
+        pendingNodes.clear();
         try {
-          mutations.forEach(function (m) {
-            if (m.type === 'childList') {
-              m.addedNodes.forEach(function (n) {
-                if (n.nodeType === 1) translateTree(n);
-                else if (n.nodeType === 3 && n.parentElement && !shouldSkip(n.parentElement)) {
-                  var tr = translatePhrase(n.nodeValue);
-                  if (tr !== null && tr !== n.nodeValue) n.nodeValue = tr;
-                }
-              });
+          for (var k = 0; k < batch.length; k++) {
+            var n = batch[k];
+            if (!n || !document.body.contains(n)) continue;
+            if (n.nodeType === 1) translateTree(n);
+            else if (n.nodeType === 3 && n.parentElement && !shouldSkip(n.parentElement)) {
+              var tr = translatePhrase(n.nodeValue);
+              if (tr !== null && tr !== n.nodeValue) n.nodeValue = tr;
             }
-          });
+          }
         } finally {
           mutating = false;
         }
