@@ -213,8 +213,9 @@
         <label class="setup-mod-card">
           <input type="checkbox" name="{{ mdef.key }}" value="1" {{ 'checked' if module_flags.get(mdef.key, True) else '' }} />
           <div>
-            <strong>{{ mdef.label }}</strong>
-            {% if mdef.desc %}<small>{{ mdef.desc }}</small>{% endif %}
+            <strong>{% if mdef.icon %}{{ mdef.icon }} {% endif %}{{ mdef.title or mdef.label or mdef.key }}</strong>
+            {% set _mdesc = mdef.description or mdef.desc %}
+            {% if _mdesc %}<small>{{ _mdesc }}</small>{% endif %}
           </div>
         </label>
         {% endfor %}

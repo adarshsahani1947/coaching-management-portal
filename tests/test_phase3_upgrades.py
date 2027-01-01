@@ -536,3 +536,18 @@ def test_class_list_grouped_by_batch_chronologically_with_dividers(app, login_as
     assert "as-batch-divider-row" not in h_single
 
 
+def test_setup_wizard_renders_all_module_labels_and_descriptions(login_as):
+    """Setup Wizard Step 3 must display every module's icon, title, and description (never blank boxes)."""
+    import html as _html
+    from app.config.settings import MODULE_DEFINITIONS
+
+    c = login_as("admin", "testadmin", "AdminPass!2026")
+    r = c.get("/admin/setup")
+    assert r.status_code == 200
+    body = _html.unescape(r.data.decode("utf-8"))
+    for mdef in MODULE_DEFINITIONS:
+        assert mdef["title"] in body
+        assert mdef["description"] in body
+
+
+
