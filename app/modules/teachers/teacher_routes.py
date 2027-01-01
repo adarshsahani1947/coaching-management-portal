@@ -49,13 +49,16 @@ from app.services.portal_helpers import (
     check_roll_number_available,
     collect_fee_payment,
     compute_fee_ledger_snapshot,
+    ensure_exam_subject_scoping_schema,
     ensure_student_admit_card,
     generate_next_roll_number,
     get_exam_eligible_students,
     get_fee_row_with_student,
+    get_student_exam_subjects,
     get_teacher_class_assignments,
     get_teacher_permissions,
     invalidate_search_cache,
+    load_student_exam_subject_overrides,
     mask_email_value,
     mask_phone_value,
     safe_whatsapp_phone,
@@ -981,6 +984,27 @@ def teacher_fees_suggest() -> Any:
     })
 
 
+@teacher_bp.route("/fees/student-status/<int:student_id>")
+@teacher_required
+@require_module("module_fees")
+def teacher_fee_student_status(student_id: int) -> Any:
+    """Return existing paid/break fee months & exact paid amounts for a selected student (requires can_update_fees)."""
+    from app.services.portal_helpers import get_student_fee_period_status
+
+    tid = int(session["teacher_id"])
+    conn = get_db_connection()
+    try:
+        denied = _deny_if_no_perm(conn, tid, "can_update_fees", "Collect Fees", as_json=True)
+        if denied:
+            return denied
+        data = get_student_fee_period_status(conn, student_id)
+    finally:
+        conn.close()
+    if not data:
+        return jsonify({"ok": False, "error": "Student not found."}), 404
+    return jsonify(data)
+
+
 @teacher_bp.route("/fees", methods=["GET", "POST"])
 @teacher_required
 @require_module("module_fees")
@@ -1486,8 +1510,10 @@ def teacher_admit_cards_print() -> Any:
         if not exam:
             flash("Exam not found.", "warning")
             return redirect(url_for("teacher.teacher_admit_cards"))
+        ensure_exam_subject_scoping_schema(conn)
         exam_d = dict(exam)
         subjects = [dict(r) for r in conn.execute("SELECT * FROM exam_subjects WHERE exam_id=? ORDER BY exam_date ASC, start_time ASC, id ASC", (exam_id,)).fetchall()]
+        overrides_map = load_student_exam_subject_overrides(conn, exam_id)
         if student_id:
             students = [dict(r) for r in conn.execute("SELECT * FROM students WHERE id=?", (student_id,)).fetchall()]
         else:
@@ -1499,8 +1525,11 @@ def teacher_admit_cards_print() -> Any:
             ac = ensure_student_admit_card(conn, exam_d, st, issued_by=actor)
             if room_filter and str(ac.get("room_no") or "").strip().lower() != room_filter.lower():
                 continue
+            stu_subjects = get_student_exam_subjects(
+                conn, exam_id, st, all_subjects=subjects, overrides_map=overrides_map
+            )
             v_url = f"{base}/verify/admit/{ac['verify_token']}"
-            cards.append({"student": st, "admit": ac, "subjects": subjects, "qr_svg": generate_qr_svg(v_url, size_px=qr_sz), "verify_url": v_url})
+            cards.append({"student": st, "admit": ac, "subjects": stu_subjects, "qr_svg": generate_qr_svg(v_url, size_px=qr_sz), "verify_url": v_url})
         conn.commit()
     finally:
         conn.close()

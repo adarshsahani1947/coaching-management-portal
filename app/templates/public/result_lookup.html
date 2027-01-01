@@ -214,7 +214,7 @@
       <div><strong>Candidate Name:</strong> {{ result_data.student.name }}</div>
       <div><strong>Admission No:</strong> {{ result_data.student.admission_number }}</div>
       <div><strong>Father / Guardian:</strong> {{ result_data.student.father_name }}</div>
-      <div><strong>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}:</strong> {{ result_data.student.school_class }} ({{ result_data.student.batch }})</div>
+      <div><strong>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}:</strong> {{ result_data.student.school_class }}{% if result_data.student.stream %} &bull; {{ result_data.student.stream }}{% endif %} ({{ result_data.student.batch }})</div>
       <div><strong>Gender:</strong> {{ result_data.student.gender }}</div>
       <div><strong>Room / Seat:</strong> {{ result_data.room_no or '-' }} / {{ result_data.seat_no or '-' }}</div>
     </div>

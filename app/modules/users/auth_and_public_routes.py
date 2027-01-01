@@ -1439,17 +1439,22 @@ def verify_receipt_pdf(token: str) -> Any:
 
 @public_bp.route("/verify/admit/<token>")
 def verify_admit(token: str) -> Any:
+    from app.services.portal_helpers import ensure_exam_subject_scoping_schema, get_student_exam_subjects
+
     tok = (token or "").strip()
     if not tok:
         return render_template("public/verify_admit.html", admit=None, subjects=[], token=""), 404
     conn = get_db_connection()
     try:
+        ensure_exam_subject_scoping_schema(conn)
         row = conn.execute(
             """
             SELECT ac.exam_roll_number, ac.seat_no, ac.room_no, ac.issued_at,
                    e.id AS exam_id, e.name AS exam_name, e.academic_session,
                    e.admit_cards_released, COALESCE(e.results_published, 0) AS results_published,
-                   s.name AS student_name, s.school_class, s.batch, s.admission_number
+                   s.id AS student_id, s.name AS student_name, s.school_class, s.batch,
+                   COALESCE(s.stream, '') AS stream, COALESCE(s.enrolled_subjects, '') AS enrolled_subjects,
+                   s.admission_number
             FROM exam_admit_cards ac
             JOIN exams e ON e.id = ac.exam_id
             JOIN students s ON s.id = ac.student_id
@@ -1461,13 +1466,14 @@ def verify_admit(token: str) -> Any:
         ).fetchone()
         subjects = []
         if row:
-            subjects = [
-                dict(r)
-                for r in conn.execute(
-                    "SELECT subject_name, exam_date, start_time, end_time, room_no FROM exam_subjects WHERE exam_id = ? ORDER BY exam_date ASC, start_time ASC, id ASC",
-                    (row["exam_id"],),
-                ).fetchall()
-            ]
+            rd = dict(row)
+            stu_scope = {
+                "id": rd["student_id"],
+                "school_class": rd["school_class"],
+                "stream": rd["stream"],
+                "enrolled_subjects": rd["enrolled_subjects"],
+            }
+            subjects = get_student_exam_subjects(conn, int(rd["exam_id"]), stu_scope)
     finally:
         conn.close()
     return render_template("public/verify_admit.html", admit=dict(row) if row else None, subjects=subjects, token=tok)
@@ -1630,7 +1636,7 @@ def public_result_lookup() -> Any:
                 SELECT ac.exam_id, ac.student_id, ac.exam_roll_number, ac.room_no, ac.seat_no,
                        e.name AS exam_name, e.academic_session,
                        s.name, s.father_name, s.mother_name, s.dob, s.phone, s.admission_number,
-                       s.roll_number, s.school_class, s.batch, s.gender
+                       s.roll_number, s.school_class, s.batch, COALESCE(s.stream, '') AS stream, s.gender
                 FROM exam_admit_cards ac
                 JOIN exams e ON e.id = ac.exam_id
                 JOIN students s ON s.id = ac.student_id
@@ -1672,6 +1678,7 @@ def public_result_lookup() -> Any:
                 "father_name": entry["student"].get("father_name") or cand.get("father_name") or "-",
                 "school_class": entry["student"].get("school_class") or cand.get("school_class") or "-",
                 "batch": entry["student"].get("batch") or cand.get("batch") or "-",
+                "stream": entry["student"].get("stream") or cand.get("stream") or "",
                 "admission_number": entry["student"].get("admission_number") or cand.get("admission_number") or "-",
                 "roll_number": entry["student"].get("roll_number") or cand.get("roll_number") or "-",
                 "gender": entry["student"].get("gender") or cand.get("gender") or "-",

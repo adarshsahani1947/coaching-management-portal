@@ -49,6 +49,7 @@ from app.core.security import (
 from app.services.portal_helpers import (
     ALLOWED_DOC_EXTS,
     ALLOWED_PHOTO_EXTS,
+    EXAM_STREAM_SUBJECT_BUNDLES,
     resolve_per_page,
     MAX_DOC_BYTES,
     MAX_PHOTO_BYTES,
@@ -68,19 +69,23 @@ from app.services.portal_helpers import (
     collect_fee_payment,
     compute_fee_ledger_snapshot,
     csv_safe,
+    ensure_exam_subject_scoping_schema,
     ensure_student_admit_card,
     format_aadhaar_444,
     format_mobile_10,
+    format_subject_scope_label,
     generate_exam_seating_plan,
     generate_next_roll_number,
     get_exam_eligible_students,
     get_fee_row_with_student,
     get_marks_change_window_status,
+    get_student_exam_subjects,
     invalidate_search_cache,
     is_female_record,
     list_catalog_subjects,
     list_db_available_classes,
     list_db_available_subjects,
+    load_student_exam_subject_overrides,
     log_app,
     mask_aadhaar_value,
     mask_email_value,
@@ -100,6 +105,7 @@ from app.services.portal_helpers import (
     save_validated_upload,
     search_rows_cached,
     search_students_cached,
+    subject_applies_to_student,
     toggle_fee_period_status,
     validate_aadhaar_12,
     validate_phone,
@@ -2500,6 +2506,23 @@ def admin_fees_suggest() -> Any:
     })
 
 
+@admin_bp.route("/fees/student-status/<int:student_id>")
+@admin_required
+@require_module("module_fees")
+def admin_fee_student_status(student_id: int) -> Any:
+    """Return existing paid/break fee months & exact paid amounts for a selected student."""
+    from app.services.portal_helpers import get_student_fee_period_status
+
+    conn = get_db_connection()
+    try:
+        data = get_student_fee_period_status(conn, student_id)
+    finally:
+        conn.close()
+    if not data:
+        return jsonify({"ok": False, "error": "Student not found."}), 404
+    return jsonify(data)
+
+
 @admin_bp.route("/fees", methods=["GET", "POST"])
 @admin_required
 @require_module("module_fees")
@@ -2853,6 +2876,7 @@ def admin_exams() -> Any:
     actor, _ = get_actor_label("admin")
     conn = get_db_connection()
     try:
+        ensure_exam_subject_scoping_schema(conn)
         if request.method == "POST":
             action = (request.form.get("action") or "").strip()
             now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
@@ -3081,6 +3105,10 @@ def admin_exams() -> Any:
                 s_max = safe_float(request.form.get("max_marks"), 100.0)
                 s_pass = safe_float(request.form.get("pass_marks"), 33.0)
                 t_id = request.form.get("assigned_teacher_id", type=int) or None
+                target_cls_multi = [c.strip() for c in request.form.getlist("target_classes[]") if c.strip()]
+                target_cls = ",".join(dict.fromkeys(target_cls_multi)) if target_cls_multi else (request.form.get("target_class") or "").strip()
+                target_stream = (request.form.get("target_stream") or "").strip()
+                is_optional = 1 if (request.form.get("is_optional") or "0").strip() in ("1", "true", "yes", "on") else 0
                 if not sub_name:
                     flash("Please select or enter a subject name before adding.", "danger")
                     return redirect(url_for("admin.admin_exams", exam_id=exam_id, tab="overview"))
@@ -3097,18 +3125,90 @@ def admin_exams() -> Any:
                                 break
                     conn.execute(
                         """
-                        INSERT INTO exam_subjects (exam_id, subject_name, exam_date, start_time, end_time, room_no, max_marks, pass_marks, assigned_teacher_id)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(exam_id, subject_name) DO UPDATE SET
+                        INSERT INTO exam_subjects (
+                            exam_id, subject_name, target_class, target_stream, is_optional,
+                            exam_date, start_time, end_time, room_no, max_marks, pass_marks, assigned_teacher_id
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(exam_id, subject_name, target_class, target_stream) DO UPDATE SET
+                            is_optional=excluded.is_optional,
                             exam_date=excluded.exam_date, start_time=excluded.start_time, end_time=excluded.end_time,
                             room_no=excluded.room_no, max_marks=excluded.max_marks, pass_marks=excluded.pass_marks,
                             assigned_teacher_id=COALESCE(excluded.assigned_teacher_id, exam_subjects.assigned_teacher_id)
                         """,
-                        (exam_id, sub_name, s_date, s_start, s_end, s_room, s_max, s_pass, t_id),
+                        (exam_id, sub_name, target_cls, target_stream, is_optional, s_date, s_start, s_end, s_room, s_max, s_pass, t_id),
                     )
                     conn.commit()
+                    scope_lbl = format_subject_scope_label(
+                        {"target_class": target_cls, "target_stream": target_stream, "is_optional": is_optional}
+                    )
                     extra_note = f" (matched canonical '{sub_name}')" if (existed_sub and raw_sub.lower() != sub_name.lower()) else ""
-                    flash(f"Scheduled subject '{sub_name}' ({s_date or 'date TBA'}){extra_note}.", "success")
+                    flash(f"Scheduled '{sub_name}' [{scope_lbl}] on {s_date or 'date TBA'}{extra_note}.", "success")
+                return redirect(url_for("admin.admin_exams", exam_id=exam_id, tab="overview"))
+
+            if action == "add_subject_bundle":
+                from datetime import date as _dt_date, timedelta as _dt_timedelta
+
+                exam_id = request.form.get("exam_id", type=int) or 0
+                bundle_key = (request.form.get("bundle_key") or "").strip().lower()
+                bundle = EXAM_STREAM_SUBJECT_BUNDLES.get(bundle_key)
+                if not exam_id or not bundle:
+                    flash("Please select a valid exam and class/stream subject bundle.", "danger")
+                    return redirect(url_for("admin.admin_exams", exam_id=exam_id, tab="overview"))
+                target_cls = (request.form.get("target_class") or "").strip()
+                stream_ov = (request.form.get("target_stream_override") or "").strip()
+                target_stream = stream_ov if stream_ov != "__AUTO__" else ""
+                if not stream_ov or stream_ov == "__AUTO__":
+                    target_stream = str(bundle.get("stream") or "").strip()
+                raw_start = (request.form.get("start_date") or "").strip()[:10]
+                try:
+                    cur_day = _dt_date.fromisoformat(raw_start) if raw_start else now_in_timezone().date()
+                except ValueError:
+                    cur_day = now_in_timezone().date()
+                s_start = (request.form.get("start_time") or "10:00").strip()
+                s_end = (request.form.get("end_time") or "13:00").strip()
+                s_max = safe_float(request.form.get("max_marks"), 100.0)
+                s_pass = safe_float(request.form.get("pass_marks"), 33.0)
+                t_rows = conn.execute(
+                    "SELECT id, subject FROM teachers WHERE COALESCE(status,'Active')='Active' ORDER BY id ASC"
+                ).fetchall()
+                scheduled_cnt = 0
+                for raw_sub_name, is_opt_flag in bundle["subjects"]:
+                    while cur_day.weekday() == 6:  # Auto-skip Sundays
+                        cur_day += _dt_timedelta(days=1)
+                    sub_name, _ = resolve_or_create_subject(conn, raw_sub_name, actor=actor)
+                    if not sub_name:
+                        continue
+                    sub_key = canonical_subject_match_key(sub_name)
+                    matched_tid = None
+                    for tr in t_rows:
+                        subj_tokens = [canonical_subject_match_key(tok) for tok in str(tr["subject"] or "").replace("/", ",").split(",") if tok.strip()]
+                        if sub_key in subj_tokens or canonical_subject_match_key(tr["subject"] or "") == sub_key:
+                            matched_tid = int(tr["id"])
+                            break
+                    conn.execute(
+                        """
+                        INSERT INTO exam_subjects (
+                            exam_id, subject_name, target_class, target_stream, is_optional,
+                            exam_date, start_time, end_time, max_marks, pass_marks, assigned_teacher_id
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(exam_id, subject_name, target_class, target_stream) DO UPDATE SET
+                            is_optional=excluded.is_optional,
+                            exam_date=excluded.exam_date, start_time=excluded.start_time, end_time=excluded.end_time,
+                            max_marks=excluded.max_marks, pass_marks=excluded.pass_marks,
+                            assigned_teacher_id=COALESCE(excluded.assigned_teacher_id, exam_subjects.assigned_teacher_id)
+                        """,
+                        (
+                            exam_id, sub_name, target_cls, target_stream, int(is_opt_flag),
+                            cur_day.isoformat(), s_start, s_end, s_max, s_pass, matched_tid,
+                        ),
+                    )
+                    scheduled_cnt += 1
+                    cur_day += _dt_timedelta(days=1)
+                conn.commit()
+                scope_lbl = format_subject_scope_label({"target_class": target_cls, "target_stream": target_stream, "is_optional": 0})
+                flash(f"Scheduled {scheduled_cnt} subject(s) from '{bundle['label']}' for [{scope_lbl}].", "success")
                 return redirect(url_for("admin.admin_exams", exam_id=exam_id, tab="overview"))
 
             if action == "edit_subject":
@@ -3124,20 +3224,107 @@ def admin_exams() -> Any:
                 s_max = safe_float(request.form.get("max_marks"), 100.0)
                 s_pass = safe_float(request.form.get("pass_marks"), 33.0)
                 t_id = request.form.get("assigned_teacher_id", type=int) or None
+                target_cls = (request.form.get("target_class") or "").strip()
+                target_stream = (request.form.get("target_stream") or "").strip()
+                is_optional = 1 if (request.form.get("is_optional") or "0").strip() in ("1", "true", "yes", "on") else 0
                 if exam_id and sub_id and sub_name:
                     try:
                         conn.execute(
                             """
                             UPDATE exam_subjects
-                            SET subject_name=?, exam_date=?, start_time=?, end_time=?, max_marks=?, pass_marks=?, assigned_teacher_id=?
+                            SET subject_name=?, target_class=?, target_stream=?, is_optional=?,
+                                exam_date=?, start_time=?, end_time=?, max_marks=?, pass_marks=?, assigned_teacher_id=?
                             WHERE id=? AND exam_id=?
                             """,
-                            (sub_name, s_date, s_start, s_end, s_max, s_pass, t_id, sub_id, exam_id),
+                            (sub_name, target_cls, target_stream, is_optional, s_date, s_start, s_end, s_max, s_pass, t_id, sub_id, exam_id),
                         )
                         conn.commit()
-                        flash(f"Updated subject '{sub_name}' and assigned teacher.", "success")
+                        flash(f"Updated subject '{sub_name}' ({format_subject_scope_label({'target_class': target_cls, 'target_stream': target_stream, 'is_optional': is_optional})}).", "success")
                     except Exception as exc:
-                        flash(f"Could not update subject (duplicate name?): {exc}", "danger")
+                        flash(f"Could not update subject (duplicate subject for same class & stream?): {exc}", "danger")
+                return redirect(url_for("admin.admin_exams", exam_id=exam_id, tab="overview"))
+
+            if action == "bulk_assign_stream":
+                exam_id = request.form.get("exam_id", type=int) or 0
+                sids = [int(x) for x in request.form.getlist("student_ids[]") if x.isdigit()]
+                new_stream = (request.form.get("stream") or "").strip()
+                new_enrolled = (request.form.get("enrolled_subjects") or "").strip()
+                apply_enrolled = request.form.get("apply_enrolled_subjects") == "1" or bool(new_enrolled)
+                if not sids:
+                    flash("Select at least one student to update stream / electives.", "warning")
+                else:
+                    ph = ",".join("?" for _ in sids)
+                    if apply_enrolled:
+                        conn.execute(
+                            f"UPDATE students SET stream=?, enrolled_subjects=? WHERE id IN ({ph})",  # nosec B608
+                            (new_stream, new_enrolled, *sids),
+                        )
+                    else:
+                        conn.execute(
+                            f"UPDATE students SET stream=? WHERE id IN ({ph})",  # nosec B608
+                            (new_stream, *sids),
+                        )
+                    conn.commit()
+                    invalidate_search_cache()
+                    flash(
+                        f"Updated stream to '{new_stream or 'General / Unset'}' for {len(sids)} student(s).",
+                        "success",
+                    )
+                return redirect(url_for("admin.admin_exams", exam_id=exam_id, tab="overview"))
+
+            if action == "save_student_exam_subjects":
+                exam_id = request.form.get("exam_id", type=int) or 0
+                stu_id = request.form.get("student_id", type=int) or 0
+                selected_sub_ids = {int(x) for x in request.form.getlist("subject_ids[]") if x.isdigit()}
+                if not exam_id or not stu_id:
+                    flash("Select a student to customize exam subjects.", "warning")
+                    return redirect(url_for("admin.admin_exams", exam_id=exam_id, tab="overview"))
+                stu_row = conn.execute("SELECT * FROM students WHERE id=?", (stu_id,)).fetchone()
+                if not stu_row:
+                    flash("Student not found.", "danger")
+                    return redirect(url_for("admin.admin_exams", exam_id=exam_id, tab="overview"))
+                stu_d = dict(stu_row)
+                opt_stream = request.form.get("student_stream")
+                opt_enrolled = request.form.get("student_enrolled_subjects")
+                if opt_stream is not None or opt_enrolled is not None:
+                    upd_stream = stu_d.get("stream") or "" if opt_stream is None else opt_stream.strip()
+                    upd_enr = stu_d.get("enrolled_subjects") or "" if opt_enrolled is None else opt_enrolled.strip()
+                    conn.execute(
+                        "UPDATE students SET stream=?, enrolled_subjects=? WHERE id=?",
+                        (upd_stream, upd_enr, stu_id),
+                    )
+                    stu_d["stream"] = upd_stream
+                    stu_d["enrolled_subjects"] = upd_enr
+                all_subs = [
+                    dict(r)
+                    for r in conn.execute("SELECT * FROM exam_subjects WHERE exam_id=?", (exam_id,)).fetchall()
+                ]
+                for sub in all_subs:
+                    sub_id_i = int(sub["id"])
+                    default_applies = subject_applies_to_student(sub, stu_d, override_mode=None)
+                    want = sub_id_i in selected_sub_ids
+                    if want == default_applies:
+                        conn.execute(
+                            "DELETE FROM student_exam_subjects WHERE exam_id=? AND student_id=? AND subject_id=?",
+                            (exam_id, stu_id, sub_id_i),
+                        )
+                    else:
+                        mode = "include" if want else "exclude"
+                        conn.execute(
+                            """
+                            INSERT INTO student_exam_subjects (exam_id, student_id, subject_id, mode, updated_by, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(exam_id, student_id, subject_id) DO UPDATE SET
+                                mode=excluded.mode, updated_by=excluded.updated_by, updated_at=excluded.updated_at
+                            """,
+                            (exam_id, stu_id, sub_id_i, mode, actor, now_str),
+                        )
+                conn.commit()
+                invalidate_search_cache()
+                flash(
+                    f"Saved {len(selected_sub_ids)} exam subject(s) for {stu_d['name']} ({stu_d.get('school_class') or '-'}{' · ' + stu_d['stream'] if stu_d.get('stream') else ''}).",
+                    "success",
+                )
                 return redirect(url_for("admin.admin_exams", exam_id=exam_id, tab="overview"))
 
             if action == "delete_subject":
@@ -3244,7 +3431,37 @@ def admin_exams() -> Any:
             else []
         )
         seating_views = build_seating_plan_views(conn, selected_exam_id) if selected_exam_id else None
-        eligible_count = len(get_exam_eligible_students(conn, selected_exam)) if selected_exam else 0
+        eligible_students_all = get_exam_eligible_students(conn, selected_exam) if selected_exam else []
+        eligible_count = len(eligible_students_all)
+        exam_students_scope_list: List[Dict[str, Any]] = []
+        if selected_exam_id and active_tab == "overview" and eligible_students_all:
+            all_ex_subs = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM exam_subjects WHERE exam_id=? ORDER BY sort_order ASC, exam_date ASC, id ASC",
+                    (selected_exam_id,),
+                ).fetchall()
+            ]
+            ov_map = load_student_exam_subject_overrides(conn, selected_exam_id)
+            for st_row in eligible_students_all:
+                st_id_i = int(st_row["id"])
+                assigned_subs = get_student_exam_subjects(
+                    conn, selected_exam_id, st_row, all_subjects=all_ex_subs, overrides_map=ov_map
+                )
+                ov_cnt = sum(1 for (s_k, _sub_k) in ov_map.keys() if s_k == st_id_i)
+                exam_students_scope_list.append({
+                    "id": st_id_i,
+                    "name": st_row.get("name") or "-",
+                    "admission_number": st_row.get("admission_number") or "-",
+                    "roll_number": st_row.get("roll_number") or "-",
+                    "school_class": st_row.get("school_class") or "",
+                    "batch": st_row.get("batch") or "",
+                    "stream": st_row.get("stream") or "",
+                    "enrolled_subjects": st_row.get("enrolled_subjects") or "",
+                    "assigned_subject_ids": [int(x["id"]) for x in assigned_subs],
+                    "assigned_count": len(assigned_subs),
+                    "override_count": ov_cnt,
+                })
         pending_requests_count = int(
             conn.execute(
                 "SELECT COUNT(*) FROM marks_change_requests WHERE (? = 0 OR exam_id = ?) AND status IN ('Pending','Reviewed')",
@@ -3324,6 +3541,8 @@ def admin_exams() -> Any:
         exam_rooms=exam_rooms,
         seating_views=seating_views,
         eligible_count=eligible_count,
+        exam_stream_bundles=EXAM_STREAM_SUBJECT_BUNDLES,
+        exam_students_scope_list=exam_students_scope_list,
         pending_requests_count=pending_requests_count,
         total_requests_count=total_requests_count,
         change_requests=change_requests,
@@ -3455,13 +3674,28 @@ def admin_exam_export_csv(exam_id: int) -> Any:
         return "Exam not found", 404
     buf = io.StringIO()
     w = csv.writer(buf)
-    sub_names = [csv_safe(s["subject_name"]) for s in ds["subjects"]]
-    w.writerow(["Rank", "Admission No", "Roll No", "Student Name", "Class", "Batch", *sub_names, "Total", "Max", "Percentage", "Grade", "Status"])
+    sub_hdrs_list = []
+    for s in ds["subjects"]:
+        sc = format_subject_scope_label(s)
+        lbl = f"{s['subject_name']} ({sc})" if sc != "All Classes" else str(s["subject_name"])
+        sub_hdrs_list.append(csv_safe(lbl))
+    w.writerow(["Rank", "Admission No", "Roll No", "Student Name", "Class", "Stream", "Batch", *sub_hdrs_list, "Total", "Max", "Percentage", "Grade", "Status"])
     for e in ds["entries"]:
         st = e["student"]
         sm = e["summary"]
-        vals = ["ABS" if s["is_absent"] else (s["marks_obtained"] if s["marks_obtained"] is not None else "-") for s in e["subjects"]]
-        w.writerow([e["rank"], csv_safe(st["admission_number"]), csv_safe(st["roll_number"]), csv_safe(st["name"]), csv_safe(st["school_class"]), csv_safe(st["batch"]), *vals, sm["total_obtained"], sm["total_max"], sm["percentage"], csv_safe(sm["grade"]), csv_safe(sm["status"])])
+        by_sub = {int(b["subject_id"]): b for b in e["subjects"] if b.get("subject_id") is not None}
+        vals = []
+        for s in ds["subjects"]:
+            b = by_sub.get(int(s["id"]))
+            if not b:
+                vals.append("N/A")
+            elif b["is_absent"]:
+                vals.append("ABS")
+            elif b["marks_obtained"] is not None:
+                vals.append(b["marks_obtained"])
+            else:
+                vals.append("-")
+        w.writerow([e["rank"], csv_safe(st["admission_number"]), csv_safe(st["roll_number"]), csv_safe(st["name"]), csv_safe(st["school_class"]), csv_safe(st.get("stream") or ""), csv_safe(st["batch"]), *vals, sm["total_obtained"], sm["total_max"], sm["percentage"], csv_safe(sm["grade"]), csv_safe(sm["status"])])
     return Response(buf.getvalue(), mimetype="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="exam_{exam_id}_marks.csv"'})
 
 
@@ -3476,20 +3710,35 @@ def admin_exam_export_excel(exam_id: int) -> Any:
         conn.close()
     if not ds:
         return "Exam not found", 404
-    sub_hdrs = "".join(f"<th>{html.escape(csv_safe(s['subject_name']))}</th>" for s in ds["subjects"])
+    sub_hdrs_parts = []
+    for s in ds["subjects"]:
+        sc = format_subject_scope_label(s)
+        lbl = f"{s['subject_name']} ({sc})" if sc != "All Classes" else str(s["subject_name"])
+        sub_hdrs_parts.append(f"<th>{html.escape(csv_safe(lbl))}</th>")
+    sub_hdrs = "".join(sub_hdrs_parts)
     rows_html = []
     for e in ds["entries"]:
         st, sm = e["student"], e["summary"]
-        cells = "".join(
-            f"<td>{'ABS' if s['is_absent'] else (s['marks_obtained'] if s['marks_obtained'] is not None else '-')}</td>"
-            for s in e["subjects"]
-        )
+        by_sub = {int(b["subject_id"]): b for b in e["subjects"] if b.get("subject_id") is not None}
+        cell_parts = []
+        for s in ds["subjects"]:
+            b = by_sub.get(int(s["id"]))
+            if not b:
+                val = "N/A"
+            elif b["is_absent"]:
+                val = "ABS"
+            elif b["marks_obtained"] is not None:
+                val = b["marks_obtained"]
+            else:
+                val = "-"
+            cell_parts.append(f"<td>{val}</td>")
+        cells = "".join(cell_parts)
         rows_html.append(
             f"<tr><td>{e['rank']}</td><td>{html.escape(csv_safe(st['admission_number'] or ''))}</td><td>{html.escape(csv_safe(st['name']))}</td>"
-            f"<td>{html.escape(csv_safe(st['school_class'] or ''))}</td>{cells}<td>{sm['total_obtained']}</td><td>{sm['total_max']}</td>"
+            f"<td>{html.escape(csv_safe(st['school_class'] or ''))}</td><td>{html.escape(csv_safe(st.get('stream') or ''))}</td>{cells}<td>{sm['total_obtained']}</td><td>{sm['total_max']}</td>"
             f"<td>{sm['percentage']}%</td><td>{html.escape(csv_safe(sm['grade']))}</td><td>{html.escape(csv_safe(sm['status']))}</td></tr>"
         )
-    doc = f"<html><head><meta charset='utf-8'></head><body><h3>{html.escape(csv_safe(ds['exam']['name']))}</h3><table border='1'><tr><th>Rank</th><th>Adm No</th><th>Name</th><th>Class</th>{sub_hdrs}<th>Total</th><th>Max</th><th>%</th><th>Grade</th><th>Status</th></tr>{''.join(rows_html)}</table></body></html>"
+    doc = f"<html><head><meta charset='utf-8'></head><body><h3>{html.escape(csv_safe(ds['exam']['name']))}</h3><table border='1'><tr><th>Rank</th><th>Adm No</th><th>Name</th><th>Class</th><th>Stream</th>{sub_hdrs}<th>Total</th><th>Max</th><th>%</th><th>Grade</th><th>Status</th></tr>{''.join(rows_html)}</table></body></html>"
     return Response(doc, mimetype="application/vnd.ms-excel; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="exam_{exam_id}_marks.xls"'})
 
 
@@ -3573,8 +3822,10 @@ def admin_admit_cards_print() -> Any:
         if not exam:
             flash("Exam not found.", "warning")
             return redirect(url_for("admin.admin_admit_cards"))
+        ensure_exam_subject_scoping_schema(conn)
         exam_d = dict(exam)
         subjects = [dict(r) for r in conn.execute("SELECT * FROM exam_subjects WHERE exam_id=? ORDER BY exam_date ASC, start_time ASC, id ASC", (exam_id,)).fetchall()]
+        overrides_map = load_student_exam_subject_overrides(conn, exam_id)
         if student_id:
             students = [dict(r) for r in conn.execute("SELECT * FROM students WHERE id=?", (student_id,)).fetchall()]
         else:
@@ -3586,8 +3837,11 @@ def admin_admit_cards_print() -> Any:
             ac = ensure_student_admit_card(conn, exam_d, st, issued_by=actor)
             if room_filter and str(ac.get("room_no") or "").strip().lower() != room_filter.lower():
                 continue
+            stu_subjects = get_student_exam_subjects(
+                conn, exam_id, st, all_subjects=subjects, overrides_map=overrides_map
+            )
             v_url = f"{base}/verify/admit/{ac['verify_token']}"
-            cards.append({"student": st, "admit": ac, "subjects": subjects, "qr_svg": generate_qr_svg(v_url, size_px=qr_sz), "verify_url": v_url})
+            cards.append({"student": st, "admit": ac, "subjects": stu_subjects, "qr_svg": generate_qr_svg(v_url, size_px=qr_sz), "verify_url": v_url})
         conn.commit()
     finally:
         conn.close()

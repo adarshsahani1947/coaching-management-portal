@@ -39,8 +39,18 @@ def _check_scanner_auth() -> tuple[bool, bool, bool]:
     return False, is_active, is_active
 
 
-def _resolve_student_subject_for_date(conn: Any, exam_id: int, school_class: str, scan_date: str, fallback_name: str) -> str:
-    """Resolve class-specific subject from `exam_timetable` first, then `exam_subjects`."""
+def _resolve_student_subject_for_date(
+    conn: Any,
+    exam_id: int,
+    student_row: Any,
+    scan_date: str,
+    fallback_name: str,
+) -> str:
+    """Resolve class/stream/elective-specific subject from `exam_timetable` or `exam_subjects`."""
+    from app.services.portal_helpers import get_student_exam_subjects
+
+    stu_d = dict(student_row) if student_row is not None else {}
+    school_class = str(stu_d.get("school_class") or "").strip()
     if school_class:
         tt = conn.execute(
             """
@@ -48,10 +58,15 @@ def _resolve_student_subject_for_date(conn: Any, exam_id: int, school_class: str
             WHERE exam_id = ? AND LOWER(TRIM(COALESCE(school_class,''))) = LOWER(?) AND exam_date = ?
             ORDER BY sort_order ASC, id ASC LIMIT 1
             """,
-            (int(exam_id), school_class.strip(), scan_date),
+            (int(exam_id), school_class, scan_date),
         ).fetchone()
         if tt and tt["subject_name"]:
             return str(tt["subject_name"])
+    if stu_d.get("id"):
+        stu_subs = get_student_exam_subjects(conn, int(exam_id), stu_d)
+        for s in stu_subs:
+            if str(s.get("exam_date") or "").strip()[:10] == scan_date and s.get("subject_name"):
+                return str(s["subject_name"])
     sub = conn.execute(
         "SELECT subject_name FROM exam_subjects WHERE exam_id = ? AND exam_date = ? ORDER BY sort_order ASC, id ASC LIMIT 1",
         (int(exam_id), scan_date),
@@ -90,7 +105,7 @@ def _record_single_scan(
     if not stu or not ex:
         return {"ok": False, "status": 404, "error": "Student or exam not found."}
 
-    subject_name = _resolve_student_subject_for_date(conn, int(ac["exam_id"]), str(stu["school_class"] or ""), scan_date, str(ex["name"]))
+    subject_name = _resolve_student_subject_for_date(conn, int(ac["exam_id"]), stu, scan_date, str(ex["name"]))
     assigned_room = str(ac["room_no"] or "").strip()
     if not assigned_room:
         sub_rm = conn.execute(

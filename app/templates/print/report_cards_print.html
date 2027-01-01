@@ -4,6 +4,7 @@
 <style nonce="{{ csp_nonce }}">
   {% set pp = per_page|default(1)|int %}
   @media print {
+    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
     @page { size: A4 portrait; margin: {{ '5mm' if pp == 1 else '4mm' }}; }
     .as-rc-sheet { page-break-after: always; break-after: page; }
     .as-rc-sheet:last-child { page-break-after: auto; break-after: auto; }
@@ -23,6 +24,23 @@
     padding-top: 1px;
     letter-spacing: 0.04em;
   }
+  .rc-bio-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: {{ '4px 16px' if pp == 1 else ('2px 12px' if pp == 2 else '1.5px 10px') }};
+    margin-bottom: {{ '10px' if pp == 1 else '6px' }};
+    padding: {{ '7px 10px' if pp == 1 else '4px 8px' }};
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+    border-radius: 6px;
+    font-size: {{ '0.84rem' if pp == 1 else ('0.73rem' if pp == 2 else '0.64rem') }};
+    line-height: 1.35;
+    color: #0f172a;
+  }
+  .rc-bio-cell {
+    min-width: 0;
+    word-break: break-word;
+  }
   {% if pp == 2 %}
   .as-rc-card { font-size: 0.75rem; }
   .as-rc-card .as-table th, .as-rc-card .as-table td { padding: 2px 5px !important; font-size: 0.7rem !important; }
@@ -37,7 +55,7 @@
 <div class="as-no-print as-page-head">
   <div>
     <h1>📜 Exam Report Cards &mdash; {{ dataset.exam.name }}</h1>
-    <p class="as-page-sub">Session {{ dataset.exam.academic_session }} &bull; {{ dataset.entries|length }} student(s) &bull; {{ pp }} per A4 page &bull; Zero usernames printed</p>
+    <p class="as-page-sub">Session {{ dataset.exam.academic_session }} &bull; {{ dataset.entries|length }} student(s) &bull; {{ pp }} per A4 page &bull; Zero usernames or mobile numbers printed</p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
     <span style="font-size:0.8rem;font-weight:700;color:#0c4a6e;">Results / A4 Page:</span>
@@ -84,17 +102,13 @@
       </div>
     </div>
 
-    <div class="as-grid as-grid-2" style="margin-bottom:{{ '10px' if pp == 1 else '6px' }};font-size:{{ '0.86rem' if pp == 1 else '0.74rem' }};gap:4px 12px;">
-      <div>
-        <div><strong>Student Name:</strong> {{ st.name }}</div>
-        <div><strong>Father / Guardian:</strong> {{ st.father_name or '-' }}</div>
-        <div><strong>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}:</strong> {{ st.school_class or '-' }} / {{ st.batch or '-' }}</div>
-      </div>
-      <div>
-        <div><strong>Exam Roll No:</strong> <span style="font-family:monospace;font-weight:900;color:#0369a1;">{{ item.exam_roll_number or st.roll_number or '-' }}</span></div>
-        <div><strong>Admission No:</strong> {{ st.admission_number or '-' }} &bull; <strong>Class Roll:</strong> {{ st.roll_number or '-' }}</div>
-        <div><strong>Exam Type:</strong> {{ dataset.exam.exam_type }}</div>
-      </div>
+    <div class="rc-bio-grid">
+      <div class="rc-bio-cell"><strong>Student Name:</strong> {{ st.name }}</div>
+      <div class="rc-bio-cell"><strong>Exam Roll No:</strong> <span style="font-family:monospace;font-weight:900;color:#0369a1;">{{ item.exam_roll_number or st.roll_number or '-' }}</span></div>
+      <div class="rc-bio-cell"><strong>Father / Guardian:</strong> {{ st.father_name or '-' }}</div>
+      <div class="rc-bio-cell"><strong>Admission No / Class Roll:</strong> {{ st.admission_number or '-' }} / {{ st.roll_number or '-' }}</div>
+      <div class="rc-bio-cell"><strong>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}:</strong> {{ st.school_class or '-' }}{% if st.stream %} &bull; {{ st.stream }}{% endif %} ({{ st.batch or '-' }})</div>
+      <div class="rc-bio-cell"><strong>Exam Type:</strong> {{ dataset.exam.exam_type }}</div>
     </div>
 
     <div class="as-table-wrap">

@@ -938,6 +938,304 @@ def test_public_result_lookup_and_admit_card_print_layout(app, client, login_as)
     assert "Mob: 9876543210" in txt_rcpt
 
 
+def test_versatile_multi_class_stream_elective_exams_and_report_card_print(app, login_as):
+    """
+    Verify:
+      1) Report Card print uses 2-column paired details grid (.rc-bio-grid) with !important print lock & displays stream.
+      2) Same-day different subjects for different classes (05 Jan: Class 9 -> Science, Class 10 -> History)
+         AND same subject name on different dates for different classes/streams (Math Class 9 vs Math Class 12 Science).
+      3) Class 11/12 Science (PCM vs PCB), Commerce, and Arts students each receive ONLY their own subjects
+         on Admit Cards, Marks Entry Sheet, Marks Progress, Report Cards, and Public /results.
+      4) Per-(school_class, stream) ranking isolates Class 9, Class 10, Class 12 Science, Commerce, Arts.
+      5) Admin Web UI actions (add_subject, add_subject_bundle, bulk_assign_stream, save_student_exam_subjects)
+         and legacy DB migration `ensure_exam_subject_scoping_schema` preserve IDs cleanly.
+    """
+    import re
+    import sqlite3
+    from app.database.schema import get_db_connection
+    from app.core.security import hash_password
+    from app.services.portal_helpers import (
+        build_marks_entry_progress,
+        build_marks_sheet,
+        build_report_card_dataset,
+        ensure_exam_subject_scoping_schema,
+        get_student_exam_subjects,
+        save_marks_entries,
+    )
+
+    # 0) Test legacy DB migration preserves exact row IDs while upgrading UNIQUE constraint
+    mem = sqlite3.connect(":memory:")
+    mem.row_factory = sqlite3.Row
+    mem.execute("CREATE TABLE exams (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)")
+    mem.execute("CREATE TABLE students (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)")
+    mem.execute(
+        """
+        CREATE TABLE exam_subjects (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            exam_id INTEGER NOT NULL,
+            subject_name TEXT NOT NULL,
+            exam_date TEXT DEFAULT '',
+            start_time TEXT DEFAULT '',
+            end_time TEXT DEFAULT '',
+            room_no TEXT DEFAULT '',
+            max_marks REAL NOT NULL DEFAULT 100,
+            pass_marks REAL NOT NULL DEFAULT 33,
+            assigned_teacher_id INTEGER,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(exam_id, subject_name)
+        )
+        """
+    )
+    mem.execute("INSERT INTO exams (id, name) VALUES (1, 'Legacy Exam')")
+    mem.execute("INSERT INTO exam_subjects (id, exam_id, subject_name, exam_date) VALUES (42, 1, 'Mathematics', '2027-01-05')")
+    mem.commit()
+    ensure_exam_subject_scoping_schema(mem)
+    mem.execute(
+        "INSERT INTO exam_subjects (exam_id, subject_name, target_class, target_stream, exam_date) VALUES (1, 'Mathematics', 'Class 12', 'Science', '2027-01-07')"
+    )
+    rows_mig = mem.execute("SELECT id, subject_name, target_class, target_stream FROM exam_subjects ORDER BY id").fetchall()
+    assert len(rows_mig) == 2
+    assert int(rows_mig[0]["id"]) == 42
+    assert rows_mig[1]["target_class"] == "Class 12" and rows_mig[1]["target_stream"] == "Science"
+    mem.close()
+
+    # 1) Seed multi-class + Class 12 Science (PCM & PCB) / Commerce / Arts students
+    with app.app_context():
+        conn = get_db_connection()
+        ensure_exam_subject_scoping_schema(conn)
+        pw = hash_password("StudentPass!2027")
+        students_spec = [
+            ("v_c9", "Rohan C9", "Class 9", "Morning", "", "", "27901", "1"),
+            ("v_c10", "Sita C10", "Class 10", "Morning", "", "", "27902", "1"),
+            ("v_12pcm", "Aryan PCM", "Class 12", "Morning", "Science", "Mathematics", "27903", "1"),
+            ("v_12pcb", "Kavya PCB", "Class 12", "Morning", "Science", "Biology", "27904", "2"),
+            ("v_12com", "Dev Commerce", "Class 12", "Morning", "Commerce", "", "27905", "3"),
+            ("v_12art", "Meera Arts", "Class 12", "Morning", "Arts", "", "27906", "4"),
+        ]
+        sids = {}
+        for uname, nm, cls, bat, strm, enr, adm, rn in students_spec:
+            cur = conn.execute(
+                """
+                INSERT INTO students (
+                    username, password_hash, name, father_name, dob, gender, phone,
+                    school_class, batch, stream, enrolled_subjects, admission_number, roll_number, status
+                ) VALUES (?, ?, ?, 'Guardian', '2010-05-05', 'Male', '9800000001', ?, ?, ?, ?, ?, ?, 'Active')
+                """,
+                (uname, pw, nm, cls, bat, strm, enr, adm, rn),
+            )
+            sids[uname] = int(cur.lastrowid)
+
+        cur_ex = conn.execute(
+            """
+            INSERT INTO exams (
+                name, exam_type, academic_session, exam_date, target_class, target_classes,
+                status, admit_cards_released, results_published, created_at
+            ) VALUES ('Annual Multi-Stream Exam 2027', 'Annual', '2026-27', '2027-01-05',
+                      'Class 9', 'Class 9,Class 10,Class 12', 'Active', 1, 1, '2027-01-01 09:00:00')
+            """
+        )
+        exam_id = int(cur_ex.lastrowid)
+        conn.commit()
+        conn.close()
+
+    # 2) Use Admin Web UI POST actions to schedule same-day different subjects, same subject across classes, and bundles
+    admin_c = login_as("admin", "testadmin", "AdminPass!2026")
+    r_ov = admin_c.get(f"/admin/exams?exam_id={exam_id}&tab=overview")
+    assert r_ov.status_code == 200
+    csrf_m = re.search(r'name="csrf_token"\s+value="([^"]+)"', r_ov.data.decode("utf-8"))
+    assert csrf_m
+    csrf_tok = csrf_m.group(1)
+
+    def _post_exam(payload):
+        payload = {"csrf_token": csrf_tok, "exam_id": str(exam_id), **payload}
+        resp = admin_c.post("/admin/exams", data=payload, follow_redirects=True)
+        assert resp.status_code == 200
+        return resp
+
+    # Same day 2027-01-05: Class 9 -> Science, Class 10 -> History!
+    _post_exam({"action": "add_subject", "subject_name": "Science", "target_class": "Class 9", "target_stream": "", "is_optional": "0", "exam_date": "2027-01-05"})
+    _post_exam({"action": "add_subject", "subject_name": "History", "target_class": "Class 10", "target_stream": "", "is_optional": "0", "exam_date": "2027-01-05"})
+    # Same subject name 'Mathematics' on DIFFERENT days for Class 9 vs Class 12 Science (Optional)!
+    _post_exam({"action": "add_subject", "subject_name": "Mathematics", "target_class": "Class 9", "target_stream": "", "is_optional": "0", "exam_date": "2027-01-06"})
+    _post_exam({"action": "add_subject", "subject_name": "Physics", "target_class": "Class 12", "target_stream": "Science", "is_optional": "0", "exam_date": "2027-01-05"})
+    _post_exam({"action": "add_subject", "subject_name": "Mathematics", "target_class": "Class 12", "target_stream": "Science", "is_optional": "1", "exam_date": "2027-01-07"})
+    _post_exam({"action": "add_subject", "subject_name": "Biology", "target_class": "Class 12", "target_stream": "Science", "is_optional": "1", "exam_date": "2027-01-07"})
+    _post_exam({"action": "add_subject", "subject_name": "Accountancy", "target_class": "Class 12", "target_stream": "Commerce", "is_optional": "0", "exam_date": "2027-01-05"})
+    # 1-click Arts bundle for Class 12 Arts
+    _post_exam({"action": "add_subject_bundle", "bundle_key": "arts", "target_class": "Class 12", "target_stream_override": "__AUTO__", "start_date": "2027-01-05"})
+
+    with app.app_context():
+        conn = get_db_connection()
+        subs_all = [dict(r) for r in conn.execute("SELECT * FROM exam_subjects WHERE exam_id=? ORDER BY id", (exam_id,)).fetchall()]
+        by_key = {(s["subject_name"], s["target_class"], s["target_stream"]): s for s in subs_all}
+
+        # Verify Class 9 student gets ONLY Class 9 Science + Class 9 Math
+        st_c9 = dict(conn.execute("SELECT * FROM students WHERE id=?", (sids["v_c9"],)).fetchone())
+        c9_subs = [s["subject_name"] for s in get_student_exam_subjects(conn, exam_id, st_c9)]
+        assert set(c9_subs) == {"Science", "Mathematics"}
+
+        # Verify Class 10 student gets ONLY Class 10 History (same day 05 Jan, different subject!)
+        st_c10 = dict(conn.execute("SELECT * FROM students WHERE id=?", (sids["v_c10"],)).fetchone())
+        c10_subs = [s["subject_name"] for s in get_student_exam_subjects(conn, exam_id, st_c10)]
+        assert c10_subs == ["History"]
+
+        # Verify Class 12 PCM gets Physics + Mathematics (NOT Biology, NOT Accountancy, NOT Arts History)
+        st_pcm = dict(conn.execute("SELECT * FROM students WHERE id=?", (sids["v_12pcm"],)).fetchone())
+        pcm_subs = [s["subject_name"] for s in get_student_exam_subjects(conn, exam_id, st_pcm)]
+        assert set(pcm_subs) == {"Physics", "Mathematics"}
+
+        # Verify Class 12 PCB gets Physics + Biology (NOT Mathematics)
+        st_pcb = dict(conn.execute("SELECT * FROM students WHERE id=?", (sids["v_12pcb"],)).fetchone())
+        pcb_subs = [s["subject_name"] for s in get_student_exam_subjects(conn, exam_id, st_pcb)]
+        assert set(pcb_subs) == {"Physics", "Biology"}
+
+        # Verify Marks Entry Sheet for Class 12 Commerce Accountancy lists ONLY Dev Commerce
+        acc_sub = by_key[("Accountancy", "Class 12", "Commerce")]
+        ms_acc = build_marks_sheet(conn, exam_id, subject_id=acc_sub["id"])
+        assert [r["student_id"] for r in ms_acc["rows"]] == [sids["v_12com"]]
+
+        # Verify Marks Entry Progress counts ONLY eligible students per subject
+        prog = {p["subject_id"]: p for p in build_marks_entry_progress(conn, exam_id)}
+        assert prog[acc_sub["id"]]["total"] == 1
+        assert prog[by_key[("Physics", "Class 12", "Science")]["id"]]["total"] == 2
+        assert prog[by_key[("Biology", "Class 12", "Science")]["id"]]["total"] == 1
+
+        # Save marks for each student in their own subjects
+        save_marks_entries(conn, exam_id=exam_id, subject_id=by_key[("Science", "Class 9", "")]["id"], entries=[{"student_id": sids["v_c9"], "marks_obtained": 88}], actor_role="Admin", actor_name="Admin")
+        save_marks_entries(conn, exam_id=exam_id, subject_id=by_key[("Mathematics", "Class 9", "")]["id"], entries=[{"student_id": sids["v_c9"], "marks_obtained": 92}], actor_role="Admin", actor_name="Admin")
+        save_marks_entries(conn, exam_id=exam_id, subject_id=by_key[("History", "Class 10", "")]["id"], entries=[{"student_id": sids["v_c10"], "marks_obtained": 80}], actor_role="Admin", actor_name="Admin")
+        save_marks_entries(conn, exam_id=exam_id, subject_id=by_key[("Physics", "Class 12", "Science")]["id"], entries=[{"student_id": sids["v_12pcm"], "marks_obtained": 95}, {"student_id": sids["v_12pcb"], "marks_obtained": 85}], actor_role="Admin", actor_name="Admin")
+        save_marks_entries(conn, exam_id=exam_id, subject_id=by_key[("Mathematics", "Class 12", "Science")]["id"], entries=[{"student_id": sids["v_12pcm"], "marks_obtained": 91}], actor_role="Admin", actor_name="Admin")
+        save_marks_entries(conn, exam_id=exam_id, subject_id=by_key[("Biology", "Class 12", "Science")]["id"], entries=[{"student_id": sids["v_12pcb"], "marks_obtained": 90}], actor_role="Admin", actor_name="Admin")
+        save_marks_entries(conn, exam_id=exam_id, subject_id=acc_sub["id"], entries=[{"student_id": sids["v_12com"], "marks_obtained": 78}], actor_role="Admin", actor_name="Admin")
+
+        # Report card dataset: each student graded ONLY on own subjects, ranked within (class, stream)!
+        ds = build_report_card_dataset(conn, exam_id)
+        by_stu = {e["student"]["id"]: e for e in ds["entries"]}
+        assert by_stu[sids["v_c9"]]["summary"]["total_max"] == 200.0
+        assert by_stu[sids["v_c9"]]["rank"] == 1
+        assert by_stu[sids["v_c10"]]["summary"]["total_max"] == 100.0
+        assert by_stu[sids["v_c10"]]["rank"] == 1
+        assert by_stu[sids["v_12pcm"]]["rank"] == 1
+        assert by_stu[sids["v_12pcb"]]["rank"] == 2
+        assert by_stu[sids["v_12com"]]["rank"] == 1
+        assert [s["subject_name"] for s in by_stu[sids["v_12com"]]["subjects"]] == ["Accountancy"]
+        conn.close()
+
+    # 3) Test per-student override via Web UI (give Aryan PCM also Biology for this exam)
+    with app.app_context():
+        conn = get_db_connection()
+        subs_all = [dict(r) for r in conn.execute("SELECT * FROM exam_subjects WHERE exam_id=?", (exam_id,)).fetchall()]
+        by_key = {(s["subject_name"], s["target_class"], s["target_stream"]): s for s in subs_all}
+        phy_id = str(by_key[("Physics", "Class 12", "Science")]["id"])
+        m12_id = str(by_key[("Mathematics", "Class 12", "Science")]["id"])
+        bio_id = str(by_key[("Biology", "Class 12", "Science")]["id"])
+        conn.close()
+    _post_exam({
+        "action": "save_student_exam_subjects",
+        "student_id": str(sids["v_12pcm"]),
+        "student_stream": "Science",
+        "student_enrolled_subjects": "Mathematics",
+        "subject_ids[]": [phy_id, m12_id, bio_id],
+    })
+    with app.app_context():
+        conn = get_db_connection()
+        st_pcm = dict(conn.execute("SELECT * FROM students WHERE id=?", (sids["v_12pcm"],)).fetchone())
+        pcm_subs_after = {s["subject_name"] for s in get_student_exam_subjects(conn, exam_id, st_pcm)}
+        assert pcm_subs_after == {"Physics", "Mathematics", "Biology"}
+        conn.close()
+
+    # 4) Verify Admit Card Print renders ONLY student's scoped subjects (e.g. Dev Commerce -> Accountancy only)
+    r_ac_com = admin_c.get(f"/admin/admit-cards/print?exam_id={exam_id}&student_id={sids['v_12com']}&per_page=1")
+    assert r_ac_com.status_code == 200
+    h_ac_com = r_ac_com.data.decode("utf-8")
+    assert "Accountancy" in h_ac_com
+    assert "Commerce" in h_ac_com
+    assert "Physics" not in h_ac_com
+    assert "Biology" not in h_ac_com
+
+    # 5) Verify Report Card Print uses 2-column paired bio grid (.rc-bio-grid) + displays stream!
+    r_rc = admin_c.get(f"/admin/exams/{exam_id}/report-cards?per_page=2")
+    assert r_rc.status_code == 200
+    h_rc = r_rc.data.decode("utf-8")
+    assert "rc-bio-grid" in h_rc
+    assert "grid-template-columns: repeat(2, minmax(0, 1fr)) !important;" in h_rc
+    assert "Commerce" in h_rc
+    assert "Science" in h_rc
+
+    # 6) Verify CSV export aligns columns cleanly with N/A for non-applicable subjects
+    r_csv = admin_c.get(f"/admin/exams/{exam_id}/export.csv")
+    assert r_csv.status_code == 200
+    csv_txt = r_csv.data.decode("utf-8")
+    assert "Stream" in csv_txt.splitlines()[0]
+    assert "N/A" in csv_txt
+
+
+def test_fee_student_status_shows_already_paid_amounts(app, login_as):
+    """Verify Fee Update page exposes already-paid month status & exact paid amounts for Admin and Teacher."""
+    from app.database.schema import get_db_connection
+    from app.core.security import hash_password
+    from app.services.portal_helpers import collect_fee_payment
+
+    with app.app_context():
+        conn = get_db_connection()
+        pw = hash_password("StudentPass!2027")
+        cur = conn.execute(
+            """
+            INSERT INTO students (
+                username, password_hash, name, father_name, dob, gender, phone,
+                school_class, batch, admission_number, roll_number, monthly_fee, status
+            ) VALUES ('fee_paid_stu', ?, 'Adarsh Paid Test', 'Guardian', '2011-01-01', 'Male',
+                      '9811111111', 'Class 9', 'Morning', '27950', '9', 1500, 'Active')
+            """,
+            (pw,),
+        )
+        sid = int(cur.lastrowid)
+        ok, _msg, _rows = collect_fee_payment(
+            conn,
+            student_id=sid,
+            month_years=["January 2027", "February 2027"],
+            tuition_fee=1200.0,
+            bus_fee=300.0,
+            combined_mode=False,
+            payment_mode="UPI",
+            payment_date="2027-01-01",
+            actor_name="Admin",
+        )
+        assert ok
+        conn.close()
+
+    admin_c = login_as("admin", "testadmin", "AdminPass!2026")
+    # 1) Fee page renders status template attribute + notice container + sub-label
+    r_page = admin_c.get("/admin/fees")
+    assert r_page.status_code == 200
+    h = r_page.data.decode("utf-8")
+    assert "data-student-status-tpl" in h
+    assert "feePaidNotice" in h
+    assert "feeYearPaidSummary" in h
+    assert "fee-pill-sub" in h
+
+    # 2) Student fee status API returns exact Paid status & paid amounts
+    r_st = admin_c.get(f"/admin/fees/student-status/{sid}")
+    assert r_st.status_code == 200
+    payload = r_st.get_json()
+    assert payload["ok"] is True
+    jan = payload["periods"]["January 2027"]
+    feb = payload["periods"]["February 2027"]
+    assert jan["status"] == "Paid"
+    assert jan["amount"] == 1500.0
+    assert jan["tuition_fee"] == 1200.0
+    assert jan["bus_fee"] == 300.0
+    assert jan["payment_mode"] == "UPI"
+    assert feb["status"] == "Paid"
+    assert feb["amount"] == 1500.0
+
+    # 3) Unauthenticated request blocked
+    anon = app.test_client()
+    r_anon = anon.get(f"/admin/fees/student-status/{sid}")
+    assert r_anon.status_code in (302, 401, 403)
+
+
 
 
 

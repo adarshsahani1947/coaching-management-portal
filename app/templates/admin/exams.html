@@ -227,12 +227,35 @@
   <input type="hidden" name="action" value="add_subject" />
   <input type="hidden" name="exam_id" value="{{ ex.id }}" />
   <h2>📅 Add Subject to "{{ ex.name }}"</h2>
+  <p style="font-size:0.81rem;color:var(--as-muted);margin:0 0 10px;">Schedule different subjects on the same day for different classes (e.g. <strong>Class 9 &rarr; Science</strong> &amp; <strong>Class 10 &rarr; History</strong> on 05 Jan) and separate <strong>Class 11/12 Science, Commerce &amp; Arts</strong> papers.</p>
+  {% set _scope_classes = target_classes_list if target_classes_list else db_class_names %}
   <div class="as-form-grid">
     <div class="as-field">
       <label>Subject Name * (Stored Subject / Add New)</label>
       {% with sp_name='subject_name', sp_id='asExamAddSubWrap', sp_value='', sp_required=true, sp_empty_label='-- Select Database Subject --', sp_can_add_api=true, sp_options=db_subject_names, sp_api_scope='db' %}
       {% include "layout/_subject_picker.html" %}
       {% endwith %}
+    </div>
+    <div class="as-field">
+      <label>Target {{ cfg.CLASS_LABEL }}</label>
+      <select name="target_class">
+        <option value="">All Exam Classes</option>
+        {% for c in _scope_classes %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label>Target Stream (Class 11/12)</label>
+      <select name="target_stream">
+        <option value="">All Streams</option>
+        {% for st_opt in stream_options %}<option value="{{ st_opt }}">{{ st_opt }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="as-field">
+      <label>Subject Type</label>
+      <select name="is_optional">
+        <option value="0">Compulsory (All Matching Students)</option>
+        <option value="1">Optional / Elective (Selected Students Only)</option>
+      </select>
     </div>
     <div class="as-field"><label>Exam Date *</label><input name="exam_date" type="date" required value="{{ ex.exam_date or today_iso }}" /></div>
     <div class="as-field"><label>Start Time</label><input name="start_time" type="time" value="10:00" /></div>
@@ -250,17 +273,64 @@
   <button type="submit" class="as-btn as-btn-primary" style="margin-top:8px;">➕ Add Subject</button>
 </form>
 
+<details class="as-card" style="border-left:4px solid var(--as-secondary);">
+  <summary style="cursor:pointer;font-weight:700;font-size:1rem;list-style:none;display:flex;align-items:center;justify-content:space-between;">
+    <span>⚡ 1-Click Quick Setup: Add Class / Stream Subject Bundle (Arts, Commerce, Science PCM/PCB, Class 9/10)</span>
+    <span class="as-badge as-badge-sky">Expand</span>
+  </summary>
+  <form method="POST" style="margin-top:12px;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="add_subject_bundle" />
+    <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+    <p style="font-size:0.82rem;color:var(--as-muted);margin:0 0 10px;">Automatically creates all core + optional papers on consecutive exam dates (skipping Sundays) and auto-matches Subject Teachers from the database. You can edit any individual date or marks afterwards.</p>
+    <div class="as-form-grid">
+      <div class="as-field" style="grid-column:span 2;">
+        <label>Subject Bundle *</label>
+        <select name="bundle_key" required>
+          {% for bkey, bval in exam_stream_bundles.items() %}
+          <option value="{{ bkey }}">{{ bval.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="as-field">
+        <label>Target {{ cfg.CLASS_LABEL }}</label>
+        <select name="target_class">
+          <option value="">All Exam Classes</option>
+          {% for c in _scope_classes %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="as-field">
+        <label>Stream Override</label>
+        <select name="target_stream_override">
+          <option value="__AUTO__">Auto (Use Bundle's Stream)</option>
+          <option value="">All Streams</option>
+          {% for st_opt in stream_options %}<option value="{{ st_opt }}">{{ st_opt }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="as-field"><label>Start Date *</label><input name="start_date" type="date" required value="{{ ex.exam_date or today_iso }}" /></div>
+      <div class="as-field"><label>Start Time</label><input name="start_time" type="time" value="10:00" /></div>
+      <div class="as-field"><label>End Time</label><input name="end_time" type="time" value="13:00" /></div>
+      <div class="as-field"><label>Max / Pass</label><div style="display:flex;gap:4px;"><input name="max_marks" type="number" value="100" style="width:74px;" /><input name="pass_marks" type="number" value="33" style="width:74px;" /></div></div>
+    </div>
+    <button type="submit" class="as-btn as-btn-secondary as-btn-sm" style="margin-top:8px;">⚡ Auto-Schedule Subject Bundle</button>
+  </form>
+</details>
+
 <div class="as-card" id="asExamSubjectsCard">
-  <h2>📈 Scheduled Subjects, Subject Teachers &amp; Marks Progress ({{ progress_rows|length }})</h2>
+  <h2>📈 Scheduled Subjects, Class/Stream Scope &amp; Marks Progress ({{ progress_rows|length }})</h2>
   {% if progress_rows %}
-  <p style="font-size:0.82rem;color:var(--as-muted);margin-top:0;">Edit any subject name, schedule, or reassign its Subject Teacher directly in the table below.</p>
+  <p style="font-size:0.82rem;color:var(--as-muted);margin-top:0;">Each student's Admit Card, Marks Entry Sheet, and Result Card automatically include ONLY the subjects matching their Class, Stream, and Elective selection.</p>
   <div class="as-table-wrap">
     <table class="as-table">
-      <thead><tr><th>Subject</th><th>Date &amp; Timing</th><th>Assigned Subject Teacher</th><th>Progress</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Subject &amp; Scope</th><th>Date &amp; Timing</th><th>Assigned Subject Teacher</th><th>Progress</th><th>Actions</th></tr></thead>
       <tbody>
         {% for pr in progress_rows %}
         <tr>
-          <td><strong>{{ pr.subject_name }}</strong><br><small>Max {{ pr.max_marks|int }} / Pass {{ pr.pass_marks|int }}</small></td>
+          <td>
+            <strong>{{ pr.subject_name }}</strong>
+            <span class="as-badge {{ 'as-badge-warning' if pr.is_optional else 'as-badge-sky' }}" style="margin-left:4px;font-size:0.72rem;">{{ pr.scope_label }}</span><br>
+            <small>Max {{ pr.max_marks|int }} / Pass {{ pr.pass_marks|int }}</small>
+          </td>
           <td>{{ pr.exam_date }}<br><small>{{ pr.start_time }}{% if pr.end_time %}–{{ pr.end_time }}{% endif %}</small></td>
           <td><span class="as-badge as-badge-sky">👨‍🏫 {{ pr.teacher_name }}</span></td>
           <td style="min-width:150px;">
@@ -268,9 +338,9 @@
             <small>{{ pr.entered }}/{{ pr.total }} ({{ pr.pct }}%)</small>
           </td>
           <td style="white-space:nowrap;">
-            <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="asToggleEditSub({{ pr.subject_id }})">✏️ Edit / Change Teacher</button>
+            <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="asToggleEditSub({{ pr.subject_id }})">✏️ Edit / Scope</button>
             <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_exams', exam_id=ex.id, tab='marks', subject_id=pr.subject_id, load_marks=1) }}">Marks</a>
-            <form method="POST" style="display:inline;" onsubmit="return confirm('Remove subject {{ pr.subject_name }}?');">
+            <form method="POST" style="display:inline;" onsubmit="return confirm('Remove subject {{ pr.subject_name }} ({{ pr.scope_label }})?');">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
               <input type="hidden" name="action" value="delete_subject" />
               <input type="hidden" name="exam_id" value="{{ ex.id }}" />
@@ -291,6 +361,29 @@
                 {% with sp_name='subject_name', sp_id='asExamEditSubWrap_' ~ pr.subject_id, sp_value=pr.subject_name, sp_required=true, sp_empty_label='', sp_can_add_api=true, sp_options=db_subject_names, sp_api_scope='db' %}
                 {% include "layout/_subject_picker.html" %}
                 {% endwith %}
+              </div>
+              <div class="as-field" style="margin:0;">
+                <label>Target {{ cfg.CLASS_LABEL }}</label>
+                <select name="target_class">
+                  <option value="">All Exam Classes</option>
+                  {% for c in _scope_classes %}<option value="{{ c }}" {{ 'selected' if pr.target_class == c else '' }}>{{ c }}</option>{% endfor %}
+                  {% if pr.target_class and pr.target_class not in _scope_classes %}<option value="{{ pr.target_class }}" selected>{{ pr.target_class }}</option>{% endif %}
+                </select>
+              </div>
+              <div class="as-field" style="margin:0;">
+                <label>Target Stream</label>
+                <select name="target_stream">
+                  <option value="">All Streams</option>
+                  {% for st_opt in stream_options %}<option value="{{ st_opt }}" {{ 'selected' if pr.target_stream == st_opt else '' }}>{{ st_opt }}</option>{% endfor %}
+                  {% if pr.target_stream and pr.target_stream not in stream_options %}<option value="{{ pr.target_stream }}" selected>{{ pr.target_stream }}</option>{% endif %}
+                </select>
+              </div>
+              <div class="as-field" style="margin:0;">
+                <label>Type</label>
+                <select name="is_optional">
+                  <option value="0" {{ 'selected' if not pr.is_optional else '' }}>Compulsory</option>
+                  <option value="1" {{ 'selected' if pr.is_optional else '' }}>Optional</option>
+                </select>
               </div>
               <div class="as-field" style="margin:0;"><label>Exam Date</label><input name="exam_date" type="date" value="{{ pr.exam_date_raw }}" /></div>
               <div class="as-field" style="margin:0;"><label>Start</label><input name="start_time" type="time" value="{{ pr.start_time }}" /></div>
@@ -317,10 +410,116 @@
   {% else %}
   <div style="text-align:center;padding:22px 14px;background:var(--bg-surface-alt);border:1px dashed var(--border-strong);border-radius:10px;color:var(--text-secondary);">
     <strong>No subjects scheduled for this exam yet.</strong>
-    <div style="font-size:0.84rem;margin-top:4px;">Use the <strong>Add Subject</strong> form above to schedule subjects and assign Subject Teachers.</div>
+    <div style="font-size:0.84rem;margin-top:4px;">Use the <strong>Add Subject</strong> form or <strong>1-Click Subject Bundle</strong> above to schedule class &amp; stream papers.</div>
   </div>
   {% endif %}
 </div>
+
+{% if exam_students_scope_list %}
+<details class="as-card" style="border-left:4px solid var(--as-primary);">
+  <summary style="cursor:pointer;font-weight:700;font-size:1rem;list-style:none;display:flex;align-items:center;justify-content:space-between;">
+    <span>🎓 Manage Student Streams (Science / Commerce / Arts) &amp; Per-Student Exam Subjects ({{ exam_students_scope_list|length }})</span>
+    <span class="as-badge as-badge-sky">Expand</span>
+  </summary>
+  <div style="margin-top:14px;display:grid;gap:16px;">
+    <!-- Bulk Stream Assignment -->
+    <form method="POST" style="padding:12px;border:1px solid var(--border-subtle);border-radius:10px;background:var(--bg-surface-alt);">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="bulk_assign_stream" />
+      <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px;">
+        <strong>1. Bulk Assign Stream / Electives to Students</strong>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <label style="font-size:0.8rem;">Filter {{ cfg.CLASS_LABEL }}:
+            <select id="asStreamClassFilter" onchange="asFilterStreamRows()" style="padding:4px 8px;border:1px solid var(--border-subtle);border-radius:6px;">
+              <option value="">All Classes</option>
+              {% for c in _scope_classes %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+            </select>
+          </label>
+          <label style="font-size:0.8rem;cursor:pointer;"><input type="checkbox" id="asStreamSelAll" onchange="asToggleVisibleStreamStus(this.checked)" /> Select Visible</label>
+        </div>
+      </div>
+      <div class="as-table-wrap" style="max-height:240px;overflow-y:auto;">
+        <table class="as-table" id="asStreamStuTbl">
+          <thead><tr><th style="width:30px;"></th><th>Student</th><th>{{ cfg.CLASS_LABEL }} / Batch</th><th>Stream</th><th>Enrolled Electives</th><th>Papers</th></tr></thead>
+          <tbody>
+            {% for st in exam_students_scope_list %}
+            <tr data-cls="{{ st.school_class }}">
+              <td><input type="checkbox" class="as-stream-chk" name="student_ids[]" value="{{ st.id }}" /></td>
+              <td><strong>{{ st.name }}</strong> <small>(#{{ st.admission_number }})</small></td>
+              <td>{{ st.school_class }} <small>{{ st.batch }}</small></td>
+              <td>{% if st.stream %}<span class="as-badge as-badge-sky">{{ st.stream }}</span>{% else %}<small style="color:var(--as-muted);">Not set</small>{% endif %}</td>
+              <td><small>{{ st.enrolled_subjects or '-' }}</small></td>
+              <td><span class="as-badge as-badge-success">{{ st.assigned_count }}</span>{% if st.override_count %} <small title="Custom override">★</small>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:10px;">
+        <div class="as-field" style="margin:0;min-width:155px;">
+          <label>Assign Stream</label>
+          <select name="stream">
+            <option value="">-- Clear / None --</option>
+            {% for st_opt in stream_options %}<option value="{{ st_opt }}">{{ st_opt }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="as-field" style="margin:0;flex:1;min-width:210px;">
+          <label>Optional / Elective Subjects (CSV, leave blank to keep existing)</label>
+          <input name="enrolled_subjects" placeholder="e.g. Mathematics, Computer Science or Biology, Hindi" />
+        </div>
+        <button type="submit" class="as-btn as-btn-primary as-btn-sm">💾 Apply to Selected</button>
+      </div>
+    </form>
+
+    {% if progress_rows %}
+    <!-- Individual Student Subject Override -->
+    <form method="POST" style="padding:12px;border:1px solid var(--border-subtle);border-radius:10px;background:var(--bg-surface-alt);">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="action" value="save_student_exam_subjects" />
+      <input type="hidden" name="exam_id" value="{{ ex.id }}" />
+      <strong style="display:block;margin-bottom:8px;">2. Customize Individual Student's Exam Subjects (Include / Exclude Any Paper)</strong>
+      <div class="as-form-grid" style="margin-bottom:10px;">
+        <div class="as-field" style="grid-column:span 2;margin:0;">
+          <label>Select Student *</label>
+          <select name="student_id" id="asIndStuSel" required onchange="asSyncIndStudentSubjects()">
+            <option value="">-- Choose Student --</option>
+            {% for st in exam_students_scope_list %}
+            <option value="{{ st.id }}"
+                    data-assigned="{{ st.assigned_subject_ids|join(',') }}"
+                    data-stream="{{ st.stream }}"
+                    data-enrolled="{{ st.enrolled_subjects }}">
+              {{ st.name }} (#{{ st.admission_number }} · {{ st.school_class }}{% if st.stream %} · {{ st.stream }}{% endif %}) — {{ st.assigned_count }} paper(s)
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="as-field" style="margin:0;">
+          <label>Student Stream</label>
+          <select name="student_stream" id="asIndStuStream">
+            <option value="">None / General</option>
+            {% for st_opt in stream_options %}<option value="{{ st_opt }}">{{ st_opt }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="as-field" style="margin:0;">
+          <label>Profile Electives (CSV)</label>
+          <input name="student_enrolled_subjects" id="asIndStuEnrolled" placeholder="e.g. Biology, Hindi" />
+        </div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;padding:10px;background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:8px;margin-bottom:10px;">
+        {% for pr in progress_rows %}
+        <label style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--border-subtle);border-radius:8px;font-size:0.8rem;cursor:pointer;background:var(--primary-soft);">
+          <input type="checkbox" class="as-ind-sub-chk" name="subject_ids[]" value="{{ pr.subject_id }}" />
+          <span><strong>{{ pr.subject_name }}</strong> <small>({{ pr.scope_label }} · {{ pr.exam_date }})</small></span>
+        </label>
+        {% endfor %}
+      </div>
+      <button type="submit" class="as-btn as-btn-success as-btn-sm">💾 Save Student's Exam Subjects</button>
+    </form>
+    {% endif %}
+  </div>
+</details>
+{% endif %}
 
 {% if teachers|length >= 2 %}
 <form method="POST" class="as-card">
@@ -346,6 +545,39 @@
 function asToggleEditSub(sid) {
   var r = document.getElementById("asEditSubRow_" + sid);
   if (r) r.style.display = (r.style.display === "none" || !r.style.display) ? "table-row" : "none";
+}
+function asFilterStreamRows() {
+  var sel = document.getElementById("asStreamClassFilter");
+  var val = sel ? sel.value.toLowerCase() : "";
+  var rows = document.querySelectorAll("#asStreamStuTbl tbody tr");
+  rows.forEach(function (tr) {
+    var c = (tr.getAttribute("data-cls") || "").toLowerCase();
+    tr.style.display = (!val || c === val) ? "" : "none";
+  });
+}
+function asToggleVisibleStreamStus(checked) {
+  var rows = document.querySelectorAll("#asStreamStuTbl tbody tr");
+  rows.forEach(function (tr) {
+    if (tr.style.display !== "none") {
+      var cb = tr.querySelector(".as-stream-chk");
+      if (cb) cb.checked = !!checked;
+    }
+  });
+}
+function asSyncIndStudentSubjects() {
+  var sel = document.getElementById("asIndStuSel");
+  if (!sel) return;
+  var opt = sel.options[sel.selectedIndex];
+  var assigned = (opt && opt.getAttribute("data-assigned")) ? opt.getAttribute("data-assigned").split(",") : [];
+  var stStream = opt ? (opt.getAttribute("data-stream") || "") : "";
+  var stEnrolled = opt ? (opt.getAttribute("data-enrolled") || "") : "";
+  var streamEl = document.getElementById("asIndStuStream");
+  var enrEl = document.getElementById("asIndStuEnrolled");
+  if (streamEl) streamEl.value = stStream;
+  if (enrEl) enrEl.value = stEnrolled;
+  document.querySelectorAll(".as-ind-sub-chk").forEach(function (cb) {
+    cb.checked = assigned.indexOf(cb.value) !== -1;
+  });
 }
 </script>
 
@@ -761,7 +993,7 @@ function asCalcRoomCap() {
     <div class="as-tabs" style="margin:0;">
       {% for s in marks_sheet.subjects %}
       <a class="as-tab {{ 'is-active' if marks_sheet.selected_subject and s.id == marks_sheet.selected_subject.id else '' }}"
-         href="{{ url_for('admin.admin_exams', exam_id=ex.id, tab='marks', subject_id=s.id, load_marks=1) }}">{{ s.subject_name }} ({{ s.exam_date or 'TBA' }})</a>
+         href="{{ url_for('admin.admin_exams', exam_id=ex.id, tab='marks', subject_id=s.id, load_marks=1) }}">{{ s.subject_name }} · {{ s.scope_label or 'All Classes' }} ({{ s.exam_date or 'TBA' }})</a>
       {% endfor %}
     </div>
   </div>
@@ -778,7 +1010,7 @@ function asCalcRoomCap() {
         <tbody>
           {% for r in marks_sheet.rows %}
           <tr>
-            <td><strong>{{ r.name }}</strong> <small>(#{{ r.admission_number }} | {{ r.school_class }})</small><input type="hidden" name="student_id[]" value="{{ r.student_id }}" /></td>
+            <td><strong>{{ r.name }}</strong> <small>(#{{ r.admission_number }} | {{ r.school_class }}{% if r.stream %} · {{ r.stream }}{% endif %})</small><input type="hidden" name="student_id[]" value="{{ r.student_id }}" /></td>
             <td><span class="as-badge as-badge-{{ 'success' if r.attendance_status == 'PRESENT' else ('danger' if r.attendance_status == 'ABSENT' else 'warning') }}">{{ r.attendance_status }}</span></td>
             <td>
               <input name="marks_{{ r.student_id }}" type="number" step="0.5" min="0" max="{{ sub.max_marks }}" value="{{ r.marks_obtained if r.marks_obtained is not none else '' }}" style="width:110px;padding:6px 8px;border:1px solid var(--border-subtle);border-radius:8px;" />

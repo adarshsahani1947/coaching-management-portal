@@ -1781,6 +1781,63 @@ def collect_fee_payment(
     )
 
 
+def get_student_fee_period_status(conn: Any, student_id: int) -> Optional[Dict[str, Any]]:
+    """
+    Return a student's fee status & paid amounts keyed by `month_year` (e.g. 'January 2027')
+    so the Fee Collection / Update workspace immediately shows already-paid months and amounts.
+    """
+    stu = conn.execute(
+        "SELECT id, name, monthly_fee, COALESCE(bus_monthly_fee, 0) AS bus_monthly_fee, admission_date FROM students WHERE id = ?",
+        (int(student_id),),
+    ).fetchone()
+    if not stu:
+        return None
+    rows = conn.execute(
+        """
+        SELECT id, month_year, amount, tuition_fee, bus_fee, status, payment_mode,
+               payment_date, receipt_no, notes, is_lumpsum, combined_total, covered_months
+        FROM fees
+        WHERE student_id = ?
+        ORDER BY id DESC
+        """,
+        (int(student_id),),
+    ).fetchall()
+    periods: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        my = str(r["month_year"] or "").strip()
+        if not my or my in periods:
+            continue
+        amt = float(r["amount"] or 0.0)
+        t_fee = float(r["tuition_fee"] or 0.0)
+        b_fee = float(r["bus_fee"] or 0.0)
+        if t_fee == 0.0 and b_fee == 0.0 and amt > 0.0:
+            t_fee = amt
+        periods[my] = {
+            "fee_id": int(r["id"]),
+            "month_year": my,
+            "status": str(r["status"] or "Unpaid"),
+            "amount": round(amt, 2),
+            "tuition_fee": round(t_fee, 2),
+            "bus_fee": round(b_fee, 2),
+            "payment_mode": str(r["payment_mode"] or "Cash"),
+            "payment_date": str(r["payment_date"] or "")[:10],
+            "receipt_no": str(r["receipt_no"] or ""),
+            "notes": str(r["notes"] or ""),
+            "is_lumpsum": int(r["is_lumpsum"] or 0),
+            "combined_total": round(float(r["combined_total"] or amt), 2),
+            "covered_months": str(r["covered_months"] or my),
+        }
+    return {
+        "ok": True,
+        "student_id": int(stu["id"]),
+        "name": str(stu["name"] or ""),
+        "monthly_fee": round(float(stu["monthly_fee"] or 0.0), 2),
+        "bus_monthly_fee": round(float(stu["bus_monthly_fee"] or 0.0), 2),
+        "admission_date": str(stu["admission_date"] or "")[:10],
+        "periods": periods,
+    }
+
+
 # ------------------------------------------------------------------------------
 # Exam Scheduling, Admit Card Release & Attendance-Coupled Marks Entry
 # ------------------------------------------------------------------------------
@@ -3369,6 +3426,304 @@ def resolve_exam_day_attendance(
     return "NOT MARKED"
 
 
+EXAM_STREAM_SUBJECT_BUNDLES: Dict[str, Dict[str, Any]] = {
+    "secondary": {
+        "label": "Secondary (Class 9 / 10 — Core + Optional Sanskrit)",
+        "stream": "",
+        "subjects": [
+            ("Mathematics", 0),
+            ("Science", 0),
+            ("Social Science", 0),
+            ("English", 0),
+            ("Hindi", 0),
+            ("Sanskrit", 1),
+        ],
+    },
+    "science_pcm": {
+        "label": "Class 11 / 12 — Science (PCM)",
+        "stream": "Science",
+        "subjects": [
+            ("Physics", 0),
+            ("Chemistry", 0),
+            ("Mathematics", 0),
+            ("English", 0),
+            ("Hindi", 1),
+            ("Computer Science", 1),
+        ],
+    },
+    "science_pcb": {
+        "label": "Class 11 / 12 — Science (PCB)",
+        "stream": "Science",
+        "subjects": [
+            ("Physics", 0),
+            ("Chemistry", 0),
+            ("Biology", 0),
+            ("English", 0),
+            ("Hindi", 1),
+        ],
+    },
+    "science_all": {
+        "label": "Class 11 / 12 — Science (Combined PCM + Bio/CS Optional)",
+        "stream": "Science",
+        "subjects": [
+            ("Physics", 0),
+            ("Chemistry", 0),
+            ("English", 0),
+            ("Mathematics", 1),
+            ("Biology", 1),
+            ("Computer Science", 1),
+            ("Hindi", 1),
+        ],
+    },
+    "commerce": {
+        "label": "Class 11 / 12 — Commerce",
+        "stream": "Commerce",
+        "subjects": [
+            ("Accountancy", 0),
+            ("Business Studies", 0),
+            ("Economics", 0),
+            ("English", 0),
+            ("Hindi", 1),
+            ("Mathematics", 1),
+        ],
+    },
+    "arts": {
+        "label": "Class 11 / 12 — Arts / Humanities",
+        "stream": "Arts",
+        "subjects": [
+            ("History", 0),
+            ("Political Science", 0),
+            ("Geography", 0),
+            ("Hindi", 0),
+            ("English", 0),
+            ("Economics", 1),
+        ],
+    },
+}
+
+
+def ensure_exam_subject_scoping_schema(conn: Any) -> None:
+    """
+    Idempotently upgrade live SQLite DBs to support Class-, Stream-, and Student-scoped exam subjects:
+      - Adds `target_class`, `target_stream`, `is_optional` to `exam_subjects`
+      - Replaces legacy `UNIQUE(exam_id, subject_name)` with `UNIQUE(exam_id, subject_name, target_class, target_stream)`
+        while preserving every existing row & exact `id` (zero foreign-key breakage)
+      - Creates `student_exam_subjects` override table if missing
+      - Adds `students.enrolled_subjects` column if missing
+    """
+    ddl_row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='exam_subjects'"
+    ).fetchone()
+    ddl_sql = str(ddl_row["sql"] or "") if ddl_row else ""
+    cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(exam_subjects)").fetchall()}
+    needs_rebuild = (
+        "target_class" not in cols
+        or "target_stream" not in cols
+        or "is_optional" not in cols
+        or ("UNIQUE(exam_id, subject_name)" in ddl_sql.replace("  ", " ") and "target_class" not in ddl_sql)
+    )
+    if needs_rebuild and cols:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            conn.execute("DROP TABLE IF EXISTS exam_subjects__mig_new")
+            conn.execute(
+                """
+                CREATE TABLE exam_subjects__mig_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    exam_id INTEGER NOT NULL,
+                    subject_name TEXT NOT NULL,
+                    target_class TEXT NOT NULL DEFAULT '',
+                    target_stream TEXT NOT NULL DEFAULT '',
+                    is_optional INTEGER NOT NULL DEFAULT 0,
+                    exam_date TEXT DEFAULT '',
+                    start_time TEXT DEFAULT '',
+                    end_time TEXT DEFAULT '',
+                    room_no TEXT DEFAULT '',
+                    max_marks REAL NOT NULL DEFAULT 100,
+                    pass_marks REAL NOT NULL DEFAULT 33,
+                    assigned_teacher_id INTEGER,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE(exam_id, subject_name, target_class, target_stream),
+                    FOREIGN KEY (exam_id) REFERENCES exams (id) ON DELETE CASCADE
+                )
+                """
+            )
+            tc_expr = "COALESCE(target_class, '')" if "target_class" in cols else "''"
+            ts_expr = "COALESCE(target_stream, '')" if "target_stream" in cols else "''"
+            opt_expr = "COALESCE(is_optional, 0)" if "is_optional" in cols else "0"
+            conn.execute(
+                f"""
+                INSERT INTO exam_subjects__mig_new (
+                    id, exam_id, subject_name, target_class, target_stream, is_optional,
+                    exam_date, start_time, end_time, room_no, max_marks, pass_marks,
+                    assigned_teacher_id, sort_order
+                )
+                SELECT
+                    id, exam_id, subject_name, {tc_expr}, {ts_expr}, {opt_expr},
+                    COALESCE(exam_date, ''), COALESCE(start_time, ''), COALESCE(end_time, ''),
+                    COALESCE(room_no, ''), COALESCE(max_marks, 100), COALESCE(pass_marks, 33),
+                    assigned_teacher_id, COALESCE(sort_order, 0)
+                FROM exam_subjects
+                """  # nosec B608
+            )
+            conn.execute("DROP TABLE exam_subjects")
+            conn.execute("ALTER TABLE exam_subjects__mig_new RENAME TO exam_subjects")
+            conn.commit()
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS student_exam_subjects (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            exam_id INTEGER NOT NULL,
+            student_id INTEGER NOT NULL,
+            subject_id INTEGER NOT NULL,
+            mode TEXT NOT NULL DEFAULT 'include',
+            updated_by TEXT DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT '',
+            UNIQUE(exam_id, student_id, subject_id),
+            FOREIGN KEY (exam_id) REFERENCES exams (id) ON DELETE CASCADE,
+            FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE,
+            FOREIGN KEY (subject_id) REFERENCES exam_subjects (id) ON DELETE CASCADE
+        )
+        """
+    )
+    stu_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(students)").fetchall()}
+    if stu_cols and "enrolled_subjects" not in stu_cols:
+        conn.execute("ALTER TABLE students ADD COLUMN enrolled_subjects TEXT DEFAULT ''")
+
+
+def _split_scope_tokens(raw: Any) -> List[str]:
+    return [tok.strip().lower() for tok in str(raw or "").split(",") if tok.strip()]
+
+
+def load_student_exam_subject_overrides(conn: Any, exam_id: int) -> Dict[Tuple[int, int], str]:
+    """Load explicit per-student exam subject include/exclude overrides for an exam."""
+    ensure_exam_subject_scoping_schema(conn)
+    rows = conn.execute(
+        "SELECT student_id, subject_id, mode FROM student_exam_subjects WHERE exam_id = ?",
+        (int(exam_id),),
+    ).fetchall()
+    return {
+        (int(r["student_id"]), int(r["subject_id"])): str(r["mode"] or "include").strip().lower()
+        for r in rows
+    }
+
+
+def subject_applies_to_student(
+    subject: Dict[str, Any],
+    student: Dict[str, Any],
+    override_mode: Optional[str] = None,
+) -> bool:
+    """
+    Single Source of Truth deciding whether an `exam_subjects` row applies to `student`:
+      1) Explicit per-exam override (`include` / `exclude`) always wins.
+      2) `target_class` (if non-empty, comma-separated) must match `student.school_class`.
+      3) `target_stream` (if non-empty, comma-separated) must match `student.stream`.
+      4) If `is_optional == 1`, student must have the subject in `student.enrolled_subjects`
+         (or an explicit `include` override handled in step 1).
+    """
+    ov = str(override_mode or "").strip().lower()
+    if ov == "include":
+        return True
+    if ov == "exclude":
+        return False
+
+    tc_list = _split_scope_tokens(subject.get("target_class"))
+    if tc_list:
+        stu_cls = str(student.get("school_class") or "").strip().lower()
+        if stu_cls not in tc_list:
+            return False
+
+    ts_list = _split_scope_tokens(subject.get("target_stream"))
+    if ts_list:
+        stu_stream = str(student.get("stream") or "").strip().lower()
+        if stu_stream not in ts_list:
+            return False
+
+    if int(subject.get("is_optional") or 0) == 1:
+        enrolled_raw = str(student.get("enrolled_subjects") or "").strip()
+        if not enrolled_raw:
+            return False
+        enrolled_keys = {
+            canonical_subject_match_key(tok)
+            for tok in enrolled_raw.replace("/", ",").split(",")
+            if tok.strip()
+        }
+        sub_key = canonical_subject_match_key(str(subject.get("subject_name") or ""))
+        return bool(sub_key and sub_key in enrolled_keys)
+
+    return True
+
+
+def get_student_exam_subjects(
+    conn: Any,
+    exam_id: int,
+    student: Dict[str, Any],
+    *,
+    all_subjects: Optional[List[Dict[str, Any]]] = None,
+    overrides_map: Optional[Dict[Tuple[int, int], str]] = None,
+) -> List[Dict[str, Any]]:
+    """Return ONLY the subjects of `exam_id` applicable to `student` (class, stream & electives)."""
+    ensure_exam_subject_scoping_schema(conn)
+    if all_subjects is None:
+        all_subjects = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM exam_subjects WHERE exam_id=? ORDER BY exam_date ASC, start_time ASC, sort_order ASC, id ASC",
+                (int(exam_id),),
+            ).fetchall()
+        ]
+    if overrides_map is None:
+        overrides_map = load_student_exam_subject_overrides(conn, int(exam_id))
+    sid = int(student.get("id") or 0)
+    return [
+        sub
+        for sub in all_subjects
+        if subject_applies_to_student(sub, student, overrides_map.get((sid, int(sub["id"]))))
+    ]
+
+
+def get_subject_eligible_students(
+    conn: Any,
+    exam_d: Dict[str, Any],
+    subject: Dict[str, Any],
+    *,
+    students: Optional[List[Dict[str, Any]]] = None,
+    overrides_map: Optional[Dict[Tuple[int, int], str]] = None,
+    school_class: str = "",
+    batch: str = "",
+) -> List[Dict[str, Any]]:
+    """Return ONLY the exam-eligible students who appear in `subject`."""
+    exam_id = int(exam_d["id"])
+    if students is None:
+        students = get_exam_eligible_students(conn, exam_d, school_class=school_class, batch=batch)
+    if overrides_map is None:
+        overrides_map = load_student_exam_subject_overrides(conn, exam_id)
+    sub_id = int(subject["id"])
+    return [
+        st
+        for st in students
+        if subject_applies_to_student(subject, st, overrides_map.get((int(st["id"]), sub_id)))
+    ]
+
+
+def format_subject_scope_label(sub: Dict[str, Any]) -> str:
+    """Compact human label describing a subject's class/stream/optional scope."""
+    parts: List[str] = []
+    tc = str(sub.get("target_class") or "").strip()
+    ts = str(sub.get("target_stream") or "").strip()
+    if tc:
+        parts.append(tc)
+    if ts:
+        parts.append(ts)
+    base = " · ".join(parts) if parts else "All Classes"
+    if int(sub.get("is_optional") or 0) == 1:
+        base += " (Optional)"
+    return base
+
+
 def build_marks_sheet(
     conn: Any,
     exam_id: int,
@@ -3377,14 +3732,14 @@ def build_marks_sheet(
     batch: str = "",
     teacher_id: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Build the attendance-coupled marks entry dataset for Web and REST API."""
+    """Build the attendance-coupled marks entry dataset for Web and REST API (scoped by subject class/stream/electives)."""
+    ensure_exam_subject_scoping_schema(conn)
     exam = conn.execute("SELECT * FROM exams WHERE id = ?", (int(exam_id),)).fetchone()
     if not exam:
         return None
     exam_d = dict(exam)
 
     if teacher_id:
-        # Teacher sees subjects assigned via `exam_subjects.assigned_teacher_id` OR `teacher_subject_assignments`
         subjects = [
             dict(r)
             for r in conn.execute(
@@ -3398,7 +3753,6 @@ def build_marks_sheet(
             ).fetchall()
         ]
         if not subjects:
-            # Fail closed: teachers only access subjects explicitly assigned to them
             subjects = []
     else:
         subjects = [
@@ -3409,6 +3763,9 @@ def build_marks_sheet(
             ).fetchall()
         ]
 
+    for s in subjects:
+        s["scope_label"] = format_subject_scope_label(s)
+
     selected_sub = None
     if subject_id:
         selected_sub = next((s for s in subjects if int(s["id"]) == int(subject_id)), None)
@@ -3416,6 +3773,11 @@ def build_marks_sheet(
         selected_sub = subjects[0]
 
     students = get_exam_eligible_students(conn, exam_d, school_class=school_class, batch=batch)
+    if selected_sub:
+        overrides_map = load_student_exam_subject_overrides(conn, int(exam_id))
+        students = get_subject_eligible_students(
+            conn, exam_d, selected_sub, students=students, overrides_map=overrides_map
+        )
 
     marks_map: Dict[int, Dict[str, Any]] = {}
     if selected_sub:
@@ -3437,6 +3799,7 @@ def build_marks_sheet(
             "name": stu["name"],
             "username": stu["username"],
             "school_class": stu.get("school_class") or "",
+            "stream": stu.get("stream") or "",
             "batch": stu.get("batch") or "",
             "roll_number": stu.get("roll_number") or "",
             "admission_number": stu.get("admission_number") or "",
@@ -3475,20 +3838,23 @@ def save_marks_entries(
             permanently logging the override into `marks_audit_log`.
     Returns: (ok, message, http_status, saved_count)
     """
+    ensure_exam_subject_scoping_schema(conn)
     exam = conn.execute("SELECT * FROM exams WHERE id = ?", (int(exam_id),)).fetchone()
     subject = conn.execute("SELECT * FROM exam_subjects WHERE id = ? AND exam_id = ?", (int(subject_id), int(exam_id))).fetchone()
     if not exam or not subject:
         return False, "Exam or subject not found.", 404, 0
 
-    max_marks = float(subject["max_marks"] or 100.0)
-    sub_date = str(subject["exam_date"] or exam["exam_date"] or "").strip()[:10]
+    exam_d = dict(exam)
+    subject_d = dict(subject)
+    max_marks = float(subject_d["max_marks"] or 100.0)
+    sub_date = str(subject_d["exam_date"] or exam_d["exam_date"] or "").strip()[:10]
     now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
     is_admin = actor_role.lower() == "admin"
     if not is_admin:
-        if int(exam["results_published"] or 0) == 1:
+        if int(exam_d["results_published"] or 0) == 1:
             return False, "Marks entry is locked because exam results are already published.", 403, 0
         if teacher_id:
-            assigned_sub = (subject["assigned_teacher_id"] is not None and int(subject["assigned_teacher_id"]) == int(teacher_id))
+            assigned_sub = (subject_d["assigned_teacher_id"] is not None and int(subject_d["assigned_teacher_id"]) == int(teacher_id))
             if not assigned_sub:
                 tsa_row = conn.execute(
                     "SELECT 1 FROM teacher_subject_assignments WHERE exam_id = ? AND subject_id = ? AND teacher_id = ?",
@@ -3497,7 +3863,7 @@ def save_marks_entries(
                 assigned_sub = bool(tsa_row)
             if not assigned_sub:
                 return False, "You are not assigned to enter marks for this subject.", 403, 0
-    eligible_ids = {int(s["id"]) for s in get_exam_eligible_students(conn, dict(exam))}
+    eligible_ids = {int(s["id"]) for s in get_subject_eligible_students(conn, exam_d, subject_d)}
     saved = 0
 
     for entry in entries:
@@ -3970,12 +4336,20 @@ def build_report_card_dataset(
     school_class: str = "",
     batch: str = "",
 ) -> Optional[Dict[str, Any]]:
-    """Build printable report card entries with Total, Percentage, Grade, Pass/Fail & Class Rank."""
+    """Build printable report card entries with class/stream/elective-scoped subjects & per-(class, stream) Rank."""
+    ensure_exam_subject_scoping_schema(conn)
     exam = conn.execute("SELECT * FROM exams WHERE id = ?", (int(exam_id),)).fetchone()
     if not exam:
         return None
     exam_d = dict(exam)
-    subjects = [dict(r) for r in conn.execute("SELECT * FROM exam_subjects WHERE exam_id=? ORDER BY sort_order ASC, exam_date ASC, id ASC", (int(exam_id),)).fetchall()]
+    subjects = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM exam_subjects WHERE exam_id=? ORDER BY sort_order ASC, exam_date ASC, id ASC",
+            (int(exam_id),),
+        ).fetchall()
+    ]
+    overrides_map = load_student_exam_subject_overrides(conn, int(exam_id))
     pass_pct = float(exam_d.get("pass_percentage") or 33.0)
 
     if student_id:
@@ -3996,34 +4370,73 @@ def build_report_card_dataset(
         ).fetchall()
     }
 
-    # Compute rank across all evaluated students in the exam
-    rank_pool = []
+    def _subjects_for_student(stu_d: Dict[str, Any], sub_map: Dict[int, Dict[str, Any]]) -> List[Dict[str, Any]]:
+        applicable_ids = {
+            int(s["id"])
+            for s in get_student_exam_subjects(
+                conn, int(exam_id), stu_d, all_subjects=subjects, overrides_map=overrides_map
+            )
+        }
+        # Never drop a subject where marks/absent were already entered for this student
+        for marked_sub_id, mr in sub_map.items():
+            if mr.get("marks_obtained") is not None or int(mr.get("is_absent") or 0) == 1:
+                applicable_ids.add(int(marked_sub_id))
+        return [s for s in subjects if int(s["id"]) in applicable_ids]
+
+    # Build peer ranking pools grouped by (school_class, stream) so Class 9 is ranked with Class 9,
+    # Class 12 Science with Class 12 Science, Class 12 Commerce with Class 12 Commerce, etc.
+    rank_students_by_id: Dict[int, Dict[str, Any]] = {}
+    for st_el in get_exam_eligible_students(conn, exam_d):
+        rank_students_by_id[int(st_el["id"])] = st_el
+    missing_rank_ids = [sid_k for sid_k in marks_by_stu.keys() if sid_k not in rank_students_by_id]
+    if missing_rank_ids:
+        ph = ",".join("?" for _ in missing_rank_ids)
+        for r_st in conn.execute(f"SELECT * FROM students WHERE id IN ({ph})", tuple(missing_rank_ids)).fetchall():  # nosec B608
+            rank_students_by_id[int(r_st["id"])] = dict(r_st)
+
+    peer_pools: Dict[Tuple[str, str], List[Tuple[int, float, float]]] = {}
     for sid_k, sub_map in marks_by_stu.items():
-        sm = compute_exam_summary(subjects, sub_map, pass_pct)
+        stu_p = rank_students_by_id.get(sid_k)
+        if not stu_p:
+            continue
+        stu_p_subs = _subjects_for_student(stu_p, sub_map)
+        sm = compute_exam_summary(stu_p_subs, sub_map, pass_pct)
         if sm["status"] != "Pending":
-            rank_pool.append((sid_k, sm["percentage"], sm["total_obtained"]))
-    rank_pool.sort(key=lambda x: (-x[1], -x[2], x[0]))
-    rank_map = {sid_k: idx + 1 for idx, (sid_k, _, _) in enumerate(rank_pool)}
+            peer_key = (
+                str(stu_p.get("school_class") or "").strip().lower(),
+                str(stu_p.get("stream") or "").strip().lower(),
+            )
+            peer_pools.setdefault(peer_key, []).append((sid_k, sm["percentage"], sm["total_obtained"]))
+
+    rank_map: Dict[int, int] = {}
+    for pool in peer_pools.values():
+        pool.sort(key=lambda x: (-x[1], -x[2], x[0]))
+        for idx, (sid_k, _, _) in enumerate(pool):
+            rank_map[sid_k] = idx + 1
 
     entries: List[Dict[str, Any]] = []
     for stu in students:
         sid = int(stu["id"])
         sub_map = marks_by_stu.get(sid, {})
-        summary = compute_exam_summary(subjects, sub_map, pass_pct)
+        stu_subjects = _subjects_for_student(stu, sub_map)
+        summary = compute_exam_summary(stu_subjects, sub_map, pass_pct)
         breakdown = []
-        for s in subjects:
+        for s in stu_subjects:
             mr = sub_map.get(int(s["id"])) or {}
             is_abs = int(mr.get("is_absent") or 0) == 1
             mv = mr.get("marks_obtained")
             p_m = float(s.get("pass_marks") or 33.0)
             st_lbl = "Absent" if is_abs else ("Pending" if mv is None else ("Pass" if float(mv) >= p_m else "Fail"))
             breakdown.append({
+                "subject_id": int(s["id"]),
                 "subject_name": s["subject_name"],
                 "max_marks": s["max_marks"],
                 "pass_marks": s["pass_marks"],
                 "marks_obtained": mv,
                 "is_absent": is_abs,
                 "status": st_lbl,
+                "is_optional": int(s.get("is_optional") or 0),
+                "scope_label": format_subject_scope_label(s),
             })
         ac_info = admit_by_stu.get(sid) or {}
         entries.append({
@@ -4038,11 +4451,14 @@ def build_report_card_dataset(
 
 
 def build_marks_entry_progress(conn: Any, exam_id: int) -> List[Dict[str, Any]]:
-    """Compute marks-entry completion percentage per subject for an exam."""
+    """Compute marks-entry completion percentage per subject (scoped to eligible class/stream/elective students)."""
+    ensure_exam_subject_scoping_schema(conn)
     exam = conn.execute("SELECT * FROM exams WHERE id=?", (int(exam_id),)).fetchone()
     if not exam:
         return []
-    total_stus = len(get_exam_eligible_students(conn, dict(exam)))
+    exam_d = dict(exam)
+    all_eligible = get_exam_eligible_students(conn, exam_d)
+    overrides_map = load_student_exam_subject_overrides(conn, int(exam_id))
     subs = conn.execute(
         """
         SELECT es.*, t.full_name AS teacher_name
@@ -4055,25 +4471,34 @@ def build_marks_entry_progress(conn: Any, exam_id: int) -> List[Dict[str, Any]]:
     ).fetchall()
     out: List[Dict[str, Any]] = []
     for s in subs:
+        s_d = dict(s)
+        sub_eligible = get_subject_eligible_students(
+            conn, exam_d, s_d, students=all_eligible, overrides_map=overrides_map
+        )
+        total_stus = len(sub_eligible)
         entered = int(
             conn.execute(
                 "SELECT COUNT(*) FROM student_marks WHERE exam_id=? AND subject_id=? AND (marks_obtained IS NOT NULL OR is_absent=1)",
-                (int(exam_id), int(s["id"])),
+                (int(exam_id), int(s_d["id"])),
             ).fetchone()[0]
         )
-        pct = round((entered * 100.0 / total_stus), 1) if total_stus else 0.0
+        pct = min(100.0, round((entered * 100.0 / total_stus), 1)) if total_stus else 0.0
         out.append({
-            "subject_id": s["id"],
-            "subject_name": s["subject_name"],
-            "exam_date": s["exam_date"] or "TBA",
-            "exam_date_raw": s["exam_date"] or "",
-            "start_time": s["start_time"] or "",
-            "end_time": s["end_time"] or "",
-            "room_no": s["room_no"] or "",
-            "max_marks": float(s["max_marks"] or 100),
-            "pass_marks": float(s["pass_marks"] or 33),
-            "assigned_teacher_id": s["assigned_teacher_id"],
-            "teacher_name": s["teacher_name"] or "Any Faculty",
+            "subject_id": s_d["id"],
+            "subject_name": s_d["subject_name"],
+            "target_class": s_d.get("target_class") or "",
+            "target_stream": s_d.get("target_stream") or "",
+            "is_optional": int(s_d.get("is_optional") or 0),
+            "scope_label": format_subject_scope_label(s_d),
+            "exam_date": s_d["exam_date"] or "TBA",
+            "exam_date_raw": s_d["exam_date"] or "",
+            "start_time": s_d["start_time"] or "",
+            "end_time": s_d["end_time"] or "",
+            "room_no": s_d["room_no"] or "",
+            "max_marks": float(s_d["max_marks"] or 100),
+            "pass_marks": float(s_d["pass_marks"] or 33),
+            "assigned_teacher_id": s_d["assigned_teacher_id"],
+            "teacher_name": s_d["teacher_name"] or "Any Faculty",
             "entered": entered,
             "total": total_stus,
             "remaining": max(0, total_stus - entered),

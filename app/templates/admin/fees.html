@@ -9,6 +9,8 @@
      data-current-year="{{ current_year }}"
      data-current-month="{{ current_month }}"
      data-search-endpoint="{{ url_for('public.api_cached_student_search') }}"
+     data-student-status-tpl="{{ url_for('admin.admin_fee_student_status', student_id=999999)|replace('999999', '__ID__') }}"
+     data-receipt-url-tpl="{{ url_for('admin.admin_fee_receipt', fee_id=999999, layout='1up')|replace('999999', '__ID__') }}"
      data-batch-print-url="{{ url_for('admin.admin_fee_receipts_batch') }}"
      data-dossier-url-tpl="{{ url_for('admin.admin_student_dossier', student_id=999999)|replace('999999', '__ID__') }}"
      data-print-url-tpl="{{ url_for('admin.admin_student_selective_print', student_id=999999)|replace('999999', '__ID__') }}">
@@ -142,15 +144,25 @@
       </div>
 
       <div class="fee-month-panel">
-        <div style="font-size:0.75rem;font-weight:800;color:var(--primary);margin-bottom:8px;">Calendar Year <span id="feeYr1Lbl">{{ current_year }}</span></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+          <div style="font-size:0.75rem;font-weight:800;color:var(--primary);">Calendar Year <span id="feeYr1Lbl">{{ current_year }}</span></div>
+          <div class="fee-month-legend">
+            <span><span class="fee-legend-dot" style="background:#10b981;"></span>Already Paid</span>
+            <span><span class="fee-legend-dot" style="background:#f59e0b;"></span>Break</span>
+            <span><span class="fee-legend-dot" style="background:var(--primary);"></span>Selected</span>
+          </div>
+        </div>
         <div class="fee-month-grid">
           {% for m in months %}
           <label class="fee-month-pill{{ ' is-selected' if m == current_month else '' }}">
             <input type="checkbox" class="fee-m-chk" data-yr-slot="1" data-mname="{{ m }}" name="months[]" value="{{ m }} {{ current_year }}" {{ 'checked' if m == current_month else '' }} />
             <span>{{ m[:3] }} <small class="fee-yr1-short">{{ current_year[-2:] }}</small></span>
+            <small class="fee-pill-sub"></small>
           </label>
           {% endfor %}
         </div>
+
+        <div id="feeYearPaidSummary" class="fee-year-paid-strip" style="display:none;"></div>
 
         <details id="feeNextYearBox" style="margin-top:12px;">
           <summary style="font-size:0.79rem;font-weight:800;color:var(--primary);cursor:pointer;">➕ Cross-Year Months (<span id="feeYr2Lbl">{{ next_year }}</span>)</summary>
@@ -159,11 +171,14 @@
             <label class="fee-month-pill">
               <input type="checkbox" class="fee-m-chk" data-yr-slot="2" data-mname="{{ m }}" name="months[]" value="{{ m }} {{ next_year }}" />
               <span>{{ m[:3] }} <small class="fee-yr2-short">{{ next_year[-2:] }}</small></span>
+              <small class="fee-pill-sub"></small>
             </label>
             {% endfor %}
           </div>
         </details>
       </div>
+
+      <div id="feePaidNotice" class="fee-paid-notice" style="display:none;" role="status" aria-live="polite"></div>
     </div>
 
     <!-- Step 3: Amount, Payment Mode & Live Total -->
@@ -223,7 +238,7 @@
       </div>
 
       <div class="fee-action-bar">
-        <button type="submit" class="as-btn as-btn-primary fee-submit-primary" data-fee-action="save">💳 Collect Fee &amp; Generate Receipt</button>
+        <button type="submit" id="feePrimarySubmitBtn" class="as-btn as-btn-primary fee-submit-primary" data-fee-action="save">💳 Collect Fee &amp; Generate Receipt</button>
         <button type="submit" class="as-btn as-btn-outline" data-fee-action="toggle_break">⏸️ Mark Break</button>
         <button type="submit" class="as-btn as-btn-danger" data-fee-action="clear_unpaid">🗑️ Clear Unpaid</button>
       </div>

@@ -13,6 +13,8 @@
     var baseYear = parseInt(root.getAttribute("data-current-year") || String(new Date().getFullYear()), 10);
     var currentMonth = root.getAttribute("data-current-month") || "";
     var searchEndpoint = root.getAttribute("data-search-endpoint") || "/api/search/students";
+    var studentStatusTpl = root.getAttribute("data-student-status-tpl") || "";
+    var receiptUrlTpl = root.getAttribute("data-receipt-url-tpl") || "";
     var batchPrintUrl = root.getAttribute("data-batch-print-url") || "";
     var dossierTpl = root.getAttribute("data-dossier-url-tpl") || "";
     var printTpl = root.getAttribute("data-print-url-tpl") || "";
@@ -39,11 +41,195 @@
     var totalMeta = document.getElementById("feeTotalMeta");
     var totalAmt = document.getElementById("feeTotalAmt");
     var nextYearBox = document.getElementById("feeNextYearBox");
+    var yearPaidStrip = document.getElementById("feeYearPaidSummary");
+    var paidNoticeBox = document.getElementById("feePaidNotice");
+    var primarySubmitBtn = document.getElementById("feePrimarySubmitBtn");
+
+    var currentStudentPeriods = {};
+    var currentStudentIdLoaded = 0;
 
     var MONTH_ORDER = [
       "January", "February", "March", "April", "May", "June",
       "July", "August", "September", "October", "November", "December"
     ];
+
+    function fmtAmt(val) {
+      var n = parseFloat(val || 0) || 0;
+      return (Math.abs(n - Math.round(n)) < 0.005) ? String(Math.round(n)) : n.toFixed(2);
+    }
+
+    function applyPaidPillIndicators() {
+      var y1 = parseInt((yearInput && yearInput.value) || String(baseYear), 10) || baseYear;
+      var y1PaidList = [];
+      var y1PaidSum = 0;
+
+      document.querySelectorAll(".fee-month-pill").forEach(function (pill) {
+        var cb = pill.querySelector("input[type='checkbox']");
+        var sub = pill.querySelector(".fee-pill-sub");
+        if (!cb) return;
+        var info = currentStudentPeriods[cb.value] || null;
+        var st = info ? String(info.status || "").toLowerCase() : "";
+        var isPaid = (st === "paid");
+        var isBreak = (st === "break" || st === "not attending");
+
+        pill.classList.toggle("is-paid", isPaid);
+        pill.classList.toggle("is-break", isBreak);
+
+        if (sub) {
+          if (isPaid) {
+            sub.textContent = "✓ Paid " + currency + fmtAmt(info.amount);
+            pill.title = cb.value + " — Already Paid " + currency + fmtAmt(info.amount) +
+              (info.receipt_no ? (" (Receipt " + info.receipt_no + ")") : "") +
+              (info.payment_mode ? (" via " + info.payment_mode) : "");
+          } else if (isBreak) {
+            sub.textContent = "⏸ " + (info.status || "Break");
+            pill.title = cb.value + " — " + (info.status || "Break") + (info.notes ? (": " + info.notes) : "");
+          } else {
+            sub.textContent = "";
+            pill.title = cb.value + " — Unpaid";
+          }
+        }
+
+        if (isPaid && cb.getAttribute("data-yr-slot") === "1") {
+          y1PaidSum += parseFloat(info.amount || 0) || 0;
+          y1PaidList.push((cb.getAttribute("data-mname") || "").slice(0, 3) + " (" + currency + fmtAmt(info.amount) + ")");
+        }
+      });
+
+      if (yearPaidStrip) {
+        if (y1PaidList.length > 0) {
+          yearPaidStrip.style.display = "block";
+          yearPaidStrip.textContent = "✅ Already Paid in " + y1 + " (" + y1PaidList.length + " month" + (y1PaidList.length > 1 ? "s" : "") +
+            " · Total " + currency + fmtAmt(y1PaidSum) + "): " + y1PaidList.join(", ");
+        } else {
+          yearPaidStrip.style.display = "none";
+          yearPaidStrip.textContent = "";
+        }
+      }
+    }
+
+    function applyPaidRecordToInputs(recs) {
+      if (!recs || !recs.length) return;
+      if (recs.length === 1) {
+        setAmountMode("per_month");
+        if (tuitionInput) tuitionInput.value = recs[0].tuition_fee;
+        if (busInput) busInput.value = recs[0].bus_fee || 0;
+      } else {
+        var sumT = 0;
+        var sumB = 0;
+        recs.forEach(function (r) {
+          sumT += parseFloat(r.tuition_fee || 0) || 0;
+          sumB += parseFloat(r.bus_fee || 0) || 0;
+        });
+        setAmountMode("combined");
+        if (tuitionInput) tuitionInput.value = sumT.toFixed(2);
+        if (busInput) busInput.value = sumB.toFixed(2);
+      }
+      var modeVal = recs[0].payment_mode || "";
+      if (modeVal) {
+        document.querySelectorAll(".fee-paymode-pill input[type='radio']").forEach(function (rd) {
+          rd.checked = (rd.value === modeVal);
+        });
+      }
+      updatePreview();
+    }
+
+    function renderSelectedPaidNotice(checkedBoxes) {
+      if (!paidNoticeBox) return;
+      var paidSelected = [];
+      checkedBoxes.forEach(function (cb) {
+        var info = currentStudentPeriods[cb.value];
+        if (info && String(info.status || "").toLowerCase() === "paid") {
+          paidSelected.push(info);
+        }
+      });
+
+      if (primarySubmitBtn) {
+        primarySubmitBtn.textContent = paidSelected.length > 0
+          ? "✏️ Update Existing Fee & Generate Receipt"
+          : "💳 Collect Fee & Generate Receipt";
+      }
+
+      if (!paidSelected.length) {
+        paidNoticeBox.style.display = "none";
+        paidNoticeBox.textContent = "";
+        return;
+      }
+
+      var paidSum = 0;
+      paidSelected.forEach(function (r) { paidSum += parseFloat(r.amount || 0) || 0; });
+
+      paidNoticeBox.textContent = "";
+      paidNoticeBox.style.display = "block";
+
+      var head = document.createElement("div");
+      head.className = "fee-paid-notice-head";
+
+      var title = document.createElement("strong");
+      title.textContent = "⚠️ Fee Already Paid for " + paidSelected.length + " Selected Month" +
+        (paidSelected.length > 1 ? "s" : "") + " (Previously Paid: " + currency + fmtAmt(paidSum) + ")";
+      head.appendChild(title);
+
+      var loadBtn = document.createElement("button");
+      loadBtn.type = "button";
+      loadBtn.className = "as-btn as-btn-outline as-btn-sm";
+      loadBtn.textContent = "↩️ Load Paid Amount to Edit";
+      loadBtn.addEventListener("click", function () {
+        applyPaidRecordToInputs(paidSelected);
+      });
+      head.appendChild(loadBtn);
+      paidNoticeBox.appendChild(head);
+
+      var ul = document.createElement("ul");
+      ul.className = "fee-paid-notice-list";
+      paidSelected.forEach(function (r) {
+        var li = document.createElement("li");
+        var detail = r.month_year + ": Already Paid " + currency + fmtAmt(r.amount);
+        if (r.bus_fee > 0) {
+          detail += " (Tuition " + currency + fmtAmt(r.tuition_fee) + " + Transport " + currency + fmtAmt(r.bus_fee) + ")";
+        }
+        detail += " via " + (r.payment_mode || "Cash");
+        if (r.payment_date) detail += " on " + r.payment_date;
+        if (r.receipt_no) detail += " · Receipt " + r.receipt_no;
+        li.appendChild(document.createTextNode(detail + " "));
+        if (receiptUrlTpl && r.fee_id) {
+          var a = document.createElement("a");
+          a.href = receiptUrlTpl.replace("__ID__", String(r.fee_id));
+          a.target = "_blank";
+          a.style.fontWeight = "800";
+          a.style.textDecoration = "underline";
+          a.textContent = "View Receipt";
+          li.appendChild(a);
+        }
+        ul.appendChild(li);
+      });
+      paidNoticeBox.appendChild(ul);
+
+      var hint = document.createElement("div");
+      hint.style.marginTop = "6px";
+      hint.style.fontSize = "0.76rem";
+      hint.style.opacity = "0.9";
+      hint.textContent = "Submitting below will update the existing payment record for the selected month(s) with the new amount.";
+      paidNoticeBox.appendChild(hint);
+    }
+
+    function loadStudentFeeStatus(sid) {
+      currentStudentPeriods = {};
+      currentStudentIdLoaded = parseInt(sid || 0, 10) || 0;
+      applyPaidPillIndicators();
+      updatePreview();
+      if (!currentStudentIdLoaded || !studentStatusTpl) return;
+      var url = studentStatusTpl.replace("__ID__", String(currentStudentIdLoaded));
+      fetch(url, { credentials: "same-origin", headers: { "Accept": "application/json" } })
+        .then(function (resp) { return resp.ok ? resp.json() : null; })
+        .then(function (data) {
+          if (!data || !data.ok || parseInt(data.student_id || 0, 10) !== currentStudentIdLoaded) return;
+          currentStudentPeriods = data.periods || {};
+          applyPaidPillIndicators();
+          updatePreview();
+        })
+        .catch(function () { /* non-blocking status preview */ });
+    }
 
     function syncYears() {
       var y1 = parseInt((yearInput && yearInput.value) || String(baseYear), 10);
@@ -58,6 +244,7 @@
         var yr = cb.getAttribute("data-yr-slot") === "2" ? y2 : y1;
         cb.value = m + " " + yr;
       });
+      applyPaidPillIndicators();
       updatePreview();
     }
 
@@ -93,6 +280,7 @@
       if (totalAmt) {
         totalAmt.textContent = currency + total.toFixed(2);
       }
+      renderSelectedPaidNotice(checked);
     }
 
     function setAmountMode(mode) {
@@ -167,14 +355,18 @@
       }
       if (tuitionInput && s.monthly_fee > 0) tuitionInput.value = s.monthly_fee;
       if (busInput) busInput.value = s.bus_monthly_fee || 0;
-      updatePreview();
+      loadStudentFeeStatus(s.id);
     }
 
     function clearSelectedStudent() {
+      currentStudentPeriods = {};
+      currentStudentIdLoaded = 0;
       if (studentIdInput) studentIdInput.value = "";
       if (detailsWrap) detailsWrap.style.display = "none";
       if (banner) banner.style.display = "none";
       if (pickerHint) pickerHint.style.display = "block";
+      applyPaidPillIndicators();
+      if (paidNoticeBox) { paidNoticeBox.style.display = "none"; paidNoticeBox.textContent = ""; }
       var sel = document.getElementById("feePickerSelected");
       if (sel) sel.style.display = "none";
       var inp = document.getElementById("feePickerInput");

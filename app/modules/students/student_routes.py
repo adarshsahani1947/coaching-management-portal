@@ -41,9 +41,11 @@ from app.services.portal_helpers import (
     MAX_PHOTO_BYTES,
     build_report_card_dataset,
     create_marks_change_request,
+    ensure_exam_subject_scoping_schema,
     ensure_student_admit_card,
     get_fee_row_with_student,
     get_marks_change_window_status,
+    get_student_exam_subjects,
     invalidate_search_cache,
     parse_exam_target_classes,
     save_validated_upload,
@@ -594,6 +596,7 @@ def student_admit_cards() -> Any:
         return redirect(url_for("student.student_dashboard"))
     conn = get_db_connection()
     try:
+        ensure_exam_subject_scoping_schema(conn)
         stu = dict(conn.execute("SELECT * FROM students WHERE id=?", (sid,)).fetchone())
         released_exams = [dict(r) for r in conn.execute("SELECT * FROM exams WHERE admit_cards_released=1 ORDER BY id DESC").fetchall()]
         admit_list = []
@@ -602,7 +605,7 @@ def student_admit_cards() -> Any:
             if not _student_matches_exam(stu, ex):
                 continue
             ac = ensure_student_admit_card(conn, ex, stu, issued_by="Released")
-            subs = [dict(r) for r in conn.execute("SELECT * FROM exam_subjects WHERE exam_id=? ORDER BY exam_date ASC, start_time ASC, id ASC", (ex["id"],)).fetchall()]
+            subs = get_student_exam_subjects(conn, int(ex["id"]), stu)
             v_url = f"{base}/verify/admit/{ac['verify_token']}"
             admit_list.append({"exam": ex, "admit": ac, "subjects": subs, "verify_url": v_url, "qr_svg": generate_qr_svg(v_url, size_px=96)})
         conn.commit()
@@ -618,6 +621,7 @@ def student_admit_card_print(exam_id: int) -> Any:
     sid = int(session.get("student_id") or 0)
     conn = get_db_connection()
     try:
+        ensure_exam_subject_scoping_schema(conn)
         ex = conn.execute("SELECT * FROM exams WHERE id=? AND admit_cards_released=1", (exam_id,)).fetchone()
         stu = conn.execute("SELECT * FROM students WHERE id=?", (sid,)).fetchone()
         if not ex or not stu:
@@ -628,7 +632,7 @@ def student_admit_card_print(exam_id: int) -> Any:
             flash("You are not eligible for this examination's admit card.", "danger")
             return redirect(url_for("student.student_admit_cards"))
         ac = ensure_student_admit_card(conn, ex_d, stu_d, issued_by="Self-Download")
-        subs = [dict(r) for r in conn.execute("SELECT * FROM exam_subjects WHERE exam_id=? ORDER BY exam_date ASC, start_time ASC, id ASC", (exam_id,)).fetchall()]
+        subs = get_student_exam_subjects(conn, exam_id, stu_d)
         v_url = f"{request.host_url.rstrip('/')}/verify/admit/{ac['verify_token']}"
         conn.commit()
     finally:

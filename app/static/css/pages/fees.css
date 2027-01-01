@@ -173,10 +173,12 @@
 .fee-month-pill {
   position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 42px;
-  padding: 6px 8px;
+  gap: 2px;
+  min-height: 46px;
+  padding: 6px 6px;
   border-radius: 10px;
   border: 1.5px solid var(--border-subtle);
   background: var(--bg-surface);
@@ -193,11 +195,101 @@
   opacity: 0;
   pointer-events: none;
 }
+.fee-pill-sub {
+  display: none;
+  font-size: 0.67rem;
+  font-weight: 800;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.fee-month-pill.is-paid {
+  background: #ecfdf5;
+  border-color: #10b981;
+  color: #065f46;
+}
+.fee-month-pill.is-paid .fee-pill-sub {
+  display: block;
+  color: #047857;
+}
+.fee-month-pill.is-break {
+  background: #fffbeb;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+.fee-month-pill.is-break .fee-pill-sub {
+  display: block;
+  color: #b45309;
+}
 .fee-month-pill.is-selected {
   background: var(--primary);
   border-color: var(--primary);
   color: #ffffff;
   box-shadow: 0 4px 10px rgba(var(--primary-rgb), 0.28);
+}
+.fee-month-pill.is-selected .fee-pill-sub {
+  color: #e0e7ff;
+}
+.fee-month-pill.is-paid.is-selected {
+  background: linear-gradient(135deg, #059669, var(--primary));
+  border-color: #047857;
+  color: #ffffff;
+}
+.fee-month-pill.is-paid.is-selected .fee-pill-sub {
+  color: #d1fae5;
+}
+.fee-month-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+.fee-legend-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.fee-year-paid-strip {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.fee-paid-notice {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #fffbeb;
+  border: 1.5px solid #f59e0b;
+  color: #78350f;
+  font-size: 0.83rem;
+}
+.fee-paid-notice-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.fee-paid-notice-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+.fee-paid-notice-list li {
+  line-height: 1.4;
 }
 
 /* Segmented Mode Toggle & Payment Mode Pills */
