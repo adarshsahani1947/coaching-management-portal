@@ -36,11 +36,11 @@ from app.core.security import (
 from app.services.portal_helpers import (
     ALLOWED_DOC_EXTS,
     ALLOWED_PHOTO_EXTS,
-    DEFAULT_PAGE_SIZE,
     resolve_per_page,
     MAX_DOC_BYTES,
     MAX_PHOTO_BYTES,
     MONTH_NAMES,
+    STUDENT_BATCH_ROLL_ORDER_SQL,
     build_fee_matrix_ledger,
     build_marks_sheet,
     build_report_card_dataset,
@@ -176,7 +176,7 @@ def teacher_dashboard() -> Any:
         search_pager = None
         if q:
             search_pager = search_students_cached(
-                conn, query=q, status="Active", page=page, per_page=DEFAULT_PAGE_SIZE, search_id=search_id
+                conn, query=q, status="Active", page=page, per_page=resolve_per_page(request.args), search_id=search_id
             )
             for r in search_pager["items"]:
                 r["phone_masked"] = mask_phone_value(r.get("phone") or "", r.get("gender") or "")
@@ -260,7 +260,7 @@ def teacher_attendance() -> Any:
                 active_pair=("", ""),
                 assign_idx=0,
                 students=[],
-                pager=paginate_items([], page=1, per_page=50),
+                pager=paginate_items([], page=1, per_page=resolve_per_page(request.args, default=50)),
                 list_loaded=False,
                 att_map={},
                 remark_map={},
@@ -319,7 +319,8 @@ def teacher_attendance() -> Any:
         students: List[Dict[str, Any]] = []
         att_map: Dict[int, str] = {}
         remark_map: Dict[int, str] = {}
-        pager = paginate_items([], page=1, per_page=50)
+        att_per_page = resolve_per_page(request.args, default=50)
+        pager = paginate_items([], page=1, per_page=att_per_page)
         list_loaded = False
         monthly_matrix: Optional[Dict[str, Any]] = None
         monthly_rows: List[Dict[str, Any]] = []
@@ -338,7 +339,7 @@ def teacher_attendance() -> Any:
                     batch=batch_filter,
                     status="Active",
                     page=page,
-                    per_page=50,
+                    per_page=att_per_page,
                     search_id=search_id,
                 )
                 students = [
@@ -374,7 +375,7 @@ def teacher_attendance() -> Any:
                     query=q_filter,
                     allowed_classes=[allowed[assign_idx]],
                 )
-                monthly_pager = paginate_items(monthly_matrix["rows"], page=page, per_page=DEFAULT_PAGE_SIZE)
+                monthly_pager = paginate_items(monthly_matrix["rows"], page=page, per_page=resolve_per_page(request.args))
                 monthly_rows = monthly_pager["items"]
     finally:
         conn.close()
@@ -535,7 +536,7 @@ def teacher_attendance_pdf() -> Any:
         if batch_filter:
             sql += " AND LOWER(TRIM(COALESCE(batch,''))) = LOWER(?)"
             params.append(batch_filter)
-        students = [dict(r) for r in conn.execute(sql + " ORDER BY CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC", params).fetchall()]
+        students = [dict(r) for r in conn.execute(sql + f" ORDER BY {STUDENT_BATCH_ROLL_ORDER_SQL}", params).fetchall()]  # nosec B608
         att_map = {int(r["student_id"]): r["status"] for r in conn.execute("SELECT student_id, status FROM attendance WHERE att_date=?", (att_date,)).fetchall()}
     finally:
         conn.close()
@@ -959,7 +960,7 @@ def teacher_fees_suggest() -> Any:
             return denied
         if not q:
             return jsonify({"ok": True, "suggestions": [], "page": 1, "total_pages": 1, "total": 0})
-        pager = search_students_cached(conn, query=q, status="Active", page=page, per_page=DEFAULT_PAGE_SIZE, search_id=search_id)
+        pager = search_students_cached(conn, query=q, status="Active", page=page, per_page=resolve_per_page(request.args), search_id=search_id)
     finally:
         conn.close()
     safe_items = []
@@ -1765,12 +1766,12 @@ def teacher_documents() -> Any:
             all_cands = [
                 dict(r)
                 for r in conn.execute(
-                    """
+                    f"""
                     SELECT id, name, name_hi, admission_number, roll_number, school_class, batch, gender, photo, id_doc, status
                     FROM students
                     WHERE TRIM(COALESCE(photo,'')) != '' OR TRIM(COALESCE(id_doc,'')) != ''
-                    ORDER BY school_class ASC, batch ASC, name ASC
-                    """
+                    ORDER BY {STUDENT_BATCH_ROLL_ORDER_SQL}
+                    """  # nosec B608
                 ).fetchall()
             ]
             scoped = []

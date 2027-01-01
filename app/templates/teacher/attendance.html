@@ -170,7 +170,18 @@
     <table class="as-table">
       <thead><tr><th>Roll</th><th>Student</th><th>Tap to Auto-Save (P / A / L)</th><th>Remark</th></tr></thead>
       <tbody id="tAttBody">
+        {% set _tatt_ns = namespace(prev='') %}
+        {% set _tatt_batches = students | map(attribute='batch') | map('default', '') | unique | list %}
         {% for s in students %}
+        {% set _tb_key = (s.school_class or '') ~ '||' ~ (s.batch or '') %}
+        {% if _tatt_batches|length > 1 and _tb_key != _tatt_ns.prev %}
+        {% set _tatt_ns.prev = _tb_key %}
+        <tr class="as-batch-divider-row" style="background:var(--bg-surface-alt,#f1f5f9);border-top:2px solid var(--border-strong,#cbd5e1);">
+          <td colspan="4" style="padding:7px 12px;font-weight:800;font-size:0.82rem;color:var(--primary,#4f46e5);">
+            🏷️ {{ s.school_class or 'Class' }} &mdash; {{ s.batch or 'Unassigned' }} Batch
+          </td>
+        </tr>
+        {% endif %}
         {% set st = att_map.get(s.id, '') %}
         {% set rem = remark_map.get(s.id, '') %}
         {% set blocked = (s.admission_date and att_date < s.admission_date[:10]) %}

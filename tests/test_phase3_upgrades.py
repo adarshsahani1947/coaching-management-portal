@@ -394,3 +394,145 @@ def test_admin_dashboard_cards_precede_analytics_and_backup_bar(login_as):
     bkp_idx = html.index("Download Backup ZIP")
     assert hub_idx < snap_idx < bkp_idx
 
+
+def test_persistent_per_page_presets_and_custom(app, login_as):
+    """Selecting 50, 100, or custom rows-per-page persists across reloads and routes (including Attendance)."""
+    from app.core.security import hash_password
+    from app.services.portal_helpers import invalidate_search_cache
+
+    with app.app_context():
+        conn = get_db_connection()
+        try:
+            pw = hash_password("Pass!2026")
+            for i in range(1, 56):
+                conn.execute(
+                    """
+                    INSERT INTO students (
+                        admission_number, username, password_hash, name, school_class,
+                        batch, roll_number, status
+                    ) VALUES (?, ?, ?, ?, 'Class 9', 'Morning', ?, 'Active')
+                    """,
+                    (f"27{500 + i:03d}", f"pp_stu_{i}", pw, f"Pager Student {i:02d}", str(i)),
+                )
+            conn.commit()
+            total_c9 = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM students WHERE school_class='Class 9' AND COALESCE(status,'Active')='Active'"
+                ).fetchone()[0]
+            )
+        finally:
+            conn.close()
+        invalidate_search_cache()
+
+    c = login_as("admin", "testadmin", "AdminPass!2026")
+
+    # 1. Select 50 on students list -> persists via session + cmp_per_page cookie
+    r1 = c.get("/admin/students?apply=1&school_class=Class+9&per_page=50")
+    assert r1.status_code == 200
+    assert "cmp_per_page=50" in "\n".join(r1.headers.getlist("Set-Cookie"))
+    h1 = r1.data.decode("utf-8")
+    assert "1&ndash;50" in h1
+
+    # 2. Reload WITHOUT per_page query param -> still remembers 50
+    r2 = c.get("/admin/students?apply=1&school_class=Class+9")
+    assert r2.status_code == 200
+    h2 = r2.data.decode("utf-8")
+    assert "1&ndash;50" in h2
+    assert 'value="50" selected' in h2
+
+    # 3. Select custom per_page=37 on Attendance -> Attendance respects it (was hardcoded to 50)
+    r3 = c.get("/admin/attendance?load=1&school_class=Class+9&per_page=37")
+    assert r3.status_code == 200
+    assert "cmp_per_page=37" in "\n".join(r3.headers.getlist("Set-Cookie"))
+    h3 = r3.data.decode("utf-8")
+    assert "1&ndash;37" in h3
+    assert 'value="37" selected' in h3
+
+    # 4. Reload Attendance WITHOUT per_page query param -> still remembers custom 37
+    r4 = c.get("/admin/attendance?load=1&school_class=Class+9")
+    assert r4.status_code == 200
+    h4 = r4.data.decode("utf-8")
+    assert "1&ndash;37" in h4
+
+    # 5. Select 100 -> fits all Class 9 students on page 1 and persists
+    r5 = c.get("/admin/students?apply=1&school_class=Class+9&per_page=100")
+    assert r5.status_code == 200
+    assert "cmp_per_page=100" in "\n".join(r5.headers.getlist("Set-Cookie"))
+    h5 = r5.data.decode("utf-8")
+    assert f"1&ndash;{total_c9}" in h5
+
+    # 6. Simulate a new login/visit where only the cmp_per_page cookie survives (session cleared of _pref_per_page)
+    with c.session_transaction() as sess:
+        sess.pop("_pref_per_page", None)
+    r6 = c.get("/admin/students?apply=1&school_class=Class+9")
+    assert r6.status_code == 200
+    h6 = r6.data.decode("utf-8")
+    assert f"1&ndash;{total_c9}" in h6
+    assert 'value="100" selected' in h6
+
+
+def test_class_list_grouped_by_batch_chronologically_with_dividers(app, login_as):
+    """Selecting a class across batches finishes Morning (Roll 1..N) before Afternoon and Evening, with visual dividers."""
+    from app.core.security import hash_password
+    from app.services.portal_helpers import invalidate_search_cache
+
+    with app.app_context():
+        conn = get_db_connection()
+        try:
+            pw = hash_password("Pass!2026")
+            # Insert in scrambled order with duplicate roll numbers across batches
+            samples = [
+                ("27601", "bg_ev1", "Evening RollOne", "Evening", "1"),
+                ("27602", "bg_mo2", "Morning RollTwo", "Morning", "2"),
+                ("27603", "bg_ev2", "Evening RollTwo", "Evening", "2"),
+                ("27604", "bg_af1", "Afternoon RollOne", "Afternoon", "1"),
+                ("27605", "bg_mo1", "Morning RollOne", "Morning", "1"),
+            ]
+            for adm, uname, name, batch, roll in samples:
+                conn.execute(
+                    """
+                    INSERT INTO students (
+                        admission_number, username, password_hash, name, school_class,
+                        batch, roll_number, status
+                    ) VALUES (?, ?, ?, ?, 'Class 12', ?, ?, 'Active')
+                    """,
+                    (adm, uname, pw, name, batch, roll),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+        invalidate_search_cache()
+
+    c = login_as("admin", "testadmin", "AdminPass!2026")
+
+    for url in (
+        "/admin/students?apply=1&school_class=Class+12&per_page=50",
+        "/admin/attendance?load=1&school_class=Class+12&per_page=50",
+    ):
+        resp = c.get(url)
+        assert resp.status_code == 200
+        html = resp.data.decode("utf-8")
+
+        # Chronological batch order: Morning (1, 2) -> Afternoon (1) -> Evening (1, 2)
+        i_mo1 = html.index("Morning RollOne")
+        i_mo2 = html.index("Morning RollTwo")
+        i_af1 = html.index("Afternoon RollOne")
+        i_ev1 = html.index("Evening RollOne")
+        i_ev2 = html.index("Evening RollTwo")
+        assert i_mo1 < i_mo2 < i_af1 < i_ev1 < i_ev2
+
+        # Visual batch section dividers appear when multiple batches are present
+        assert "as-batch-divider-row" in html
+        assert "Morning Batch" in html
+        assert "Afternoon Batch" in html
+        assert "Evening Batch" in html
+
+    # Single-batch filter should NOT clutter the table with a batch divider row
+    r_single = c.get("/admin/students?apply=1&school_class=Class+12&batch=Morning&per_page=50")
+    assert r_single.status_code == 200
+    h_single = r_single.data.decode("utf-8")
+    assert "Morning RollOne" in h_single and "Morning RollTwo" in h_single
+    assert "Evening RollOne" not in h_single
+    assert "as-batch-divider-row" not in h_single
+
+

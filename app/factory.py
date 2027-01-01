@@ -431,6 +431,16 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
                 response.headers["Pragma"] = "no-cache"
                 response.headers["Expires"] = "0"
             log_access(request.method, request.path, response.status_code, elapsed_ms, role or "guest", request.remote_addr or "-")
+        pp_cookie = getattr(g, "_set_per_page_cookie", None)
+        if pp_cookie is not None:
+            response.set_cookie(
+                "cmp_per_page",
+                str(int(pp_cookie)),
+                max_age=31536000,
+                samesite="Lax",
+                secure=bool(request.is_secure or os.environ.get("PYTHONANYWHERE_DOMAIN")),
+                httponly=False,
+            )
         return response
 
     @app.route("/healthz")

@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 
 
 DEFAULT_PER_PAGE = 25
-MAX_PER_PAGE = 100
+MAX_PER_PAGE = 500
 DEFAULT_PAGE = 1
 
 
@@ -56,12 +56,32 @@ class PaginationParams:
             page = DEFAULT_PAGE
         page = max(1, page)
 
-        raw_pp = args.get("per_page", args.get("limit", default_per_page))
-        try:
-            per_page = int(raw_pp or default_per_page)
-        except (TypeError, ValueError):
+        raw_pp = args.get("per_page")
+        if raw_pp in (None, ""):
+            raw_pp = args.get("limit")
+        if raw_pp not in (None, ""):
+            try:
+                per_page = int(raw_pp)
+            except (TypeError, ValueError):
+                per_page = default_per_page
+            per_page = max(1, min(max_per_page, per_page))
+            try:
+                from flask import g, has_request_context, session
+                if has_request_context():
+                    session["_pref_per_page"] = per_page
+                    g._set_per_page_cookie = per_page
+            except ImportError:
+                pass
+        else:
             per_page = default_per_page
-        per_page = max(1, min(max_per_page, per_page))
+            try:
+                from flask import has_request_context, request, session
+                if has_request_context():
+                    saved = session.get("_pref_per_page") or request.cookies.get("cmp_per_page")
+                    if saved not in (None, ""):
+                        per_page = max(1, min(max_per_page, int(str(saved).strip())))
+            except (ImportError, TypeError, ValueError):
+                per_page = default_per_page
 
         raw_sort = str(args.get("sort_by", "") or "").strip()
         sort_by = validate_sort_field(raw_sort, allowed_sort_fields or (), default=default_sort_by)

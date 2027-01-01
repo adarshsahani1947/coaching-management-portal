@@ -400,24 +400,70 @@ def save_validated_upload(
 SEARCH_CACHE_TTL_SEC = 300.0  # 5 minutes
 DEFAULT_PAGE_SIZE = 15
 ALLOWED_PER_PAGE_OPTIONS: Tuple[int, ...] = (10, 15, 25, 50, 100)
+MAX_PER_PAGE_CUSTOM = 500
+PER_PAGE_COOKIE_NAME = "cmp_per_page"
+
+# Canonical student ordering: Class -> Batch (Morning -> Day -> Afternoon -> Evening -> Night -> A-Z) -> Numeric Roll No -> Name
+STUDENT_BATCH_ROLL_ORDER_SQL = (
+    "school_class ASC, "
+    "CASE LOWER(TRIM(COALESCE(batch, ''))) "
+    "WHEN 'morning' THEN 1 "
+    "WHEN 'day' THEN 2 "
+    "WHEN 'afternoon' THEN 3 "
+    "WHEN 'evening' THEN 4 "
+    "WHEN 'night' THEN 5 "
+    "WHEN '' THEN 99 "
+    "ELSE 50 END ASC, "
+    "LOWER(TRIM(COALESCE(batch, ''))) ASC, "
+    "CASE WHEN TRIM(COALESCE(roll_number, '')) GLOB '[0-9]*' THEN 0 ELSE 1 END ASC, "
+    "CAST(NULLIF(TRIM(COALESCE(roll_number, '')), '') AS INTEGER) ASC, "
+    "LOWER(TRIM(COALESCE(name, ''))) ASC, id ASC"
+)
+
+
+def _clamp_per_page(val: int) -> int:
+    return max(5, min(MAX_PER_PAGE_CUSTOM, int(val)))
 
 
 def resolve_per_page(args: Any, default: int = DEFAULT_PAGE_SIZE) -> int:
-    """Safely parse `per_page` / `limit` from request args against allowed bounds (1..100)."""
+    """
+    Safely parse `per_page` / `limit` from request args (5..500, presets + custom) and
+    persist the user's chosen page size across reloads/visits via Flask session & cookie.
+    """
     raw = None
     if args is not None and hasattr(args, "get"):
         raw = args.get("per_page")
         if raw in (None, ""):
             raw = args.get("limit")
-    if raw in (None, ""):
-        return int(default)
+
     try:
-        val = int(str(raw).strip())
-    except (TypeError, ValueError):
-        return int(default)
-    if val in ALLOWED_PER_PAGE_OPTIONS:
+        from flask import g, has_request_context, request, session
+        in_req = has_request_context()
+    except ImportError:
+        in_req = False
+
+    if raw not in (None, ""):
+        try:
+            val = _clamp_per_page(int(str(raw).strip()))
+        except (TypeError, ValueError):
+            val = int(default)
+        if in_req:
+            session["_pref_per_page"] = val
+            g._set_per_page_cookie = val
         return val
-    return max(5, min(100, val))
+
+    if in_req:
+        saved = session.get("_pref_per_page")
+        if saved in (None, ""):
+            saved = request.cookies.get(PER_PAGE_COOKIE_NAME)
+        if saved not in (None, ""):
+            try:
+                val = _clamp_per_page(int(str(saved).strip()))
+                session["_pref_per_page"] = val
+                return val
+            except (TypeError, ValueError):
+                pass
+    return int(default)
 _SEARCH_CACHE_MAX_ENTRIES = 500
 _SEARCH_CACHE_LOCK = threading.Lock()
 _SEARCH_SNAPSHOTS: Dict[str, Dict[str, Any]] = {}
@@ -822,12 +868,12 @@ def _load_student_index_cached(conn: Any, db_key: str) -> List[Dict[str, Any]]:
     rows = [
         dict(r)
         for r in conn.execute(
-            """
+            f"""
             SELECT id, name, name_hi, username, admission_number, roll_number, father_name, father_name_hi,
                    phone, email, school_class, batch, gender, status
             FROM students
-            ORDER BY school_class ASC, CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC, id ASC
-            """
+            ORDER BY {STUDENT_BATCH_ROLL_ORDER_SQL}
+            """  # nosec B608
         ).fetchall()
     ]
     with _SEARCH_CACHE_LOCK:
@@ -850,12 +896,11 @@ def search_students_cached(
 ) -> Dict[str, Any]:
     """
     Production 50,000-student capable search & pagination engine:
-      - Blank query: direct SQL `COUNT(*)` + `LIMIT 15 OFFSET ?` (zero full-table scan).
+      - Blank query: direct SQL `COUNT(*)` + `LIMIT ? OFFSET ?` ordered by Class -> Batch -> Roll No.
       - Typo-tolerant query: caches ranked student ID list in memory for 5 minutes (`300s`)
-        under `search_id` and `(db_key, filters, query)`. Subsequent page jumps fetch ONLY
-        the 15 student rows for the requested page!
+        under `search_id` and `(db_key, filters, query)`.
     """
-    per = max(1, min(100, int(per_page or DEFAULT_PAGE_SIZE)))
+    per = max(1, min(MAX_PER_PAGE_CUSTOM, int(per_page or DEFAULT_PAGE_SIZE)))
     req_page = max(1, int(page or 1))
     q_norm = (query or "").strip().lower()
     cls_norm = (school_class or "").strip().lower()
@@ -886,7 +931,7 @@ def search_students_cached(
             where.append("LOWER(TRIM(COALESCE(gender,''))) = ?")
             params.append(gen_norm)
         where_sql = (" WHERE " + " AND ".join(where)) if where else ""
-        total = int(conn.execute(f"SELECT COUNT(*) FROM students{where_sql}", params).fetchone()[0])
+        total = int(conn.execute(f"SELECT COUNT(*) FROM students{where_sql}", params).fetchone()[0])  # nosec B608
         total_pages = max(1, (total + per - 1) // per)
         cur = max(1, min(total_pages, req_page))
         offset = (cur - 1) * per
@@ -895,9 +940,9 @@ def search_students_cached(
             for r in conn.execute(
                 f"""
                 SELECT * FROM students{where_sql}
-                ORDER BY school_class ASC, CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC, id ASC
+                ORDER BY {STUDENT_BATCH_ROLL_ORDER_SQL}
                 LIMIT ? OFFSET ?
-                """,
+                """,  # nosec B608
                 (*params, per, offset),
             ).fetchall()
         ]
@@ -1050,7 +1095,7 @@ def search_rows_cached(
 ) -> Dict[str, Any]:
     """Generic 5-minute cached typo-search + 15-record pagination for teachers, fees, logs, admit cards, etc."""
     q_norm = (query or "").strip().lower()
-    per = max(1, min(100, int(per_page or DEFAULT_PAGE_SIZE)))
+    per = max(1, min(MAX_PER_PAGE_CUSTOM, int(per_page or DEFAULT_PAGE_SIZE)))
     req_page = max(1, int(page or 1))
     all_items = [dict(r) if not isinstance(r, dict) else r for r in rows]
 
@@ -1156,7 +1201,7 @@ def fuzzy_search_rows(
 
 def paginate_items(items: Sequence[Any], page: int = 1, per_page: int = DEFAULT_PAGE_SIZE) -> Dict[str, Any]:
     total = len(items)
-    per = max(1, min(100, int(per_page or DEFAULT_PAGE_SIZE)))
+    per = max(1, min(MAX_PER_PAGE_CUSTOM, int(per_page or DEFAULT_PAGE_SIZE)))
     total_pages = max(1, (total + per - 1) // per)
     cur = max(1, min(total_pages, int(page or 1)))
     start = (cur - 1) * per
@@ -1818,7 +1863,7 @@ def get_exam_eligible_students(
     if eff_batch:
         sql += " AND LOWER(TRIM(COALESCE(batch,''))) = LOWER(?)"
         params.append(eff_batch)
-    sql += " ORDER BY school_class ASC, CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC, id ASC"
+    sql += f" ORDER BY {STUDENT_BATCH_ROLL_ORDER_SQL}"
     return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
 
@@ -3499,7 +3544,7 @@ def build_fee_matrix_ledger(
     if gender in ("Male", "Female"):
         sql += " AND LOWER(TRIM(COALESCE(gender,''))) = ?"
         params.append(gender.lower())
-    students = [dict(r) for r in conn.execute(sql + " ORDER BY school_class ASC, CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC", params).fetchall()]
+    students = [dict(r) for r in conn.execute(sql + f" ORDER BY {STUDENT_BATCH_ROLL_ORDER_SQL}", params).fetchall()]  # nosec B608
 
     yr_fees = conn.execute("SELECT * FROM fees WHERE month_year LIKE ?", (f"% {year}",)).fetchall()
     paid_map: Dict[Tuple[int, int], Dict[str, Any]] = {}
@@ -3792,8 +3837,8 @@ def build_student_monthly_matrix(
     if batch:
         sql += " AND LOWER(TRIM(COALESCE(batch,''))) = LOWER(?)"
         params.append(batch.strip())
-    sql += " ORDER BY school_class ASC, CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC"
-    students = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    sql += f" ORDER BY {STUDENT_BATCH_ROLL_ORDER_SQL}"
+    students = [dict(r) for r in conn.execute(sql, params).fetchall()]  # nosec B608
 
     if allowed_classes is not None:
         if not allowed_classes:

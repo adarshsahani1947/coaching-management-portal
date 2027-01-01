@@ -74,7 +74,18 @@
         </tr>
       </thead>
       <tbody>
+        {% set _stu_ns = namespace(prev='') %}
+        {% set _stu_batches = students | map(attribute='batch') | map('default', '') | unique | list %}
         {% for s in students %}
+        {% set _sb_key = (s.school_class or '') ~ '||' ~ (s.batch or '') %}
+        {% if _stu_batches|length > 1 and _sb_key != _stu_ns.prev %}
+        {% set _stu_ns.prev = _sb_key %}
+        <tr class="as-batch-divider-row" style="background:var(--bg-surface-alt,#f1f5f9);border-top:2px solid var(--border-strong,#cbd5e1);">
+          <td colspan="8" style="padding:7px 12px;font-weight:800;font-size:0.82rem;color:var(--primary,#4f46e5);">
+            🏷️ {{ s.school_class or 'Class' }} &mdash; {{ s.batch or 'Unassigned' }} Batch
+          </td>
+        </tr>
+        {% endif %}
         <tr>
           <td><input type="checkbox" class="as-stu-cb" value="{{ s.id }}" onchange="asUpdateStuSelBar()" /></td>
           <td><strong>{{ s.admission_number }}</strong></td>

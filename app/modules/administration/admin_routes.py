@@ -53,6 +53,7 @@ from app.services.portal_helpers import (
     MAX_DOC_BYTES,
     MAX_PHOTO_BYTES,
     MONTH_NAMES,
+    STUDENT_BATCH_ROLL_ORDER_SQL,
     TEACHER_PERMISSION_FIELDS,
     auto_assign_exam_teachers_from_db,
     build_fee_matrix_ledger,
@@ -524,11 +525,11 @@ def admin_students_print_list() -> Any:
         if batch_filter:
             sql += " AND batch = ?"
             params.append(batch_filter)
-    sql += " ORDER BY school_class ASC, batch ASC, CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC"
+    sql += f" ORDER BY {STUDENT_BATCH_ROLL_ORDER_SQL}"
 
     conn = get_db_connection()
     try:
-        rows = [dict(r) for r in conn.execute(sql, tuple(params)).fetchall()]
+        rows = [dict(r) for r in conn.execute(sql, tuple(params)).fetchall()]  # nosec B608
     finally:
         conn.close()
 
@@ -586,11 +587,11 @@ def admin_id_cards_batch_print() -> Any:
     elif batch_filter:
         sql += " AND batch = ?"
         params.append(batch_filter)
-    sql += " ORDER BY school_class ASC, CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC"
+    sql += f" ORDER BY {STUDENT_BATCH_ROLL_ORDER_SQL}"
 
     conn = get_db_connection()
     try:
-        rows = [dict(r) for r in conn.execute(sql, tuple(params)).fetchall()]
+        rows = [dict(r) for r in conn.execute(sql, tuple(params)).fetchall()]  # nosec B608
     finally:
         conn.close()
 
@@ -643,7 +644,7 @@ def admin_id_cards_batch_print() -> Any:
 def admin_students_export_csv() -> Any:
     conn = get_db_connection()
     try:
-        rows = conn.execute("SELECT * FROM students ORDER BY school_class ASC, CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC").fetchall()
+        rows = conn.execute(f"SELECT * FROM students ORDER BY {STUDENT_BATCH_ROLL_ORDER_SQL}").fetchall()  # nosec B608
     finally:
         conn.close()
     buf = io.StringIO()
@@ -2214,7 +2215,8 @@ def admin_attendance() -> Any:
         students: List[Dict[str, Any]] = []
         att_map: Dict[int, str] = {}
         remark_map: Dict[int, str] = {}
-        pager = paginate_items([], page=1, per_page=50)
+        att_per_page = resolve_per_page(request.args, default=50)
+        pager = paginate_items([], page=1, per_page=att_per_page)
         list_loaded = False
         monthly_matrix: Optional[Dict[str, Any]] = None
         monthly_rows: List[Dict[str, Any]] = []
@@ -2233,7 +2235,7 @@ def admin_attendance() -> Any:
                     batch=batch_filter,
                     status="Active",
                     page=page,
-                    per_page=50,
+                    per_page=att_per_page,
                     search_id=search_id,
                 )
                 students = [
@@ -2453,7 +2455,7 @@ def admin_attendance_pdf() -> Any:
         if batch_filter:
             sql += " AND LOWER(TRIM(COALESCE(batch,''))) = LOWER(?)"
             params.append(batch_filter)
-        students = [dict(r) for r in conn.execute(sql + " ORDER BY CAST(NULLIF(roll_number,'') AS INTEGER) ASC, name ASC", params).fetchall()]
+        students = [dict(r) for r in conn.execute(sql + f" ORDER BY {STUDENT_BATCH_ROLL_ORDER_SQL}", params).fetchall()]  # nosec B608
         att_map = {int(r["student_id"]): r["status"] for r in conn.execute("SELECT student_id, status FROM attendance WHERE att_date=?", (att_date,)).fetchall()}
     finally:
         conn.close()
@@ -3993,8 +3995,8 @@ def admin_documents() -> Any:
                     SELECT id, name, name_hi, admission_number, roll_number, school_class, batch, gender, photo, id_doc, status
                     FROM students
                     WHERE {' AND '.join(where)}
-                    ORDER BY school_class ASC, batch ASC, name ASC
-                    """,
+                    ORDER BY {STUDENT_BATCH_ROLL_ORDER_SQL}
+                    """,  # nosec B608
                     tuple(params),
                 ).fetchall()
             ]

@@ -1,4 +1,4 @@
-{# Centered << < 1 2 3 .. > >> Pagination Partial with Selectable Rows-Per-Page (`templates/layout/_pagination.html`)
+{# Centered << < 1 2 3 .. > >> Pagination Partial with Persistent & Custom Rows-Per-Page (`templates/layout/_pagination.html`)
    Usage:
      {% with pager=pager, page_param='page' %}
        {% include 'layout/_pagination.html' %}
@@ -42,18 +42,25 @@
       Showing <strong>{{ pager.start_index }}&ndash;{{ pager.end_index }}</strong> of <strong>{{ pager.total }}</strong> record(s)
       &bull; Page {{ pager.page }} of {{ pager.total_pages }}
     </span>
-    <label style="display:inline-flex;align-items:center;gap:5px;font-weight:600;color:var(--text-secondary);">
-      Show
-      <select class="cmp-select as-pg-size-select" data-page-param="{{ p_param }}" data-per-page-param="{{ pp_param }}" aria-label="Records per page" style="width:auto;min-width:64px;padding:3px 22px 3px 8px;font-size:0.8rem;border-radius:8px;height:30px;">
-        {% for opt in pp_opts %}
-          <option value="{{ opt }}" {{ 'selected' if cur_pp == opt else '' }}>{{ opt }}</option>
-        {% endfor %}
-        {% if cur_pp not in pp_opts %}
-          <option value="{{ cur_pp }}" selected>{{ cur_pp }}</option>
-        {% endif %}
-      </select>
+    <span class="as-pg-size-ctrl" style="display:inline-flex;align-items:center;gap:5px;font-weight:600;color:var(--text-secondary);">
+      <label style="display:inline-flex;align-items:center;gap:5px;margin:0;">
+        Show
+        <select class="cmp-select as-pg-size-select" data-page-param="{{ p_param }}" data-per-page-param="{{ pp_param }}" data-current-pp="{{ cur_pp }}" aria-label="Records per page" style="width:auto;min-width:72px;padding:3px 22px 3px 8px;font-size:0.8rem;border-radius:8px;height:30px;">
+          {% for opt in pp_opts %}
+            <option value="{{ opt }}" {{ 'selected' if cur_pp == opt else '' }}>{{ opt }}</option>
+          {% endfor %}
+          {% if cur_pp not in pp_opts %}
+            <option value="{{ cur_pp }}" selected>{{ cur_pp }} (Custom)</option>
+          {% endif %}
+          <option value="__custom__">Custom&hellip;</option>
+        </select>
+      </label>
+      <span class="as-pg-custom-wrap" style="display:none;align-items:center;gap:4px;">
+        <input type="number" class="cmp-input as-pg-custom-input" min="5" max="500" value="{{ cur_pp }}" placeholder="5-500" aria-label="Custom records per page" style="width:70px;height:30px;padding:2px 6px;font-size:0.8rem;border-radius:8px;" />
+        <button type="button" class="as-btn as-btn-primary as-btn-sm as-pg-custom-apply" style="height:30px;padding:0 10px;">Set</button>
+      </span>
       / page
-    </label>
+    </span>
     {% if pager.from_cache %}<span class="as-badge as-badge-sky">⚡ 5-Min Cached Search</span>{% endif %}
   </div>
 </nav>

@@ -240,7 +240,18 @@
     var endpoint = opts.endpoint || '/api/search/students';
     var curQuery = '';
     var curSearchId = '';
-    var curPerPage = parseInt(opts.perPage || '15', 10) || 15;
+    function _readSavedPerPage(fallback) {
+      var v = '';
+      try { v = localStorage.getItem('cmp_per_page') || ''; } catch (e) {}
+      if (!v) {
+        var m = document.cookie.match(/(?:^|;\s*)cmp_per_page=([^;]+)/);
+        if (m) v = decodeURIComponent(m[1] || '');
+      }
+      var n = parseInt(v, 10);
+      if (isFinite(n) && n >= 5 && n <= 500) return n;
+      return fallback;
+    }
+    var curPerPage = _readSavedPerPage(parseInt(opts.perPage || '15', 10) || 15);
 
     function clearSelection() {
       hiddenIdEl.value = '';
@@ -351,7 +362,12 @@
           resultsEl.querySelectorAll('[data-pk-per-page]').forEach(function (sel) {
             sel.addEventListener('change', function (e) {
               e.stopPropagation();
-              curPerPage = parseInt(sel.value, 10) || 15;
+              curPerPage = Math.max(5, Math.min(500, parseInt(sel.value, 10) || 15));
+              try { localStorage.setItem('cmp_per_page', String(curPerPage)); } catch (err) {}
+              try {
+                var sec = window.location.protocol === 'https:' ? '; Secure' : '';
+                document.cookie = 'cmp_per_page=' + encodeURIComponent(String(curPerPage)) + '; path=/; max-age=31536000; SameSite=Lax' + sec;
+              } catch (err) {}
               runSearch(1);
             });
           });
@@ -1132,16 +1148,62 @@
       });
     });
 
-    // Global server-side pagination rows-per-page dropdown
+    function _savePerPagePref(val) {
+      var n = parseInt(val, 10);
+      if (isNaN(n)) return 15;
+      n = Math.max(5, Math.min(500, n));
+      try { localStorage.setItem('cmp_per_page', String(n)); } catch (e) {}
+      try {
+        var sec = window.location.protocol === 'https:' ? '; Secure' : '';
+        document.cookie = 'cmp_per_page=' + encodeURIComponent(String(n)) + '; path=/; max-age=31536000; SameSite=Lax' + sec;
+      } catch (e) {}
+      return n;
+    }
+
+    function _applyServerPerPage(ctrl, rawVal) {
+      var sel = ctrl ? ctrl.querySelector('select.as-pg-size-select') : null;
+      if (!sel) return;
+      var n = _savePerPagePref(rawVal);
+      var pageParam = sel.getAttribute('data-page-param') || 'page';
+      var ppParam = sel.getAttribute('data-per-page-param') || 'per_page';
+      var url = new URL(window.location.href);
+      url.searchParams.set(ppParam, String(n));
+      url.searchParams.set(pageParam, '1');
+      window.location.href = url.toString();
+    }
+
+    // Global server-side pagination rows-per-page dropdown (presets + Custom 5..500, persisted)
     document.addEventListener('change', function (ev) {
       var pgSel = ev.target.closest('select.as-pg-size-select');
       if (!pgSel) return;
-      var pageParam = pgSel.getAttribute('data-page-param') || 'page';
-      var ppParam = pgSel.getAttribute('data-per-page-param') || 'per_page';
-      var url = new URL(window.location.href);
-      url.searchParams.set(ppParam, pgSel.value);
-      url.searchParams.set(pageParam, '1');
-      window.location.href = url.toString();
+      var ctrl = pgSel.closest('.as-pg-size-ctrl');
+      var customWrap = ctrl ? ctrl.querySelector('.as-pg-custom-wrap') : null;
+      var customInp = ctrl ? ctrl.querySelector('.as-pg-custom-input') : null;
+      if (pgSel.value === '__custom__') {
+        if (customWrap) {
+          customWrap.style.display = 'inline-flex';
+          if (customInp) { customInp.focus(); customInp.select(); }
+        }
+        return;
+      }
+      if (customWrap) customWrap.style.display = 'none';
+      _applyServerPerPage(ctrl, pgSel.value);
+    });
+
+    document.addEventListener('click', function (ev) {
+      var btn = ev.target.closest('.as-pg-custom-apply');
+      if (!btn) return;
+      var ctrl = btn.closest('.as-pg-size-ctrl');
+      var inp = ctrl ? ctrl.querySelector('.as-pg-custom-input') : null;
+      if (inp) _applyServerPerPage(ctrl, inp.value);
+    });
+
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Enter') return;
+      var inp = ev.target.closest('.as-pg-custom-input');
+      if (!inp) return;
+      ev.preventDefault();
+      _applyServerPerPage(inp.closest('.as-pg-size-ctrl'), inp.value);
     });
 
     // Auto-format 5-to-6-digit YYNNN/YYNNNN admission number fields
