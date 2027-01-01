@@ -1463,6 +1463,7 @@ def get_fee_row_with_student(conn: Any, fee_id: int) -> Optional[Dict[str, Any]]
         months_list = [str(s.get("month_year") or "").strip() for s in siblings if s.get("month_year")]
         month_items = [
             {
+                "fee_id": int(s["id"]),
                 "month_year": str(s.get("month_year") or "").strip(),
                 "tuition_fee": round(float(s.get("tuition_fee") or 0.0), 2),
                 "bus_fee": round(float(s.get("bus_fee") or 0.0), 2),
@@ -4128,6 +4129,223 @@ def get_teacher_class_assignments(conn: Any, teacher_id: int) -> List[Dict[str, 
     ]
 
 
+def _month_year_sort_key(my: str) -> Tuple[int, int, str]:
+    """Sort key ordering `'Month YYYY'` strings chronologically using MONTH_NAMES."""
+    raw = str(my or "").strip()
+    parts = raw.split()
+    if len(parts) == 2 and parts[0] in MONTH_NAMES and parts[1].isdigit():
+        return (int(parts[1]), MONTH_NAMES.index(parts[0]) + 1, raw)
+    return (9999, 99, raw)
+
+
+def revert_fee_periods(
+    conn: Any,
+    *,
+    student_id: int = 0,
+    month_years: Sequence[str] = (),
+    fee_id: int = 0,
+    scope: str = "month",
+    reason: str = "",
+    actor_name: str = "Admin",
+    actor_role: str = "Admin",
+    actor_id: int = 0,
+) -> Tuple[bool, str, Dict[str, Any]]:
+    """
+    Safely revert wrongly updated fee record(s) for an Admin.
+
+    - `scope='month'` (or `student_id` + `month_years`): deletes only the selected
+      month row(s) and re-syncs any remaining sibling rows that shared the same
+      combined receipt (`covered_months`, `combined_total`, `is_lumpsum`, and
+      clears cached `office_pdf_path`).
+    - `scope='receipt'` (with `fee_id`): deletes all linked rows belonging to the
+      same student receipt (`receipt_group_id` or `receipt_no`).
+    - Refuses direct deletion when an immutable `fee_ledger_adjustments` entry
+      already references any target fee row (`ON DELETE RESTRICT`).
+    """
+    if str(actor_role or "").strip().lower() != "admin":
+        return False, "Only administrators can revert paid fee records.", {}
+
+    scope_clean = (scope or "month").strip().lower()
+    target_rows: List[Dict[str, Any]] = []
+    target_sid = int(student_id or 0)
+
+    if int(fee_id or 0) > 0:
+        anchor = conn.execute("SELECT * FROM fees WHERE id = ?", (int(fee_id),)).fetchone()
+        if not anchor:
+            return False, "Fee record not found.", {}
+        target_sid = int(anchor["student_id"])
+        if scope_clean == "receipt":
+            grp = str(anchor["receipt_group_id"] or "").strip()
+            rcpt = str(anchor["receipt_no"] or "").strip()
+            if grp:
+                target_rows = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM fees WHERE student_id = ? AND receipt_group_id = ? ORDER BY id ASC",
+                        (target_sid, grp),
+                    ).fetchall()
+                ]
+            elif rcpt:
+                target_rows = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM fees WHERE student_id = ? AND receipt_no = ? ORDER BY id ASC",
+                        (target_sid, rcpt),
+                    ).fetchall()
+                ]
+            else:
+                target_rows = [dict(anchor)]
+        else:
+            target_rows = [dict(anchor)]
+    else:
+        periods = list(dict.fromkeys(str(p).strip() for p in month_years if p and str(p).strip()))
+        if target_sid <= 0 or not periods:
+            return False, "Select a valid student and at least one month to revert.", {}
+        ph = ",".join("?" for _ in periods)
+        target_rows = [
+            dict(r)
+            for r in conn.execute(
+                f"SELECT * FROM fees WHERE student_id = ? AND month_year IN ({ph}) ORDER BY id ASC",
+                (target_sid, *periods),
+            ).fetchall()
+        ]
+
+    if not target_rows:
+        return False, "No matching fee record found to revert.", {}
+
+    target_ids = [int(r["id"]) for r in target_rows]
+    id_ph = ",".join("?" for _ in target_ids)
+
+    # Guard against FK ON DELETE RESTRICT from immutable fee_ledger_adjustments
+    has_adj_tbl = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fee_ledger_adjustments'"
+    ).fetchone()
+    if has_adj_tbl:
+        adj_hit = conn.execute(
+            f"SELECT adjustment_ref, original_fee_id FROM fee_ledger_adjustments WHERE original_fee_id IN ({id_ph}) LIMIT 1",
+            tuple(target_ids),
+        ).fetchone()
+        if adj_hit:
+            return (
+                False,
+                f"Cannot delete fee #{adj_hit['original_fee_id']} because immutable adjustment {adj_hit['adjustment_ref']} already exists for it.",
+                {},
+            )
+
+    stu = conn.execute("SELECT id, name FROM students WHERE id = ?", (target_sid,)).fetchone()
+    stu_name = str(stu["name"]) if stu else f"Student #{target_sid}"
+
+    now_str = now_in_timezone().strftime("%Y-%m-%d %H:%M:%S")
+    cfg = get_institute_config()
+    sym = cfg.get("CURRENCY_SYMBOL", "₹")
+
+    reverted_months = sorted(
+        list(dict.fromkeys(str(r.get("month_year") or "").strip() for r in target_rows if r.get("month_year"))),
+        key=_month_year_sort_key,
+    )
+    reverted_amount = round(sum(float(r.get("amount") or 0.0) for r in target_rows), 2)
+    reverted_rcpts = sorted(
+        list(dict.fromkeys(str(r.get("receipt_no") or "").strip() for r in target_rows if r.get("receipt_no")))
+    )
+
+    affected_groups: List[Tuple[int, str, str]] = []
+    seen_grp_keys = set()
+    for r in target_rows:
+        grp = str(r.get("receipt_group_id") or "").strip()
+        rcpt = str(r.get("receipt_no") or "").strip()
+        if grp or rcpt:
+            gk = (int(r["student_id"]), grp, "" if grp else rcpt)
+            if gk not in seen_grp_keys:
+                seen_grp_keys.add(gk)
+                affected_groups.append(gk)
+
+    conn.execute(f"DELETE FROM fees WHERE id IN ({id_ph})", tuple(target_ids))
+
+    # Re-sync any remaining sibling rows sharing the same combined receipt
+    remaining_months: List[str] = []
+    remaining_total = 0.0
+    updated_receipt_notes: List[str] = []
+    for g_sid, grp, rcpt in affected_groups:
+        if grp:
+            rem_rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM fees WHERE student_id = ? AND receipt_group_id = ? AND status = 'Paid' ORDER BY id ASC",
+                    (g_sid, grp),
+                ).fetchall()
+            ]
+        else:
+            rem_rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM fees WHERE student_id = ? AND receipt_no = ? AND status = 'Paid' ORDER BY id ASC",
+                    (g_sid, rcpt),
+                ).fetchall()
+            ]
+        if not rem_rows:
+            continue
+        rem_months = sorted(
+            [str(r.get("month_year") or "").strip() for r in rem_rows if r.get("month_year")],
+            key=_month_year_sort_key,
+        )
+        rem_covered = ", ".join(rem_months)
+        rem_sum = round(sum(float(r.get("amount") or 0.0) for r in rem_rows), 2)
+        rem_is_lumpsum = 0 if len(rem_rows) == 1 else (1 if any(int(r.get("is_lumpsum") or 0) == 1 for r in rem_rows) else 0)
+        rem_ids = [int(r["id"]) for r in rem_rows]
+        rem_ph = ",".join("?" for _ in rem_ids)
+        conn.execute(
+            f"""
+            UPDATE fees
+            SET covered_months = ?, combined_total = ?, is_lumpsum = ?, office_pdf_path = '',
+                updated_by = ?, updated_by_role = ?, updated_at = ?
+            WHERE id IN ({rem_ph})
+            """,
+            (rem_covered, rem_sum, rem_is_lumpsum, actor_name, actor_role, now_str, *rem_ids),
+        )
+        rem_rcpt_label = str(rem_rows[0].get("receipt_no") or grp)
+        remaining_months.extend(rem_months)
+        remaining_total = round(remaining_total + rem_sum, 2)
+        updated_receipt_notes.append(f"Receipt #{rem_rcpt_label} updated to keep {rem_covered} ({sym}{rem_sum:,.2f})")
+
+    clean_reason = (reason or "").strip()[:240]
+    try:
+        from app.core.audit.service import record_audit_event
+        audit_summary = (
+            f"Reverted fee period(s) for {stu_name}: {', '.join(reverted_months)} "
+            f"(amt={reverted_amount:.2f}, rcpt={','.join(reverted_rcpts) or '-'})"
+        )
+        if remaining_months:
+            audit_summary += f"; kept {', '.join(remaining_months)} ({remaining_total:.2f})"
+        if clean_reason:
+            audit_summary += f" | reason={clean_reason}"
+        record_audit_event(
+            "fee_period_reverted",
+            actor_role="admin",
+            actor_id=int(actor_id or 0),
+            actor_name=actor_name,
+            target_type="student",
+            target_id=str(target_sid),
+            summary=audit_summary,
+        )
+    except Exception:
+        pass
+
+    conn.commit()
+
+    msg = f"Reverted {', '.join(reverted_months)} ({sym}{reverted_amount:,.2f}) for {stu_name} back to unpaid."
+    if updated_receipt_notes:
+        msg += " " + "; ".join(updated_receipt_notes) + "."
+    return True, msg, {
+        "student_id": target_sid,
+        "student_name": stu_name,
+        "reverted_months": reverted_months,
+        "reverted_amount": reverted_amount,
+        "reverted_receipts": reverted_rcpts,
+        "remaining_months": remaining_months,
+        "remaining_total": remaining_total,
+    }
+
+
 def toggle_fee_period_status(
     conn: Any,
     *,
@@ -4139,7 +4357,7 @@ def toggle_fee_period_status(
     actor_role: str = "Admin",
     teacher_id: Optional[int] = None,
 ) -> Tuple[bool, str]:
-    """Handle `clear_unpaid` or `mark_not_attending` / `toggle_break` for fee periods."""
+    """Handle `clear_unpaid`, `revert_paid`, or `mark_not_attending` / `toggle_break` for fee periods."""
     stu = conn.execute("SELECT id, name FROM students WHERE id = ?", (int(student_id),)).fetchone()
     periods = list(dict.fromkeys(p.strip() for p in month_years if p and p.strip()))
     if not stu or not periods:
@@ -4149,36 +4367,57 @@ def toggle_fee_period_status(
     now_str = now.strftime("%Y-%m-%d %H:%M:%S")
     pay_dt = now.strftime("%Y-%m-%d")
 
+    if action_type == "revert_paid":
+        ok, msg, _ = revert_fee_periods(
+            conn,
+            student_id=int(student_id),
+            month_years=periods,
+            reason=notes,
+            actor_name=actor_name,
+            actor_role=actor_role,
+        )
+        return ok, msg
+
     if action_type == "clear_unpaid":
         is_admin = str(actor_role or "").strip().lower() == "admin" and not teacher_id
-        cleared_paid: List[str] = []
-        for my in periods:
-            if not is_admin:
-                conn.execute(
-                    "DELETE FROM fees WHERE student_id = ? AND month_year = ? AND COALESCE(status,'') <> 'Paid'",
-                    (int(student_id), my),
-                )
-            else:
-                paid_row = conn.execute(
-                    "SELECT id, receipt_no, amount FROM fees WHERE student_id = ? AND month_year = ? AND status = 'Paid'",
-                    (int(student_id), my),
-                ).fetchone()
-                if paid_row:
-                    cleared_paid.append(f"{my} (rcpt={paid_row['receipt_no']}, amt={paid_row['amount']})")
-                conn.execute("DELETE FROM fees WHERE student_id = ? AND month_year = ?", (int(student_id), my))
-        if cleared_paid:
-            try:
-                from app.core.audit.service import record_audit_event
-                record_audit_event(
-                    "fee_paid_row_cleared",
-                    actor_role="admin",
+        if is_admin:
+            ph = ",".join("?" for _ in periods)
+            paid_rows = conn.execute(
+                f"SELECT month_year FROM fees WHERE student_id = ? AND month_year IN ({ph}) AND status = 'Paid'",
+                (int(student_id), *periods),
+            ).fetchall()
+            paid_periods = [str(r["month_year"]) for r in paid_rows if r["month_year"]]
+            rev_msg = ""
+            if paid_periods:
+                ok_rev, rev_msg, _ = revert_fee_periods(
+                    conn,
+                    student_id=int(student_id),
+                    month_years=paid_periods,
+                    reason=notes,
                     actor_name=actor_name,
-                    target_type="student",
-                    target_id=str(student_id),
-                    summary=f"Cleared Paid fee row(s) for {stu['name']}: {', '.join(cleared_paid)}",
+                    actor_role=actor_role,
                 )
-            except Exception:
-                pass
+                if not ok_rev:
+                    return False, rev_msg
+            non_paid_periods = [p for p in periods if p not in set(paid_periods)]
+            if non_paid_periods:
+                np_ph = ",".join("?" for _ in non_paid_periods)
+                conn.execute(
+                    f"DELETE FROM fees WHERE student_id = ? AND month_year IN ({np_ph}) AND COALESCE(status,'') <> 'Paid'",
+                    (int(student_id), *non_paid_periods),
+                )
+                conn.commit()
+            if rev_msg and non_paid_periods:
+                return True, f"{rev_msg} Also cleared {', '.join(non_paid_periods)}."
+            if rev_msg:
+                return True, rev_msg
+            return True, f"Cleared fee status for {stu['name']} ({', '.join(periods)})."
+
+        for my in periods:
+            conn.execute(
+                "DELETE FROM fees WHERE student_id = ? AND month_year = ? AND COALESCE(status,'') <> 'Paid'",
+                (int(student_id), my),
+            )
         if teacher_id:
             conn.execute(
                 "INSERT INTO teacher_activity_log (teacher_id, action_type, detail, created_at) VALUES (?, 'CLEAR_FEE', ?, ?)",

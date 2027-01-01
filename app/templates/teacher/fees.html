@@ -144,8 +144,8 @@
         </div>
         <div class="fee-month-grid">
           {% for m in months %}
-          <label class="fee-month-pill{{ ' is-selected' if m == current_month else '' }}">
-            <input type="checkbox" class="fee-m-chk" data-yr-slot="1" data-mname="{{ m }}" name="months[]" value="{{ m }} {{ current_year }}" {{ 'checked' if m == current_month else '' }} />
+          <label class="fee-month-pill">
+            <input type="checkbox" class="fee-m-chk" data-yr-slot="1" data-mname="{{ m }}" name="months[]" value="{{ m }} {{ current_year }}" />
             <span>{{ m[:3] }} <small class="fee-yr1-short">{{ current_year[-2:] }}</small></span>
             <small class="fee-pill-sub"></small>
           </label>
@@ -215,7 +215,7 @@
       <div class="fee-total-box">
         <div>
           <div style="font-size:0.74rem;text-transform:uppercase;letter-spacing:0.05em;font-weight:800;opacity:0.9;">Single Receipt Total</div>
-          <div class="fee-total-meta" id="feeTotalMeta">1 month selected</div>
+          <div class="fee-total-meta" id="feeTotalMeta">No month selected</div>
         </div>
         <div class="fee-total-amt" id="feeTotalAmt">{{ currency_symbol }}0.00</div>
       </div>

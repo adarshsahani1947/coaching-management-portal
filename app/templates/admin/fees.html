@@ -13,7 +13,8 @@
      data-receipt-url-tpl="{{ url_for('admin.admin_fee_receipt', fee_id=999999, layout='1up')|replace('999999', '__ID__') }}"
      data-batch-print-url="{{ url_for('admin.admin_fee_receipts_batch') }}"
      data-dossier-url-tpl="{{ url_for('admin.admin_student_dossier', student_id=999999)|replace('999999', '__ID__') }}"
-     data-print-url-tpl="{{ url_for('admin.admin_student_selective_print', student_id=999999)|replace('999999', '__ID__') }}">
+     data-print-url-tpl="{{ url_for('admin.admin_student_selective_print', student_id=999999)|replace('999999', '__ID__') }}"{% if can_revert_fees %}
+     data-revert-url="{{ url_for('admin.admin_fees_revert_inline') }}"{% endif %}>
 
 <div class="as-page-head">
   <div>
@@ -154,8 +155,8 @@
         </div>
         <div class="fee-month-grid">
           {% for m in months %}
-          <label class="fee-month-pill{{ ' is-selected' if m == current_month else '' }}">
-            <input type="checkbox" class="fee-m-chk" data-yr-slot="1" data-mname="{{ m }}" name="months[]" value="{{ m }} {{ current_year }}" {{ 'checked' if m == current_month else '' }} />
+          <label class="fee-month-pill">
+            <input type="checkbox" class="fee-m-chk" data-yr-slot="1" data-mname="{{ m }}" name="months[]" value="{{ m }} {{ current_year }}" />
             <span>{{ m[:3] }} <small class="fee-yr1-short">{{ current_year[-2:] }}</small></span>
             <small class="fee-pill-sub"></small>
           </label>
@@ -179,6 +180,7 @@
       </div>
 
       <div id="feePaidNotice" class="fee-paid-notice" style="display:none;" role="status" aria-live="polite"></div>
+      <div id="feeRevertFeedback" class="fee-revert-feedback" style="display:none;" role="status" aria-live="polite"></div>
     </div>
 
     <!-- Step 3: Amount, Payment Mode & Live Total -->
@@ -232,7 +234,7 @@
       <div class="fee-total-box">
         <div>
           <div style="font-size:0.74rem;text-transform:uppercase;letter-spacing:0.05em;font-weight:800;opacity:0.9;">Single Receipt Total</div>
-          <div class="fee-total-meta" id="feeTotalMeta">1 month selected</div>
+          <div class="fee-total-meta" id="feeTotalMeta">No month selected</div>
         </div>
         <div class="fee-total-amt" id="feeTotalAmt">{{ currency_symbol }}0.00</div>
       </div>
@@ -240,7 +242,7 @@
       <div class="fee-action-bar">
         <button type="submit" id="feePrimarySubmitBtn" class="as-btn as-btn-primary fee-submit-primary" data-fee-action="save">💳 Collect Fee &amp; Generate Receipt</button>
         <button type="submit" class="as-btn as-btn-outline" data-fee-action="toggle_break">⏸️ Mark Break</button>
-        <button type="submit" class="as-btn as-btn-danger" data-fee-action="clear_unpaid">🗑️ Clear Unpaid</button>
+        <button type="submit" class="as-btn as-btn-danger" data-fee-action="clear_unpaid">{% if can_revert_fees %}↩️ Revert / Clear Selected{% else %}🗑️ Clear Unpaid{% endif %}</button>
       </div>
     </div>
   </div>
@@ -362,6 +364,14 @@
               {% set _mwa_msg = '✅ Fee Receipt - ' ~ cfg.INSTITUTE_NAME ~ '\nReceipt No: ' ~ (c.receipt_no or c.fee_id) ~ '\nStudent: ' ~ row.name ~ ' (Adm #' ~ (row.admission_number or '-') ~ ')\nAmount: ' ~ currency_symbol ~ ('%.2f'|format(c.amount)) ~ ' (' ~ c.payment_mode ~ ')' ~ ('\n📄 PDF Receipt: ' ~ _mwa_pdf if _mwa_pdf else '') ~ ('\n🔍 Verify QR: ' ~ _mwa_url if _mwa_url else '') %}
               {% set _mwa_phone = row.phone|wa_phone(row) %}
               <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" {% if _mwa_phone %}data-wa-phone="{{ _mwa_phone }}"{% endif %} data-wa-text="{{ _mwa_msg }}" data-wa-pdf="{{ _mwa_pdf }}" data-wa-filename="{{ (c.receipt_no or c.fee_id) }}_receipt.pdf" onclick="CMPUI.shareWhatsApp({phone:this.dataset.waPhone||'',text:this.dataset.waText,pdfUrl:this.dataset.waPdf||'',pdfFilename:this.dataset.waFilename})">💬 WhatsApp + PDF</button>
+              {% if can_revert_fees %}
+              <form method="POST" action="{{ url_for('admin.admin_fees_revert_by_id', fee_id=c.fee_id) }}" class="fee-inline-revert-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                <input type="hidden" name="scope" value="month" />
+                <input type="hidden" name="reason" value="Reverted from single-month fee matrix" />
+                <button type="submit" class="as-btn as-btn-danger as-btn-sm" data-confirm="Revert {{ matrix.month_mode }} {{ matrix.year }} ({{ currency_symbol }}{{ '%.2f'|format(c.amount) }}) for {{ row.name }} back to unpaid? Sibling months on the same receipt will stay Paid and recalculate automatically.">↩️ Revert</button>
+              </form>
+              {% endif %}
             {% else %}-{% endif %}
           </td>
         </tr>
@@ -440,6 +450,15 @@
             {% set _wa_msg = '✅ Fee Receipt - ' ~ cfg.INSTITUTE_NAME ~ '\nReceipt No: ' ~ (f.receipt_no or f.id) ~ '\nStudent: ' ~ f.name ~ ' (Adm #' ~ (f.admission_number or '-') ~ ')\nPeriod: ' ~ f.month_year ~ '\nAmount: ' ~ currency_symbol ~ ('%.2f'|format(f.amount)) ~ ' (' ~ f.payment_mode ~ ')\nDate: ' ~ f.payment_date ~ ('\n📄 PDF Receipt: ' ~ _wa_pdf if _wa_pdf else '') ~ ('\n🔍 Verify QR: ' ~ _wa_url if _wa_url else '') %}
             {% set _wa_phone = f.phone|wa_phone(f) %}
             <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" {% if _wa_phone %}data-wa-phone="{{ _wa_phone }}"{% endif %} data-wa-text="{{ _wa_msg }}" data-wa-pdf="{{ _wa_pdf }}" data-wa-filename="{{ (f.receipt_no or f.id) }}_receipt.pdf" onclick="CMPUI.shareWhatsApp({phone:this.dataset.waPhone||'',text:this.dataset.waText,pdfUrl:this.dataset.waPdf||'',pdfFilename:this.dataset.waFilename})">💬 WhatsApp + PDF</button>
+            {% if can_revert_fees %}
+            {% set _is_multi = (f.covered_months and ',' in f.covered_months) %}
+            <form method="POST" action="{{ url_for('admin.admin_fees_revert_by_id', fee_id=f.id) }}" class="fee-inline-revert-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <input type="hidden" name="scope" value="receipt" />
+              <input type="hidden" name="reason" value="Reverted from recent fee receipts table" />
+              <button type="submit" class="as-btn as-btn-danger as-btn-sm" data-confirm="Revert {{ 'entire combined receipt (' ~ f.month_year ~ ')' if _is_multi else f.month_year }} ({{ currency_symbol }}{{ '%.2f'|format(f.amount) }}) for {{ f.name }} back to unpaid?{{ ' To undo only ONE month, select the student in Step 2 above and click Revert beside that month.' if _is_multi else '' }}">{{ '↩️ Revert Receipt' if _is_multi else '↩️ Revert' }}</button>
+            </form>
+            {% endif %}
             {% else %}<small>{{ f.notes }}</small>{% endif %}
           </td>
         </tr>
@@ -517,6 +536,29 @@
         <button type="button" class="as-btn as-btn-whatsapp" style="flex:1;" data-wa-text="{{ jp_msg }}" data-wa-pdf="{{ jp_pdf_url }}" data-wa-filename="{{ (jp.receipt_no or jp.id) }}_student_receipt.pdf" onclick="CMPUI.shareWhatsApp({text:this.dataset.waText,pdfUrl:this.dataset.waPdf,pdfFilename:this.dataset.waFilename,preferFileShare:true})">💬 Share Details + PDF on WhatsApp</button>
       {% endif %}
     </div>
+    {% if can_revert_fees %}
+    <div class="fee-modal-revert-box">
+      <div style="font-size:0.74rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px;">Accidentally updated wrong month?</div>
+      {% if jp.month_items and jp.month_items|length > 1 %}
+      <div class="fee-modal-revert-months">
+        {% for mi in jp.month_items %}
+        <form method="POST" action="{{ url_for('admin.admin_fees_revert_by_id', fee_id=mi.fee_id) }}" class="fee-inline-revert-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+          <input type="hidden" name="scope" value="month" />
+          <input type="hidden" name="reason" value="Reverted wrong month from success modal" />
+          <button type="submit" class="as-btn as-btn-outline as-btn-sm" data-confirm="Revert ONLY {{ mi.month_year }} ({{ currency_symbol }}{{ '%.2f'|format(mi.amount) }}) back to unpaid? The remaining month(s) will stay Paid and recalculate automatically.">↩️ Revert {{ mi.month_year }}</button>
+        </form>
+        {% endfor %}
+      </div>
+      {% endif %}
+      <form method="POST" action="{{ url_for('admin.admin_fees_revert_by_id', fee_id=jp.id) }}" style="margin:0;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="scope" value="receipt" />
+        <input type="hidden" name="reason" value="Reverted payment from success modal" />
+        <button type="submit" class="as-btn as-btn-danger as-btn-sm" style="width:100%;justify-content:center;" data-confirm="Revert this entire payment ({{ jp_period }}, {{ currency_symbol }}{{ '%.2f'|format(jp_amt) }}) for {{ jp.name }} back to unpaid?">↩️ Mistake? Revert Entire Payment</button>
+      </form>
+    </div>
+    {% endif %}
   </div>
 </div>
 {% endif %}

@@ -18,6 +18,7 @@
     var batchPrintUrl = root.getAttribute("data-batch-print-url") || "";
     var dossierTpl = root.getAttribute("data-dossier-url-tpl") || "";
     var printTpl = root.getAttribute("data-print-url-tpl") || "";
+    var revertUrl = root.getAttribute("data-revert-url") || "";
 
     var form = document.getElementById("feeCollectForm");
     var actionInput = document.getElementById("feeActionType");
@@ -43,10 +44,85 @@
     var nextYearBox = document.getElementById("feeNextYearBox");
     var yearPaidStrip = document.getElementById("feeYearPaidSummary");
     var paidNoticeBox = document.getElementById("feePaidNotice");
+    var revertFeedbackBox = document.getElementById("feeRevertFeedback");
     var primarySubmitBtn = document.getElementById("feePrimarySubmitBtn");
 
     var currentStudentPeriods = {};
     var currentStudentIdLoaded = 0;
+
+    function getCsrfToken() {
+      var meta = document.querySelector("meta[name='csrf-token']");
+      if (meta && meta.getAttribute("content")) return meta.getAttribute("content");
+      var inp = form && form.querySelector("input[name='csrf_token']");
+      return inp ? inp.value : "";
+    }
+
+    function showRevertFeedback(msg, isError) {
+      if (!revertFeedbackBox) return;
+      if (!msg) {
+        revertFeedbackBox.style.display = "none";
+        revertFeedbackBox.textContent = "";
+        revertFeedbackBox.classList.remove("is-error");
+        return;
+      }
+      revertFeedbackBox.style.display = "block";
+      revertFeedbackBox.textContent = (isError ? "⚠️ " : "✅ ") + msg;
+      revertFeedbackBox.classList.toggle("is-error", !!isError);
+    }
+
+    function revertSingleMonthInline(info, triggerBtn) {
+      if (!revertUrl || !currentStudentIdLoaded || !info || !info.month_year) return;
+      var confirmMsg = "Revert " + info.month_year + " (" + currency + fmtAmt(info.amount) + ") back to Unpaid?" +
+        (info.receipt_no ? "\nReceipt: " + info.receipt_no : "") +
+        "\nIf other months share this receipt, they will remain Paid and the receipt total will update automatically.";
+      if (!window.confirm(confirmMsg)) return;
+      var prevTxt = triggerBtn.textContent;
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = "Reverting...";
+      showRevertFeedback("", false);
+      fetch(revertUrl, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-CSRFToken": getCsrfToken()
+        },
+        body: JSON.stringify({
+          student_id: currentStudentIdLoaded,
+          month: info.month_year,
+          reason: "Reverted from Fee Update screen"
+        })
+      })
+        .then(function (resp) {
+          return resp.json().catch(function () { return { ok: false, error: "Unexpected server response." }; })
+            .then(function (body) { return { status: resp.status, body: body }; });
+        })
+        .then(function (res) {
+          if (!res.body || !res.body.ok) {
+            triggerBtn.disabled = false;
+            triggerBtn.textContent = prevTxt;
+            showRevertFeedback((res.body && (res.body.error || res.body.message)) || "Could not revert month.", true);
+            return;
+          }
+          if (res.body.status && res.body.status.periods) {
+            currentStudentPeriods = res.body.status.periods;
+          } else {
+            delete currentStudentPeriods[info.month_year];
+          }
+          document.querySelectorAll(".fee-m-chk").forEach(function (cb) {
+            if (cb.value === info.month_year) cb.checked = false;
+          });
+          applyPaidPillIndicators();
+          updatePreview();
+          showRevertFeedback(res.body.message || ("Reverted " + info.month_year + " back to unpaid."), false);
+        })
+        .catch(function () {
+          triggerBtn.disabled = false;
+          triggerBtn.textContent = prevTxt;
+          showRevertFeedback("Network error while reverting fee month.", true);
+        });
+    }
 
     var MONTH_ORDER = [
       "January", "February", "March", "April", "May", "June",
@@ -191,7 +267,12 @@
         detail += " via " + (r.payment_mode || "Cash");
         if (r.payment_date) detail += " on " + r.payment_date;
         if (r.receipt_no) detail += " · Receipt " + r.receipt_no;
-        li.appendChild(document.createTextNode(detail + " "));
+        var textSpan = document.createElement("span");
+        textSpan.textContent = detail;
+        li.appendChild(textSpan);
+
+        var actionsSpan = document.createElement("span");
+        actionsSpan.className = "fee-paid-notice-actions";
         if (receiptUrlTpl && r.fee_id) {
           var a = document.createElement("a");
           a.href = receiptUrlTpl.replace("__ID__", String(r.fee_id));
@@ -199,8 +280,20 @@
           a.style.fontWeight = "800";
           a.style.textDecoration = "underline";
           a.textContent = "View Receipt";
-          li.appendChild(a);
+          actionsSpan.appendChild(a);
         }
+        if (revertUrl && r.fee_id) {
+          var revBtn = document.createElement("button");
+          revBtn.type = "button";
+          revBtn.className = "as-btn as-btn-danger as-btn-sm fee-revert-inline-btn";
+          revBtn.textContent = "↩️ Revert " + r.month_year.split(" ")[0];
+          revBtn.title = "Revert " + r.month_year + " back to unpaid";
+          revBtn.addEventListener("click", function () {
+            revertSingleMonthInline(r, revBtn);
+          });
+          actionsSpan.appendChild(revBtn);
+        }
+        if (actionsSpan.childNodes.length > 0) li.appendChild(actionsSpan);
         ul.appendChild(li);
       });
       paidNoticeBox.appendChild(ul);
@@ -209,7 +302,9 @@
       hint.style.marginTop = "6px";
       hint.style.fontSize = "0.76rem";
       hint.style.opacity = "0.9";
-      hint.textContent = "Submitting below will update the existing payment record for the selected month(s) with the new amount.";
+      hint.textContent = revertUrl
+        ? "Submitting below updates the selected month(s), or click Revert to undo a wrongly paid month."
+        : "Submitting below will update the existing payment record for the selected month(s) with the new amount.";
       paidNoticeBox.appendChild(hint);
     }
 
@@ -274,8 +369,12 @@
         busLbl.textContent = (mode === "combined" ? "Combined Transport Total" : "Transport Fee / Month") + " (" + currency + ")";
       }
       if (totalMeta) {
-        var names = checked.map(function (c) { return c.value; }).join(", ") || "No month selected";
-        totalMeta.textContent = cnt + " month(s) selected: " + names;
+        if (cnt === 0) {
+          totalMeta.textContent = "No month selected";
+        } else {
+          var names = checked.map(function (c) { return c.value; }).join(", ");
+          totalMeta.textContent = cnt + " month(s) selected: " + names;
+        }
       }
       if (totalAmt) {
         totalAmt.textContent = currency + total.toFixed(2);
@@ -333,6 +432,8 @@
     }
 
     function showSelectedStudent(s) {
+      document.querySelectorAll(".fee-m-chk").forEach(function (cb) { cb.checked = false; });
+      showRevertFeedback("", false);
       if (detailsWrap) detailsWrap.style.display = "block";
       if (pickerHint) pickerHint.style.display = "none";
       if (banner) banner.style.display = "flex";
@@ -361,11 +462,14 @@
     function clearSelectedStudent() {
       currentStudentPeriods = {};
       currentStudentIdLoaded = 0;
+      document.querySelectorAll(".fee-m-chk").forEach(function (cb) { cb.checked = false; });
+      showRevertFeedback("", false);
       if (studentIdInput) studentIdInput.value = "";
       if (detailsWrap) detailsWrap.style.display = "none";
       if (banner) banner.style.display = "none";
       if (pickerHint) pickerHint.style.display = "block";
       applyPaidPillIndicators();
+      updatePreview();
       if (paidNoticeBox) { paidNoticeBox.style.display = "none"; paidNoticeBox.textContent = ""; }
       var sel = document.getElementById("feePickerSelected");
       if (sel) sel.style.display = "none";
@@ -458,10 +562,28 @@
           if (inp) inp.focus();
           return;
         }
-        var act = (actionInput && actionInput.value) || "save";
-        if (act === "save" && !document.querySelector(".fee-m-chk:checked")) {
+        var checkedBoxes = Array.prototype.slice.call(document.querySelectorAll(".fee-m-chk:checked"));
+        if (!checkedBoxes.length) {
           e.preventDefault();
-          alert("Please select at least one month to collect fees for.");
+          alert("Please select at least one month first.");
+          return;
+        }
+        var act = (actionInput && actionInput.value) || "save";
+        if (act === "clear_unpaid" || act === "revert_paid") {
+          var paidSel = checkedBoxes
+            .map(function (cb) { return currentStudentPeriods[cb.value]; })
+            .filter(function (info) { return info && String(info.status || "").toLowerCase() === "paid"; });
+          if (paidSel.length > 0 && revertUrl) {
+            var pNames = paidSel.map(function (r) { return r.month_year + " (" + currency + fmtAmt(r.amount) + ")"; }).join(", ");
+            var ok = window.confirm(
+              "Revert paid fee record(s) back to Unpaid?\n\n" + pNames +
+              "\n\nAny remaining months sharing the same receipt will stay Paid and recalculate automatically."
+            );
+            if (!ok) {
+              e.preventDefault();
+              return;
+            }
+          }
         }
       });
     }

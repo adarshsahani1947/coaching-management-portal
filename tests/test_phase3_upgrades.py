@@ -1236,6 +1236,202 @@ def test_fee_student_status_shows_already_paid_amounts(app, login_as):
     assert r_anon.status_code in (302, 401, 403)
 
 
+def test_fee_no_default_month_and_revert_workflows(app, login_as):
+    """Verify zero default month selection, empty submit guard, single-month revert sibling sync, full-receipt revert, RBAC, and FK safety."""
+    import re
+    from app.services.portal_helpers import collect_fee_payment
+
+    ids = _user_ids()
+    sid = ids["stu1_id"]
+    tid = ids["tch1_id"]
+    aid = ids["admin_id"]
+
+    conn = get_db_connection()
+    try:
+        conn.execute("UPDATE teachers SET can_update_fees = 1 WHERE id = ?", (tid,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    admin_c = login_as("admin", "testadmin", "AdminPass!2026")
+    csrf = _session_csrf(admin_c)
+
+    # 1) Admin & Teacher fee pages must NOT pre-check any month checkbox
+    r_adm = admin_c.get("/admin/fees")
+    assert r_adm.status_code == 200
+    adm_html = r_adm.data.decode("utf-8")
+    adm_month_inputs = re.findall(r'<input[^>]*class="fee-m-chk"[^>]*>', adm_html)
+    assert len(adm_month_inputs) == 24
+    assert all("checked" not in tag for tag in adm_month_inputs)
+    assert "No month selected" in adm_html
+    assert 'data-revert-url="/admin/fees/revert"' in adm_html
+
+    tch_c = login_as("teacher", "tch1", "UserPass!2026")
+    t_csrf = _session_csrf(tch_c)
+    r_tch = tch_c.get("/teacher/fees")
+    assert r_tch.status_code == 200
+    tch_html = r_tch.data.decode("utf-8")
+    tch_month_inputs = re.findall(r'<input[^>]*class="fee-m-chk"[^>]*>', tch_html)
+    assert len(tch_month_inputs) == 24
+    assert all("checked" not in tag for tag in tch_month_inputs)
+    assert "No month selected" in tch_html
+    assert "data-revert-url" not in tch_html
+
+    # 2) Submitting empty months[] must reject without inserting January
+    r_empty_adm = admin_c.post(
+        "/admin/fees",
+        data={"csrf_token": csrf, "action_type": "save", "student_id": str(sid), "fee_year": "2027", "tuition_fee": "1500"},
+        follow_redirects=True,
+    )
+    assert r_empty_adm.status_code == 200
+    assert "select at least one month" in r_empty_adm.data.decode("utf-8").lower()
+
+    r_empty_tch = tch_c.post(
+        "/teacher/fees",
+        data={"csrf_token": t_csrf, "action_type": "save", "student_id": str(sid), "fee_year": "2027", "tuition_fee": "1500"},
+        follow_redirects=True,
+    )
+    assert r_empty_tch.status_code == 200
+    assert "select at least one month" in r_empty_tch.data.decode("utf-8").lower()
+
+    conn = get_db_connection()
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM fees WHERE student_id = ?", (sid,)).fetchone()[0] == 0
+    finally:
+        conn.close()
+
+    # 3) Collect January 2027 + July 2027 combined (lumpsum 3000) and verify success modal revert controls
+    r_pay = admin_c.post(
+        "/admin/fees",
+        data={
+            "csrf_token": csrf,
+            "action_type": "save",
+            "student_id": str(sid),
+            "fee_year": "2027",
+            "months[]": ["January 2027", "July 2027"],
+            "amount_mode": "combined",
+            "tuition_fee": "3000",
+            "bus_fee": "0",
+            "payment_mode": "UPI",
+            "payment_date": "2027-01-01",
+        },
+        follow_redirects=True,
+    )
+    assert r_pay.status_code == 200
+    pay_html = r_pay.data.decode("utf-8")
+    assert "Revert January 2027" in pay_html
+    assert "Revert July 2027" in pay_html
+    assert "Mistake? Revert Entire Payment" in pay_html
+
+    # 4) Revert ONLY January 2027 via JSON inline endpoint; July 2027 must stay Paid & re-sync
+    r_rev_jan = admin_c.post(
+        "/admin/fees/revert",
+        json={"student_id": sid, "month": "January 2027", "reason": "Accidentally selected Jan"},
+        headers={"X-CSRFToken": csrf, "Accept": "application/json"},
+    )
+    assert r_rev_jan.status_code == 200
+    rev_payload = r_rev_jan.get_json()
+    assert rev_payload["ok"] is True
+    assert "January 2027" in rev_payload["data"]["reverted_months"]
+    assert rev_payload["data"]["remaining_months"] == ["July 2027"]
+    assert rev_payload["data"]["remaining_total"] == 1500.0
+    assert "January 2027" not in rev_payload["status"]["periods"]
+    assert "July 2027" in rev_payload["status"]["periods"]
+
+    conn = get_db_connection()
+    try:
+        rows = conn.execute("SELECT * FROM fees WHERE student_id = ?", (sid,)).fetchall()
+        assert len(rows) == 1
+        jul = dict(rows[0])
+        assert jul["month_year"] == "July 2027"
+        assert jul["status"] == "Paid"
+        assert jul["covered_months"] == "July 2027"
+        assert float(jul["combined_total"]) == 1500.0
+        assert int(jul["is_lumpsum"]) == 0
+        # 5) Collect March + April 2027 and test full-receipt revert (scope=receipt)
+        ok, _, created = collect_fee_payment(
+            conn,
+            student_id=sid,
+            month_years=["March 2027", "April 2027"],
+            tuition_fee=1000.0,
+            bus_fee=0.0,
+            combined_mode=False,
+            payment_mode="Cash",
+            payment_date="2027-01-01",
+            actor_name="Admin",
+        )
+        assert ok and created
+        mar_id = int(created[0]["id"])
+    finally:
+        conn.close()
+
+    r_rev_rcpt = admin_c.post(
+        f"/admin/fees/revert/{mar_id}",
+        data={"csrf_token": csrf, "scope": "receipt", "reason": "Wrong student"},
+        follow_redirects=True,
+    )
+    assert r_rev_rcpt.status_code == 200
+    conn = get_db_connection()
+    try:
+        rem_months = {
+            r["month_year"]
+            for r in conn.execute("SELECT month_year FROM fees WHERE student_id = ?", (sid,)).fetchall()
+        }
+        assert rem_months == {"July 2027"}
+
+        # 6) Verify sub-admin without reverse_fees is blocked everywhere
+        jul_id = int(conn.execute("SELECT id FROM fees WHERE student_id = ? AND month_year = 'July 2027'", (sid,)).fetchone()["id"])
+        conn.execute("UPDATE admins SET admin_role = 'fee_collector' WHERE id = ?", (aid,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    assert "data-revert-url" not in admin_c.get("/admin/fees").data.decode("utf-8")
+    assert admin_c.post(
+        "/admin/fees/revert",
+        json={"student_id": sid, "month": "July 2027"},
+        headers={"X-CSRFToken": csrf},
+    ).status_code == 403
+    assert admin_c.post(
+        f"/admin/fees/revert/{jul_id}",
+        json={"scope": "month"},
+        headers={"X-CSRFToken": csrf},
+    ).status_code == 403
+    admin_c.post(
+        "/admin/fees",
+        data={"csrf_token": csrf, "action_type": "clear_unpaid", "student_id": str(sid), "months[]": ["July 2027"]},
+    )
+    conn = get_db_connection()
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM fees WHERE id = ?", (jul_id,)).fetchone()[0] == 1
+        # Restore super_admin and create an immutable reversal to verify FK safety
+        conn.execute("UPDATE admins SET admin_role = 'super_admin' WHERE id = ?", (aid,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    r_imm = admin_c.post(
+        f"/admin/fees/{jul_id}/reverse",
+        json={"reason": "Immutable refund test"},
+        headers={"X-CSRFToken": csrf},
+    )
+    assert r_imm.status_code == 200
+    r_fk_guard = admin_c.post(
+        f"/admin/fees/revert/{jul_id}",
+        json={"scope": "month", "reason": "Try delete reversed"},
+        headers={"X-CSRFToken": csrf},
+    )
+    assert r_fk_guard.status_code == 400
+    assert "immutable adjustment" in r_fk_guard.get_json()["message"].lower()
+
+    # Check Single-Month Fee Matrix & Recent Fee Receipts render Revert buttons for super_admin
+    r_full = admin_c.get("/admin/fees?apply=1&ledger_year=2027&ledger_month=July&show_receipts=1")
+    assert r_full.status_code == 200
+    full_html = r_full.data.decode("utf-8")
+    assert f"/admin/fees/revert/{jul_id}" in full_html
+    assert "↩️ Revert" in full_html
+
+
 
 
 

@@ -1021,13 +1021,17 @@ def teacher_fees() -> Any:
         if request.method == "POST":
             action_type = (request.form.get("action_type") or "save").strip()
             sid = request.form.get("student_id", type=int) or 0
-            months = request.form.getlist("months[]")
+            raw_months = [m.strip() for m in request.form.getlist("months[]") if m and m.strip()]
             fee_year = (request.form.get("fee_year") or str(now.year)).strip()
-            if months:
-                periods = [f"{m} {fee_year}" if " " not in m else m for m in months]
+            if raw_months:
+                periods = [f"{m} {fee_year}" if " " not in m else m for m in raw_months]
             else:
-                m = (request.form.get("month") or now.strftime("%B")).strip()
-                periods = [f"{m} {fee_year}"]
+                explicit_m = (request.form.get("month") or "").strip()
+                periods = [f"{explicit_m} {fee_year}" if " " not in explicit_m else explicit_m] if explicit_m else []
+
+            if not periods:
+                flash("Please select at least one month before updating fees.", "danger")
+                return redirect(url_for("teacher.teacher_fees"))
 
             if action_type in ("clear_unpaid", "mark_not_attending", "toggle_break"):
                 ok, msg = toggle_fee_period_status(

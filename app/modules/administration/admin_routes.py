@@ -97,6 +97,7 @@ from app.services.portal_helpers import (
     reassign_teacher_duties,
     release_exam_admit_cards,
     resolve_or_create_subject,
+    revert_fee_periods,
     review_marks_change_request,
     safe_float,
     safe_student_contact,
@@ -2523,6 +2524,130 @@ def admin_fee_student_status(student_id: int) -> Any:
     return jsonify(data)
 
 
+def _admin_can_revert_fees(conn: Any) -> bool:
+    """Return True when the logged-in admin holds the `reverse_fees` permission."""
+    from app.core.policies import admin_has_permission
+
+    aid = int(session.get("admin_id") or 0)
+    if aid <= 0:
+        return False
+    row = conn.execute("SELECT * FROM admins WHERE id = ?", (aid,)).fetchone()
+    return admin_has_permission(dict(row) if row else None, "reverse_fees")
+
+
+def _safe_fee_redirect_url() -> str:
+    """Return same-origin `/admin/fees` referrer if present, otherwise default fees URL."""
+    ref = (request.form.get("next") or request.referrer or "").strip()
+    if ref:
+        from urllib.parse import urlparse
+        parsed = urlparse(ref)
+        if not parsed.netloc and parsed.path.startswith("/admin/fees") and not parsed.path.startswith("//"):
+            return parsed.path + (f"?{parsed.query}" if parsed.query else "")
+        if parsed.netloc == request.host and parsed.path.startswith("/admin/fees"):
+            return parsed.path + (f"?{parsed.query}" if parsed.query else "")
+    return url_for("admin.admin_fees")
+
+
+@admin_bp.route("/fees/revert", methods=["POST"])
+@admin_required
+@require_module("module_fees")
+def admin_fees_revert_inline() -> Any:
+    """Revert one or more fee months for a student (supports JSON AJAX & form POST)."""
+    from app.services.portal_helpers import get_student_fee_period_status
+
+    actor, _ = get_actor_label("admin")
+    aid = int(session.get("admin_id") or 0)
+    payload = request.get_json(silent=True) if request.is_json else None
+    src = payload if isinstance(payload, dict) else request.form
+
+    try:
+        sid = int(src.get("student_id") or 0)
+    except (TypeError, ValueError):
+        sid = 0
+    if isinstance(payload, dict):
+        raw_months = payload.get("months") or ([] if not payload.get("month") else [payload.get("month")])
+        if isinstance(raw_months, str):
+            raw_months = [raw_months]
+        periods = [str(m).strip() for m in raw_months if m and str(m).strip()]
+    else:
+        periods = [m.strip() for m in request.form.getlist("months[]") if m and m.strip()]
+        if not periods:
+            single_m = (request.form.get("month") or "").strip()
+            if single_m:
+                periods = [single_m]
+    reason = str(src.get("reason") or "").strip()
+    wants_json = request.is_json or ("application/json" in (request.headers.get("Accept") or ""))
+
+    conn = get_db_connection()
+    try:
+        if not _admin_can_revert_fees(conn):
+            msg = "Insufficient sub-admin permission (reverse_fees required)."
+            if wants_json:
+                return jsonify({"ok": False, "error": msg}), 403
+            flash(msg, "danger")
+            return redirect(_safe_fee_redirect_url())
+        ok, msg, data = revert_fee_periods(
+            conn,
+            student_id=sid,
+            month_years=periods,
+            reason=reason,
+            actor_name=actor,
+            actor_role="Admin",
+            actor_id=aid,
+        )
+        if ok:
+            invalidate_search_cache()
+        if wants_json:
+            status_payload = get_student_fee_period_status(conn, sid) if (ok and sid > 0) else None
+            return jsonify({"ok": ok, "message": msg, "data": data, "status": status_payload}), (200 if ok else 400)
+        flash(msg, "success" if ok else "danger")
+        return redirect(_safe_fee_redirect_url())
+    finally:
+        conn.close()
+
+
+@admin_bp.route("/fees/revert/<int:fee_id>", methods=["POST"])
+@admin_required
+@require_module("module_fees")
+def admin_fees_revert_by_id(fee_id: int) -> Any:
+    """Revert a single fee month (`scope=month`) or an entire combined receipt (`scope=receipt`)."""
+    actor, _ = get_actor_label("admin")
+    aid = int(session.get("admin_id") or 0)
+    payload = request.get_json(silent=True) if request.is_json else None
+    src = payload if isinstance(payload, dict) else request.form
+    scope = str(src.get("scope") or "month").strip().lower()
+    if scope not in ("month", "receipt"):
+        scope = "month"
+    reason = str(src.get("reason") or "").strip()
+    wants_json = request.is_json or ("application/json" in (request.headers.get("Accept") or ""))
+
+    conn = get_db_connection()
+    try:
+        if not _admin_can_revert_fees(conn):
+            msg = "Insufficient sub-admin permission (reverse_fees required)."
+            if wants_json:
+                return jsonify({"ok": False, "error": msg}), 403
+            flash(msg, "danger")
+            return redirect(_safe_fee_redirect_url())
+        ok, msg, data = revert_fee_periods(
+            conn,
+            fee_id=fee_id,
+            scope=scope,
+            reason=reason,
+            actor_name=actor,
+            actor_role="Admin",
+            actor_id=aid,
+        )
+        if ok:
+            invalidate_search_cache()
+        if wants_json:
+            return jsonify({"ok": ok, "message": msg, "data": data}), (200 if ok else 400)
+        flash(msg, "success" if ok else "danger")
+        return redirect(_safe_fee_redirect_url())
+    finally:
+        conn.close()
+
+
 @admin_bp.route("/fees", methods=["GET", "POST"])
 @admin_required
 @require_module("module_fees")
@@ -2534,15 +2659,41 @@ def admin_fees() -> Any:
         if request.method == "POST":
             action_type = (request.form.get("action_type") or "save").strip()
             sid = request.form.get("student_id", type=int) or 0
-            months = request.form.getlist("months[]")
+            raw_months = [m.strip() for m in request.form.getlist("months[]") if m and m.strip()]
             fee_year = (request.form.get("fee_year") or str(now.year)).strip()
-            if months:
-                periods = [f"{m} {fee_year}" if " " not in m else m for m in months]
+            if raw_months:
+                periods = [f"{m} {fee_year}" if " " not in m else m for m in raw_months]
             else:
-                m = (request.form.get("month") or now.strftime("%B")).strip()
-                periods = [f"{m} {fee_year}"]
+                explicit_m = (request.form.get("month") or "").strip()
+                periods = [f"{explicit_m} {fee_year}" if " " not in explicit_m else explicit_m] if explicit_m else []
 
-            if action_type in ("clear_unpaid", "mark_not_attending", "toggle_break"):
+            if not periods:
+                flash("Please select at least one month before updating fees.", "danger")
+                return redirect(url_for("admin.admin_fees"))
+
+            if action_type == "revert_paid":
+                if not _admin_can_revert_fees(conn):
+                    flash("Insufficient sub-admin permission (reverse_fees required).", "danger")
+                    return redirect(url_for("admin.admin_fees"))
+                ok, msg, _ = revert_fee_periods(
+                    conn,
+                    student_id=sid,
+                    month_years=periods,
+                    reason=(request.form.get("notes") or "").strip(),
+                    actor_name=actor,
+                    actor_role="Admin",
+                    actor_id=int(session.get("admin_id") or 0),
+                )
+            elif action_type in ("clear_unpaid", "mark_not_attending", "toggle_break"):
+                if action_type == "clear_unpaid" and periods:
+                    ph = ",".join("?" for _ in periods)
+                    has_paid = conn.execute(
+                        f"SELECT 1 FROM fees WHERE student_id = ? AND month_year IN ({ph}) AND status = 'Paid' LIMIT 1",
+                        (sid, *periods),
+                    ).fetchone()
+                    if has_paid and not _admin_can_revert_fees(conn):
+                        flash("Insufficient sub-admin permission (reverse_fees required to revert paid fees).", "danger")
+                        return redirect(url_for("admin.admin_fees"))
                 ok, msg = toggle_fee_period_status(
                     conn,
                     student_id=sid,
@@ -2572,9 +2723,12 @@ def admin_fees() -> Any:
                 )
                 if ok and created_rows:
                     session["just_paid_fee_id"] = int(created_rows[0]["id"])
+            if ok:
+                invalidate_search_cache()
             flash(msg, "success" if ok else "danger")
             return redirect(url_for("admin.admin_fees"))
 
+        can_revert_fees = _admin_can_revert_fees(conn)
         just_paid_id = session.pop("just_paid_fee_id", None)
         just_paid_receipt = get_fee_row_with_student(conn, int(just_paid_id)) if just_paid_id else None
         if just_paid_receipt:
@@ -2711,6 +2865,7 @@ def admin_fees() -> Any:
         gender_filter=gender_filter,
         status_filter=status_filter,
         just_paid_receipt=just_paid_receipt,
+        can_revert_fees=can_revert_fees,
     )
 
 

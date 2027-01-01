@@ -286,10 +286,75 @@
   margin: 0;
   padding-left: 18px;
   display: grid;
-  gap: 4px;
+  gap: 6px;
 }
 .fee-paid-notice-list li {
-  line-height: 1.4;
+  line-height: 1.45;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.fee-paid-notice-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.fee-revert-inline-btn {
+  padding: 2px 8px !important;
+  min-height: 26px !important;
+  font-size: 0.72rem !important;
+}
+.fee-revert-feedback {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #ecfdf5;
+  border: 1px solid #10b981;
+  color: #065f46;
+  font-size: 0.81rem;
+  font-weight: 600;
+}
+.fee-revert-feedback.is-error {
+  background: #fef2f2;
+  border-color: #ef4444;
+  color: #991b1b;
+}
+.fee-modal-revert-box {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-strong);
+}
+.fee-modal-revert-months {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.fee-inline-revert-form {
+  display: inline-flex;
+  margin: 0;
+}
+[data-theme="dark"] .fee-paid-notice {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+}
+[data-theme="dark"] .fee-year-paid-strip {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #a7f3d0;
+}
+[data-theme="dark"] .fee-revert-feedback {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #a7f3d0;
+}
+[data-theme="dark"] .fee-revert-feedback.is-error {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.5);
+  color: #fecaca;
 }
 
 /* Segmented Mode Toggle & Payment Mode Pills */
