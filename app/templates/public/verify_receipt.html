@@ -3,9 +3,14 @@
 {% block content %}
 <div class="as-card" style="max-width:640px;margin:0 auto;">
   {% if receipt %}
+    {% set _months = receipt.linked_months if receipt.linked_months else [receipt.month_year] %}
+    {% set _pdf_url = url_for('public.verify_receipt_pdf', token=token, _external=True) %}
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
       <h1 style="margin:0;font-size:1.3rem;">✅ Verified Fee Receipt</h1>
-      <span class="as-badge as-badge-success">{{ receipt.status }}</span>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        {% if receipt.is_lumpsum %}<span class="as-badge as-badge-primary">Combined Lumpsum</span>{% endif %}
+        <span class="as-badge as-badge-success">{{ receipt.status }}</span>
+      </div>
     </div>
     <p class="as-page-sub" style="margin-bottom:16px;">Privacy-safe public verification record from {{ cfg.INSTITUTE_FULL_NAME }}.</p>
     <table class="as-table">
@@ -13,19 +18,57 @@
       <tr><th>Student Name</th><td>{{ receipt.student_name }}</td></tr>
       <tr><th>Admission No</th><td>{{ receipt.admission_number or '-' }}</td></tr>
       <tr><th>{{ cfg.CLASS_LABEL }} / {{ cfg.GROUP_LABEL }}</th><td>{{ receipt.school_class or '-' }} / {{ receipt.batch or '-' }}</td></tr>
-      <tr><th>Fee Period</th><td>{{ receipt.month_year }}</td></tr>
-      <tr><th>Amount Paid</th><td><strong>{{ currency_symbol }}{{ "%.2f"|format(receipt.amount) }}</strong> ({{ receipt.payment_mode }})</td></tr>
+      <tr>
+        <th>Fee Period{{ 's' if _months|length > 1 else '' }}</th>
+        <td>
+          {% if _months|length > 1 %}
+            <ul style="margin:0;padding-left:18px;">
+              {% for m in _months %}<li>{{ m }}</li>{% endfor %}
+            </ul>
+          {% else %}
+            {{ _months[0] }}
+          {% endif %}
+        </td>
+      </tr>
+      <tr>
+        <th>Amount Paid</th>
+        <td>
+          <strong>{{ currency_symbol }}{{ "%.2f"|format(receipt.amount) }}</strong> ({{ receipt.payment_mode }})
+          {% if receipt.is_lumpsum %}<span class="as-badge as-badge-primary" style="margin-left:6px;">Combined Lumpsum · {{ _months|length }} Months</span>{% endif %}
+        </td>
+      </tr>
       <tr><th>Payment Date</th><td>{{ receipt.payment_date }}</td></tr>
       <tr><th>Recorded By</th><td>{{ receipt.updated_by or 'Administration' }}</td></tr>
     </table>
-    {% set _vr_msg = '✅ Verified Fee Receipt — ' ~ cfg.INSTITUTE_FULL_NAME ~ '\nReceipt No: ' ~ receipt.receipt_no ~ '\nStudent: ' ~ receipt.student_name ~ ' (Adm #' ~ (receipt.admission_number or '-') ~ ')\nPeriod: ' ~ receipt.month_year ~ '\nAmount: ' ~ currency_symbol ~ ('%.2f'|format(receipt.amount)) ~ ' (' ~ receipt.payment_mode ~ ')\nVerify Link: ' ~ request.url %}
+    {% set _vr_msg = '✅ Verified Fee Receipt — ' ~ cfg.INSTITUTE_FULL_NAME ~ '\nReceipt No: ' ~ receipt.receipt_no ~ '\nStudent: ' ~ receipt.student_name ~ ' (Adm #' ~ (receipt.admission_number or '-') ~ ')\nPeriod:\n' ~ ('\n'.join(_months) if _months|length > 1 else _months[0]) ~ '\nAmount: ' ~ currency_symbol ~ ('%.2f'|format(receipt.amount)) ~ (' (Combined Lumpsum)' if receipt.is_lumpsum else '') ~ ' (' ~ receipt.payment_mode ~ ')\n📄 Download PDF Receipt: ' ~ _pdf_url ~ '\n🔍 Verify Online: ' ~ request.url %}
     <div class="as-no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;">
-      <button type="button" class="as-btn as-btn-primary as-btn-sm" onclick="window.print()">🖨️ Print Verification</button>
-      <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" data-wa-text="{{ _vr_msg }}" onclick="CMPUI.shareWhatsApp({text:this.dataset.waText})">💬 Share on WhatsApp</button>
+      <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('public.verify_receipt_pdf', token=token) }}" target="_blank">🎓 Download Student Copy PDF</a>
+      <button type="button" class="as-btn as-btn-secondary as-btn-sm" id="vrPrintBtn">🖨️ Print Verification</button>
+      <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" id="vrWaBtn"
+              data-wa-text="{{ _vr_msg }}"
+              data-wa-pdf="{{ _pdf_url }}"
+              data-wa-filename="{{ receipt.receipt_no or 'fee_receipt' }}_student_receipt.pdf">💬 Share Details + PDF</button>
     </div>
   {% else %}
     <h1>❌ Receipt Not Found</h1>
     <p>No valid fee receipt matches verification token <code>{{ token }}</code>.</p>
   {% endif %}
 </div>
+{% endblock %}
+{% block extra_js %}
+<script nonce="{{ csp_nonce }}">
+(function(){
+  var pb = document.getElementById('vrPrintBtn');
+  if (pb) pb.addEventListener('click', function(){ window.print(); });
+  var wb = document.getElementById('vrWaBtn');
+  if (wb) wb.addEventListener('click', function(){
+    CMPUI.shareWhatsApp({
+      text: wb.dataset.waText || '',
+      pdfUrl: wb.dataset.waPdf || '',
+      pdfFilename: wb.dataset.waFilename || 'fee_receipt.pdf',
+      preferFileShare: true
+    });
+  });
+})();
+</script>
 {% endblock %}

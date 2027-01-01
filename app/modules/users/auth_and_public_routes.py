@@ -1387,37 +1387,54 @@ def teacher_self_register() -> Any:
 # ------------------------------------------------------------------------------
 @public_bp.route("/verify/receipt/<token>")
 def verify_receipt(token: str) -> Any:
+    from app.services.portal_helpers import get_fee_row_with_student
+
     tok = (token or "").strip()
     if not tok:
         return render_template("public/verify_receipt.html", receipt=None, token=""), 404
     conn = get_db_connection()
     try:
-        rows = [
-            dict(r)
-            for r in conn.execute(
-                """
-                SELECT f.id, f.receipt_no, f.month_year, f.covered_months, f.combined_total,
-                       f.amount, f.tuition_fee, f.bus_fee, f.status, f.payment_date, f.payment_mode, f.updated_by,
-                       s.name AS student_name, s.school_class, s.batch, s.admission_number
-                FROM fees f
-                JOIN students s ON s.id = f.student_id
-                WHERE f.verify_token = ? AND TRIM(COALESCE(f.verify_token, '')) <> ''
-                ORDER BY f.id ASC
-                """,
-                (tok,),
-            ).fetchall()
-        ]
+        first = conn.execute(
+            "SELECT id FROM fees WHERE verify_token = ? AND TRIM(COALESCE(verify_token, '')) <> '' ORDER BY id ASC LIMIT 1",
+            (tok,),
+        ).fetchone()
+        rec = get_fee_row_with_student(conn, int(first["id"])) if first else None
     finally:
         conn.close()
-    rec = None
-    if rows:
-        rec = dict(rows[0])
-        if len(rows) > 1:
-            rec["month_year"] = rec.get("covered_months") or ", ".join(r["month_year"] for r in rows if r.get("month_year"))
-            rec["amount"] = round(sum(float(r.get("amount") or 0.0) for r in rows), 2)
-            rec["tuition_fee"] = round(sum(float(r.get("tuition_fee") or 0.0) for r in rows), 2)
-            rec["bus_fee"] = round(sum(float(r.get("bus_fee") or 0.0) for r in rows), 2)
+    if rec:
+        rec["student_name"] = rec.get("name") or rec.get("student_name") or "-"
     return render_template("public/verify_receipt.html", receipt=rec, token=tok)
+
+
+@public_bp.route("/verify/receipt/<token>/pdf")
+def verify_receipt_pdf(token: str) -> Any:
+    """Serve the token-verified Official Student Copy Receipt PDF (for WhatsApp PDF + details sharing)."""
+    from werkzeug.utils import secure_filename as _sf
+    from app.services.pdf.pdf_receipt_and_marksheet_generator import build_candidate_receipts_pdf
+    from app.services.portal_helpers import get_fee_row_with_student
+
+    tok = (token or "").strip()
+    if not tok:
+        return "Receipt not found", 404
+    conn = get_db_connection()
+    try:
+        first = conn.execute(
+            "SELECT id FROM fees WHERE verify_token = ? AND TRIM(COALESCE(verify_token, '')) <> '' ORDER BY id ASC LIMIT 1",
+            (tok,),
+        ).fetchone()
+        rec = get_fee_row_with_student(conn, int(first["id"])) if first else None
+    finally:
+        conn.close()
+    if not rec:
+        return "Receipt not found", 404
+
+    v_url = f"{request.host_url.rstrip('/')}/verify/receipt/{tok}"
+    pdf = build_candidate_receipts_pdf([rec], [v_url], layout="1up")
+    safe_fname = _sf(f"{rec.get('receipt_no') or rec.get('id')}_student_receipt.pdf") or "fee_receipt.pdf"
+    resp = Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="{safe_fname}"'})
+    resp.headers["Cache-Control"] = "private, max-age=300"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
 
 
 @public_bp.route("/verify/admit/<token>")

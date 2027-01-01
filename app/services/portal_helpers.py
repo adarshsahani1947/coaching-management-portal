@@ -1382,7 +1382,8 @@ def get_fee_row_with_student(conn: Any, fee_id: int) -> Optional[Dict[str, Any]]
     row = conn.execute(
         """
         SELECT f.*, s.name, s.username, s.father_name, s.school_class, s.batch,
-               s.roll_number, s.admission_number, s.phone, s.email, s.gender
+               s.roll_number, s.admission_number, s.phone, s.email, s.gender,
+               s.monthly_fee AS student_monthly_fee, s.bus_monthly_fee AS student_bus_monthly_fee
         FROM fees f
         JOIN students s ON s.id = f.student_id
         WHERE f.id = ?
@@ -1415,6 +1416,16 @@ def get_fee_row_with_student(conn: Any, fee_id: int) -> Optional[Dict[str, Any]]
         ]
     if len(siblings) > 1:
         months_list = [str(s.get("month_year") or "").strip() for s in siblings if s.get("month_year")]
+        month_items = [
+            {
+                "month_year": str(s.get("month_year") or "").strip(),
+                "tuition_fee": round(float(s.get("tuition_fee") or 0.0), 2),
+                "bus_fee": round(float(s.get("bus_fee") or 0.0), 2),
+                "amount": round(float(s.get("amount") or 0.0), 2),
+            }
+            for s in siblings
+            if s.get("month_year")
+        ]
         d["covered_months"] = ", ".join(months_list)
         d["month_year"] = d["covered_months"]
         d["amount"] = round(sum(float(s.get("amount") or 0.0) for s in siblings), 2)
@@ -1422,9 +1433,41 @@ def get_fee_row_with_student(conn: Any, fee_id: int) -> Optional[Dict[str, Any]]
         d["bus_fee"] = round(sum(float(s.get("bus_fee") or 0.0) for s in siblings), 2)
         d["combined_total"] = d["amount"]
         d["linked_months"] = months_list
+        d["month_items"] = month_items
+
+        # Determine whether this multi-month payment was a Combined Lumpsum:
+        # 1. Explicit `is_lumpsum=1` stored on any sibling row, OR
+        # 2. Historical receipts: fractional allocation (e.g. 1000/3 = 333.33, 333.33, 333.34),
+        #    notes mentioning lumpsum/combined, or total tuition differing from student's monthly_fee * N.
+        explicit_lump = any(int(s.get("is_lumpsum") or 0) == 1 for s in siblings)
+        notes_low = str(d.get("notes") or "").lower()
+        row_amts = [float(s.get("amount") or 0.0) for s in siblings]
+        has_fractional_split = any(abs(a - round(a)) >= 0.01 for a in row_amts)
+        stu_m_fee = float(d.get("student_monthly_fee") or 0.0)
+        differs_from_standard = (
+            stu_m_fee > 0.0
+            and float(d["tuition_fee"]) > 0.0
+            and abs(float(d["tuition_fee"]) - (stu_m_fee * len(siblings))) >= 1.0
+        )
+        d["is_lumpsum"] = bool(
+            explicit_lump
+            or ("lump" in notes_low)
+            or ("combined" in notes_low)
+            or has_fractional_split
+            or differs_from_standard
+        )
     else:
         cov = str(d.get("covered_months") or "").strip()
         d["linked_months"] = [x.strip() for x in cov.split(",") if x.strip()] if cov else [str(d.get("month_year") or "")]
+        d["month_items"] = [
+            {
+                "month_year": str(d.get("month_year") or "").strip(),
+                "tuition_fee": round(float(d.get("tuition_fee") or 0.0), 2),
+                "bus_fee": round(float(d.get("bus_fee") or 0.0), 2),
+                "amount": round(float(d.get("amount") or 0.0), 2),
+            }
+        ]
+        d["is_lumpsum"] = bool(int(d.get("is_lumpsum") or 0) == 1 and len(d["linked_months"]) > 1)
         if not d.get("combined_total"):
             d["combined_total"] = float(d.get("amount") or 0.0)
 
@@ -1507,6 +1550,7 @@ def collect_fee_payment(
         single_rcpt = f"{prefix}-{now.strftime('%Y%m%d%H%M%S')}-{student_id}-{_rcpt_sec.token_hex(2).upper()}"
     group_id = f"GRP-{single_rcpt}"
     covered_str = ", ".join(periods)
+    is_lumpsum_flag = 1 if (combined_mode and n_months > 1) else 0
     coll_role = "teacher" if (teacher_id or str(actor_role).lower() == "teacher") else "admin"
     coll_id = int(teacher_id or actor_id or 0)
 
@@ -1540,7 +1584,7 @@ def collect_fee_payment(
                 UPDATE fees
                 SET amount = ?, tuition_fee = ?, bus_fee = ?, status = 'Paid',
                     payment_date = ?, receipt_no = ?, receipt_group_id = ?,
-                    covered_months = ?, combined_total = ?, verify_token = ?,
+                    covered_months = ?, combined_total = ?, is_lumpsum = ?, verify_token = ?,
                     office_pdf_path = '', payment_mode = ?, notes = ?,
                     updated_by = ?, updated_by_role = ?,
                     collected_by_role = ?, collected_by_id = ?, updated_at = ?
@@ -1548,7 +1592,7 @@ def collect_fee_payment(
                 """,
                 (
                     row_amt, row_t, row_b, pay_dt, single_rcpt, group_id,
-                    covered_str, combined_total, shared_v_tok, payment_mode,
+                    covered_str, combined_total, is_lumpsum_flag, shared_v_tok, payment_mode,
                     notes[:200], actor_name, actor_role, coll_role, coll_id, now_str, fee_id,
                 ),
             )
@@ -1557,15 +1601,15 @@ def collect_fee_payment(
                 """
                 INSERT INTO fees (
                     student_id, month_year, amount, tuition_fee, bus_fee, status,
-                    payment_date, receipt_no, receipt_group_id, covered_months, combined_total,
+                    payment_date, receipt_no, receipt_group_id, covered_months, combined_total, is_lumpsum,
                     verify_token, office_pdf_path, payment_mode, notes,
                     updated_by, updated_by_role, collected_by_role, collected_by_id,
                     updated_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, 'Paid', ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, 'Paid', ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     int(student_id), period, row_amt, row_t, row_b, pay_dt,
-                    single_rcpt, group_id, covered_str, combined_total,
+                    single_rcpt, group_id, covered_str, combined_total, is_lumpsum_flag,
                     shared_v_tok, payment_mode, notes[:200],
                     actor_name, actor_role, coll_role, coll_id, now_str, now_str,
                 ),

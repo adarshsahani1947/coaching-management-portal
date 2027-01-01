@@ -343,6 +343,7 @@ def build_schema_tables() -> Dict[str, Dict[str, Any]]:
                 ("receipt_group_id", "TEXT DEFAULT ''"),
                 ("covered_months", "TEXT DEFAULT ''"),
                 ("combined_total", "REAL DEFAULT 0"),
+                ("is_lumpsum", "INTEGER DEFAULT 0"),
                 ("verify_token", "TEXT DEFAULT ''"),
                 ("office_pdf_path", "TEXT DEFAULT ''"),
                 ("payment_mode", "TEXT DEFAULT 'Cash'"),

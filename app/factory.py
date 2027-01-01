@@ -394,7 +394,11 @@ def create_app(test_config: Dict[str, Any] | None = None) -> Flask:
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=(self)")
         response.headers.setdefault("X-Request-ID", str(getattr(g, "request_id", "")))
-        script_src = f"script-src 'self' 'nonce-{nonce}'; " if nonce else "script-src 'self'; "
+        script_src = (
+            f"script-src 'self' 'nonce-{nonce}'; script-src-elem 'self' 'nonce-{nonce}'; script-src-attr 'unsafe-inline'; "
+            if nonce
+            else "script-src 'self'; script-src-elem 'self'; script-src-attr 'unsafe-inline'; "
+        )
         response.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; "

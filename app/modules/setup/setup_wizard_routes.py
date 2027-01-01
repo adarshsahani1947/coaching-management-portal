@@ -60,7 +60,16 @@ def get_setup_status() -> Dict[str, Any]:
         conn = get_db_connection()
         try:
             admin_count = int(conn.execute("SELECT COUNT(*) FROM admins").fetchone()[0])
-            completed = _get_meta(conn, "web_setup_completed", "0") == "1"
+            stu_count = int(conn.execute("SELECT COUNT(*) FROM students").fetchone()[0])
+            raw_meta = conn.execute(
+                "SELECT meta_value FROM system_meta WHERE meta_key = 'web_setup_completed'"
+            ).fetchone()
+            if raw_meta is not None:
+                completed = str(raw_meta["meta_value"] or "").strip() == "1"
+            else:
+                # Existing live deployments (pre-wizard) with students or institute.cfg are already set up.
+                inst_cfg_path = os.environ.get("AS_INSTITUTE_CFG_PATH") or os.path.join(CONFIG_DIR, "institute.cfg")
+                completed = bool(stu_count > 0 or (admin_count > 0 and os.path.isfile(inst_cfg_path)))
             creds_custom = _get_meta(conn, "admin_credentials_customized", "0") == "1"
         finally:
             conn.close()

@@ -277,3 +277,102 @@ def test_pwa_service_worker_excludes_private_media_and_apis(client):
     assert "/student/timetable" in body
     assert "/media/" in body
     assert "/api/" in body
+
+
+def test_multiline_lumpsum_fee_receipt_pdf_and_public_whatsapp_pdf_route(client, login_as):
+    """Multi-month lumpsum receipts split months across lines, label Combined Lumpsum on right, and serve verified PDFs."""
+    from app.services.pdf.pdf_receipt_and_marksheet_generator import (
+        build_candidate_receipts_pdf,
+        build_combined_student_and_office_pdf,
+    )
+    from app.services.portal_helpers import collect_fee_payment
+
+    ids = _user_ids()
+    conn = get_db_connection()
+    try:
+        ok, _msg, rows = collect_fee_payment(
+            conn,
+            student_id=ids["stu1_id"],
+            month_years=["January 2027", "February 2027", "March 2027"],
+            tuition_fee=1000.0,
+            bus_fee=0.0,
+            combined_mode=True,
+            payment_mode="UPI",
+            actor_name="Test Principal",
+            actor_role="Admin",
+            actor_id=ids["admin_id"],
+        )
+        assert ok and len(rows) == 1
+        rec = rows[0]
+        assert rec["is_lumpsum"] is True
+        assert rec["linked_months"] == ["January 2027", "February 2027", "March 2027"]
+
+        # Standard per-month multi-month payment (non-lumpsum) for stu2
+        ok2, _msg2, rows2 = collect_fee_payment(
+            conn,
+            student_id=ids["stu2_id"],
+            month_years=["April 2027", "May 2027"],
+            tuition_fee=1200.0,
+            bus_fee=0.0,
+            combined_mode=False,
+            payment_mode="Cash",
+            actor_name="Test Principal",
+            actor_role="Admin",
+            actor_id=ids["admin_id"],
+        )
+        assert ok2 and len(rows2) == 1
+        rec_std = rows2[0]
+        assert rec_std["is_lumpsum"] is False
+    finally:
+        conn.close()
+
+    # Verify lumpsum PDF splits months onto separate lines and marks Combined Lumpsum on the right
+    pdf_lump = build_candidate_receipts_pdf([rec], ["https://example.test/verify/receipt/tok"], layout="1up")
+    txt_lump = pdf_lump.decode("latin-1", errors="ignore")
+    assert r"Jan - Mar 2027 \(3 Mos\)" in txt_lump
+    assert "- January 2027" in txt_lump
+    assert "- February 2027" in txt_lump
+    assert "- March 2027" in txt_lump
+    assert "Combined Lumpsum" in txt_lump
+    assert r"\(3 Months Total\)" in txt_lump
+
+    # Verify combined Both (Student + Office on single A4 page) works cleanly
+    pdf_both = build_combined_student_and_office_pdf(rec, "https://example.test/verify/receipt/tok")
+    txt_both = pdf_both.decode("latin-1", errors="ignore")
+    assert "STUDENT COPY  |  OFFICIAL FEE RECEIPT" in txt_both
+    assert "OFFICE COPY  |  INSTITUTE RECORD" in txt_both
+
+    # Verify non-lumpsum receipt itemizes each month separately with its own per-month amount
+    pdf_std = build_candidate_receipts_pdf([rec_std], ["https://example.test/verify/receipt/tok2"], layout="1up")
+    txt_std = pdf_std.decode("latin-1", errors="ignore")
+    assert "1. April 2027 - Tuition Fee" in txt_std
+    assert "2. May 2027 - Tuition Fee" in txt_std
+    assert "INR 1,200.00" in txt_std
+
+    # Verify public /verify/receipt/<token> and /verify/receipt/<token>/pdf endpoints (for WhatsApp PDF + details)
+    tok = rec["verify_token"]
+    r_html = client.get(f"/verify/receipt/{tok}")
+    assert r_html.status_code == 200
+    assert b"Combined Lumpsum" in r_html.data
+    assert f"/verify/receipt/{tok}/pdf".encode() in r_html.data
+
+    r_pdf = client.get(f"/verify/receipt/{tok}/pdf")
+    assert r_pdf.status_code == 200
+    assert r_pdf.mimetype == "application/pdf"
+    assert r_pdf.data.startswith(b"%PDF-1.4")
+
+    assert client.get("/verify/receipt/invalid_token_xyz/pdf").status_code == 404
+
+
+def test_admin_dashboard_cards_precede_analytics_and_backup_bar(login_as):
+    """Admin Dashboard renders core Module Hub cards before Analytics and Backup utilities, with no bogus setup banner."""
+    c = login_as("admin", "testadmin", "AdminPass!2026")
+    r = c.get("/admin/dashboard")
+    assert r.status_code == 200
+    html = r.data.decode("utf-8")
+    assert "First-Time Setup Incomplete" not in html
+    hub_idx = html.index("as-hub-grid")
+    snap_idx = html.index("Institute Operations Snapshot")
+    bkp_idx = html.index("Download Backup ZIP")
+    assert hub_idx < snap_idx < bkp_idx
+

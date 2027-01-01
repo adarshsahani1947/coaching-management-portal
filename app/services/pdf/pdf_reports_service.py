@@ -209,6 +209,25 @@ def build_fee_receipt_pdf(fee: Dict[str, Any], cfg: Dict[str, Any], *, office_co
     tuition = float(fee.get("tuition_fee") or fee.get("amount") or 0.0)
     bus = float(fee.get("bus_fee") or 0.0)
     total = float(fee.get("combined_total") or fee.get("amount") or (tuition + bus))
+    raw_period = str(fee.get("covered_months") or fee.get("month_year") or "-")
+    months = [m.strip() for m in raw_period.split(",") if m.strip()] or [raw_period]
+    is_lumpsum = bool(fee.get("is_lumpsum")) and len(months) > 1
+    comp_rows: List[List[str]] = []
+    if len(months) <= 1:
+        comp_rows.append([f"Tuition / Course Fee ({months[0]})", format_inr(tuition)])
+    elif is_lumpsum:
+        comp_rows.append(["Tuition / Course Fee (Combined Lumpsum)\n" + "\n".join(f"  - {m}" for m in months), f"{format_inr(tuition)}\n(Combined Lumpsum — {len(months)} Mos)"])
+    else:
+        month_items = fee.get("month_items")
+        if isinstance(month_items, list) and len(month_items) == len(months):
+            for it in month_items:
+                comp_rows.append([f"{it.get('month_year', '-')} — Tuition Fee", format_inr(it.get("tuition_fee") or it.get("amount") or 0)])
+        else:
+            comp_rows.append(["Tuition / Course Fee\n" + "\n".join(f"  - {m}" for m in months), format_inr(tuition)])
+    if bus > 0:
+        comp_rows.append(["Transport / Bus Fee" + (" (Combined Lumpsum)" if is_lumpsum else ""), format_inr(bus)])
+    comp_rows.append(["Total Received" + (" (Combined Lumpsum)" if is_lumpsum else ""), format_inr(total)])
+
     story = [
         Paragraph(copy_label, st["ASDocType"]),
         _kv_table([
@@ -217,7 +236,7 @@ def build_fee_receipt_pdf(fee: Dict[str, Any], cfg: Dict[str, Any], *, office_co
             ("Student Name", fee.get("student_name") or fee.get("name")),
             ("Admission No / Roll No", f"{fee.get('admission_number') or '-'} / {fee.get('roll_number') or '-'}"),
             ("Class / Batch", f"{fee.get('school_class') or '-'} / {fee.get('batch') or '-'}"),
-            ("Fee Period(s)", fee.get("covered_months") or fee.get("month_year")),
+            ("Fee Period(s)", "\n".join(months) if len(months) > 1 else months[0]),
             ("Payment Date", format_indian_date(fee.get("payment_date"))),
             ("Payment Mode", fee.get("payment_mode") or "Cash"),
             ("Collected By", fee.get("updated_by") or fee.get("collected_by_role") or "Accounts"),
@@ -226,12 +245,8 @@ def build_fee_receipt_pdf(fee: Dict[str, Any], cfg: Dict[str, Any], *, office_co
         Spacer(1, 4 * mm),
         _data_table(
             ["Fee Component", "Amount (INR)"],
-            [
-                ["Tuition / Course Fee", format_inr(tuition)],
-                ["Transport / Bus Fee", format_inr(bus)],
-                ["Total Received", format_inr(total)],
-            ],
-            col_widths=[128 * mm, 54 * mm],
+            comp_rows,
+            col_widths=[122 * mm, 60 * mm],
             right_align_cols=(1,),
         ),
         Spacer(1, 4 * mm),

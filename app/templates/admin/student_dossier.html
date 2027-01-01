@@ -49,9 +49,19 @@
       <tbody>
         {% for f in fees %}
         <tr>
-          <td>{{ f.month_year }}</td>
+          <td>{{ f.covered_months or f.month_year }}</td>
           <td>{{ currency_symbol }}{{ "%.2f"|format(f.amount) }}</td>
-          <td><a href="{{ url_for('admin.admin_fee_receipt', fee_id=f.id) }}" target="_blank">{{ f.receipt_no }}</a></td>
+          <td style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+            <a class="as-btn as-btn-primary as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=f.id, layout='1up') }}" target="_blank">🎓 Student</a>
+            <a class="as-btn as-btn-outline as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=f.id, copy='both') }}" target="_blank">📄 Both (1-Pg)</a>
+            <a class="as-btn as-btn-secondary as-btn-sm" href="{{ url_for('admin.admin_fee_receipt', fee_id=f.id, copy='office') }}" target="_blank">🏢 Office</a>
+            {% if f.verify_token %}
+              {% set _dwa_pdf = url_for('public.verify_receipt_pdf', token=f.verify_token, _external=True) %}
+              {% set _dwa_url = url_for('public.verify_receipt', token=f.verify_token, _external=True) %}
+              {% set _dwa_msg = '✅ Fee Receipt - ' ~ cfg.INSTITUTE_NAME ~ '\nReceipt No: ' ~ (f.receipt_no or f.id) ~ '\nStudent: ' ~ student.name ~ ' (Adm #' ~ (student.admission_number or '-') ~ ')\nPeriod: ' ~ (f.covered_months or f.month_year) ~ '\nAmount: ' ~ currency_symbol ~ ('%.2f'|format(f.amount)) ~ '\n📄 PDF Receipt: ' ~ _dwa_pdf ~ '\n🔍 Verify QR: ' ~ _dwa_url %}
+              <button type="button" class="as-btn as-btn-whatsapp as-btn-sm" data-wa-text="{{ _dwa_msg }}" data-wa-pdf="{{ _dwa_pdf }}" data-wa-filename="{{ (f.receipt_no or f.id) }}_receipt.pdf" onclick="CMPUI.shareWhatsApp({text:this.dataset.waText,pdfUrl:this.dataset.waPdf,pdfFilename:this.dataset.waFilename,preferFileShare:true})">💬 WA + PDF</button>
+            {% endif %}
+          </td>
         </tr>
         {% else %}
         <tr><td colspan="3" style="color:var(--as-muted);">No fee payments yet.</td></tr>

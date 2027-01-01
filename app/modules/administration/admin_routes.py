@@ -1049,7 +1049,7 @@ def admin_student_selective_print(student_id: int) -> Any:
             dict(r)
             for r in conn.execute(
                 """
-                SELECT id, month_year, amount, tuition_fee, bus_fee, status, payment_date, receipt_no, payment_mode, covered_months, notes
+                SELECT id, month_year, amount, tuition_fee, bus_fee, status, payment_date, receipt_no, payment_mode, covered_months, verify_token, notes
                 FROM fees
                 WHERE student_id = ?
                 ORDER BY id DESC

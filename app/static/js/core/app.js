@@ -1162,17 +1162,54 @@
       opts = optsOrText || {};
     }
     var text = String(opts.text || '').trim();
+    var pdfUrl = String(opts.pdfUrl || '').trim();
+    var pdfFilename = String(opts.pdfFilename || 'fee_receipt.pdf').trim();
+    var shareTitle = String(opts.title || 'Official Fee Receipt').trim();
+    var preferFileShare = !!opts.preferFileShare;
+
+    // Ensure WhatsApp text always carries the direct PDF link when available
+    if (pdfUrl && text.indexOf(pdfUrl) === -1) {
+      text = text ? (text + '\n📄 Download PDF Receipt: ' + pdfUrl) : ('📄 Download PDF Receipt: ' + pdfUrl);
+    }
+
     var g = String(opts.gender || '').trim().toLowerCase();
     var isFemale = (g === 'female' || g === 'f' || g === 'girl' || g === 'woman');
     var rawStr = String(opts.phone || '');
     var rawPhone = (isFemale || rawStr.indexOf('*') !== -1) ? '' : rawStr.replace(/\D/g, '');
     if (rawPhone.length === 11 && rawPhone.startsWith('0')) rawPhone = rawPhone.slice(1);
     if (rawPhone.length === 10) rawPhone = '91' + rawPhone;
-    var base = rawPhone.length >= 11 ? ('https://wa.me/' + rawPhone) : 'https://wa.me/';
-    var url = base + (text ? ('?text=' + encodeURIComponent(text)) : '');
-    var win = window.open(url, '_blank', 'noopener,noreferrer');
-    if (!win) window.location.href = url;
-    return url;
+
+    function openWaLink() {
+      var base = rawPhone.length >= 11 ? ('https://wa.me/' + rawPhone) : 'https://wa.me/';
+      var url = base + (text ? ('?text=' + encodeURIComponent(text)) : '');
+      var win = window.open(url, '_blank', 'noopener,noreferrer');
+      if (!win) window.location.href = url;
+      return url;
+    }
+
+    // Native PDF File + Text sharing (WhatsApp on Mobile / Web Share Level 2)
+    var canNativeFiles = !!(pdfUrl && navigator.share && typeof navigator.canShare === 'function' && (preferFileShare || !rawPhone));
+    if (canNativeFiles) {
+      fetch(pdfUrl, { credentials: 'same-origin' })
+        .then(function (r) {
+          if (!r.ok) throw new Error('PDF fetch failed');
+          return r.blob();
+        })
+        .then(function (blob) {
+          var file = new File([blob], pdfFilename, { type: 'application/pdf' });
+          if (navigator.canShare({ files: [file] })) {
+            return navigator.share({ title: shareTitle, text: text, files: [file] });
+          }
+          openWaLink();
+        })
+        .catch(function (err) {
+          if (err && err.name === 'AbortError') return;
+          openWaLink();
+        });
+      return pdfUrl;
+    }
+
+    return openWaLink();
   }
 
   /* ---- 9. Service Worker Registration ---- */
